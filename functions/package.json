@@ -20,6 +20,8 @@
     "@google-cloud/vision": "^4.3.2",
     "@react-email/components": "^0.0.21",
     "@react-email/render": "^1.0.1",
+    "@sentry/node": "^8.55.0",
+    "@sentry/profiling-node": "^8.55.0",
     "firebase-admin": "^13.6.0",
     "firebase-functions": "^7.0.0",
     "google-auth-library": "^10.6.2",
