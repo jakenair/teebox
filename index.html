@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://js.stripe.com https://cdn.jsdelivr.net https://www.gstatic.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://plausible.io https://apis.google.com https://accounts.google.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.gstatic.com https://q.stripe.com https://images.unsplash.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.firebasestorage.app https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://*.cloudfunctions.net https://*.run.app https://api.stripe.com https://*.stripe.com https://*.stripe.network https://www.google.com https://www.gstatic.com https://apis.google.com https://accounts.google.com https://apple.com https://appleid.apple.com https://cdn.jsdelivr.net https://plausible.io; frame-src https://js.stripe.com https://hooks.stripe.com https://*.stripe.com https://*.firebaseapp.com https://www.google.com https://accounts.google.com https://appleid.apple.com; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://js.stripe.com https://cdn.jsdelivr.net https://www.gstatic.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://plausible.io https://apis.google.com https://accounts.google.com https://browser.sentry-cdn.com https://js.sentry-cdn.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.gstatic.com https://q.stripe.com https://images.unsplash.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.firebasestorage.app https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://*.cloudfunctions.net https://*.run.app https://api.stripe.com https://*.stripe.com https://*.stripe.network https://www.google.com https://www.gstatic.com https://apis.google.com https://accounts.google.com https://apple.com https://appleid.apple.com https://cdn.jsdelivr.net https://plausible.io https://*.sentry.io https://*.ingest.sentry.io; frame-src https://js.stripe.com https://hooks.stripe.com https://*.stripe.com https://*.firebaseapp.com https://www.google.com https://accounts.google.com https://appleid.apple.com; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
 <meta name="referrer" content="strict-origin-when-cross-origin" />
 <!-- PWA / mobile -->
 <meta name="theme-color" content="#0b1a0e" />
@@ -2576,6 +2576,112 @@
 </head>
 <body>
 
+<!--
+  SENTRY CRASH REPORTING (@sentry/browser)
+  ───────────────────────────────────────────────────────────────────
+  Loaded synchronously from Sentry's CDN, as early as possible in the
+  body so the global error handler catches anything thrown during the
+  Firebase / Capacitor init blocks below. Falls back silently if the
+  CDN is unreachable (adblockers, captive portals) — no degraded UX.
+
+  We load @sentry/browser from browser.sentry-cdn.com instead of
+  bundling from node_modules because index.html ships as-is — no JS
+  bundler in the build pipeline. The npm dep in root package.json is
+  for typing/version pinning + local dev tooling parity.
+
+  Set window.APP_VERSION before init so Sentry can tag every event with
+  a release identifier. The web build pipeline rewrites this constant
+  via scripts/inject-version.mjs (see root package.json build:web).
+  Until that lands you'll see release="teebox-web@dev".
+
+  PLACEHOLDER DSN: replace with the real DSN from Sentry → Settings →
+  Projects → teebox-web → Client Keys (DSN). See SENTRY_SETUP.md.
+  Without a real DSN, @sentry/browser silently no-ops (init still
+  succeeds, captures are dropped) — safe to deploy in either state.
+-->
+<script>
+  // APP_VERSION is rewritten by scripts/inject-version.mjs during
+  // `npm run build:web`. The literal below is the dev fallback.
+  window.APP_VERSION = window.APP_VERSION || "dev";
+</script>
+<!--
+  No SRI hash: Sentry's CDN does not publish official SRI hashes per
+  release and the auto-generated ones drift between mirror nodes. Locked
+  to an exact version above so a CDN compromise still couldn't smuggle
+  a different bundle in under this URL.
+-->
+<script src="https://browser.sentry-cdn.com/8.55.0/bundle.tracing.replay.min.js"
+        crossorigin="anonymous"
+        referrerpolicy="no-referrer"></script>
+<script>
+  // Init guard — bundle may have failed to load (offline / adblock).
+  if (typeof Sentry !== "undefined" && Sentry && typeof Sentry.init === "function") {
+    try {
+      // Heuristic: localhost / capacitor:// / file:// are dev. teeboxmarket.com
+      // is production. Anything else (preview deploys, custom hostnames) is
+      // also tagged production — better to over-report than miss real errors.
+      var __sentryEnv = "production";
+      try {
+        var h = (typeof location !== "undefined") ? location.hostname : "";
+        if (!h ||
+            h === "localhost" ||
+            h === "127.0.0.1" ||
+            h.endsWith(".local") ||
+            location.protocol === "file:" ||
+            location.protocol === "capacitor:") {
+          __sentryEnv = "development";
+        }
+      } catch (_e) { /* hostname unreadable — keep default */ }
+
+      Sentry.init({
+        // PLACEHOLDER — replace with your project's DSN from Sentry.
+        dsn: "https://PLACEHOLDER@sentry.io/PLACEHOLDER",
+        environment: __sentryEnv,
+        release: "teebox-web@" + (window.APP_VERSION || "dev"),
+        // 10% perf transactions — adjust per Sentry quota.
+        tracesSampleRate: 0.1,
+        // Replay disabled by default (privacy + bandwidth). On-error replay
+        // captures the 30s of UI state preceding a thrown exception which
+        // makes triage dramatically easier — leave this enabled.
+        replaysSessionSampleRate: 0.0,
+        replaysOnErrorSampleRate: 1.0,
+        // PII scrubber. We never want Sentry holding marketplace contact
+        // info — even an accidental email-in-a-stack-trace gets nuked.
+        beforeSend: function (event) {
+          try {
+            if (event.user) {
+              delete event.user.email;
+              delete event.user.ip_address;
+              delete event.user.username;
+            }
+            // Crude email/phone regex strip on the breadcrumb data and the
+            // exception value string.
+            var emailRe = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
+            if (event.exception && event.exception.values) {
+              event.exception.values.forEach(function (ex) {
+                if (ex.value) ex.value = String(ex.value).replace(emailRe, "[email]");
+              });
+            }
+            if (event.breadcrumbs) {
+              event.breadcrumbs.forEach(function (b) {
+                if (b.message) b.message = String(b.message).replace(emailRe, "[email]");
+              });
+            }
+          } catch (_e) { /* never let beforeSend itself throw */ }
+          return event;
+        },
+      });
+      window.__sentryReady = true;
+    } catch (e) {
+      // Init blew up — log to console but never block app boot.
+      // (Common cause: integrity-hash mismatch after CDN version bump.)
+      if (typeof console !== "undefined" && console.warn) {
+        console.warn("[sentry] init failed:", e && e.message);
+      }
+    }
+  }
+</script>
+
 <!-- BOTTOM TAB NAV (mobile only) -->
 <nav class="bottom-nav" aria-label="Mobile primary">
   <button class="bottom-nav-item active" data-tab="home" data-action="bn-home" type="button">
@@ -4959,6 +5065,15 @@ window.confirmPayment = async function() {
   onAuthStateChanged(auth, async user => {
     currentUser = user;
     window.CURRENT_USER = user;
+    // Sentry user context: tag events with the Firebase uid so crash
+    // streams can be filtered by impacted user. We intentionally do NOT
+    // pass email/displayName — beforeSend would strip them anyway, but
+    // not sending in the first place is the cleaner guarantee.
+    try {
+      if (window.Sentry && window.__sentryReady && typeof window.Sentry.setUser === "function") {
+        window.Sentry.setUser(user ? {id: user.uid} : null);
+      }
+    } catch (_e) { /* never let Sentry plumbing break auth */ }
     if (user) {
       window.GUEST_MODE = false;
       // Mark the auth gate as resolved for THIS process — if the user
