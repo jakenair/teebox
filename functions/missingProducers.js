@@ -50,6 +50,7 @@ const {
   RESEND_API_KEY,
   UNSUBSCRIBE_SECRET,
 } = require("./lib/email");
+const {wrapFunction, SENTRY_DSN} = require("./lib/sentry");
 
 // Reuse the same Stripe secrets the main webhook uses. Both secrets are
 // declared (without value mutation) in index.js too; defineSecret is
@@ -225,9 +226,9 @@ async function handleConnectPayoutPaid(event) {
 exports.stripeConnectWebhook = onRequest(
     {
       ...WEBHOOK_FN,
-      secrets: [stripeSecret, stripeConnectWebhookSecret],
+      secrets: [stripeSecret, stripeConnectWebhookSecret, SENTRY_DSN],
     },
-    async (req, res) => {
+    wrapFunction(async (req, res) => {
       const stripeClient = stripe(stripeSecret.value());
       const sig = req.headers["stripe-signature"];
       let event;
@@ -294,7 +295,7 @@ exports.stripeConnectWebhook = onRequest(
         }
         return res.status(200).json({received: true, error: "permanent"});
       }
-    },
+    }),
 );
 
 // ═══════════════════════════════════════════════════════════════════════

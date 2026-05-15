@@ -9,6 +9,11 @@ const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
 const stripe = require("stripe");
 
+// Sentry crash reporting. `wrapFunction()` is applied selectively to the
+// highest-value handlers below (Stripe webhooks, push fan-out, refunds).
+// See functions/lib/sentry.js for the wrap pattern and how to add more.
+const {wrapFunction, SENTRY_DSN} = require("./lib/sentry");
+
 admin.initializeApp();
 
 const stripeSecret = defineSecret("STRIPE_SECRET_KEY");
@@ -164,7 +169,7 @@ async function checkRateLimit(uid, key, maxPerMinute) {
 // ─────────────────────────────────────────────────────────────
 exports.createPaymentIntent = onRequest(
   {
-    secrets: [stripeSecret],
+    secrets: [stripeSecret, SENTRY_DSN],
     cors: ALLOWED_ORIGINS,
     // Sizing — this is the critical hot path for revenue. Keep one warm
     // instance to eliminate cold-start checkout drop-off at peak.
@@ -175,7 +180,7 @@ exports.createPaymentIntent = onRequest(
     minInstances: 1,
     maxInstances: 50,
   },
-  async (req, res) => {
+  wrapFunction(async (req, res) => {
     if (req.method !== "POST") {
       return res.status(405).json({error: "Method not allowed"});
     }
@@ -454,7 +459,7 @@ exports.createPaymentIntent = onRequest(
       logger.error("createPaymentIntent error", err);
       return res.status(500).json({error: "Internal error"});
     }
-  }
+  })
 );
 
 // ─────────────────────────────────────────────────────────────
@@ -464,7 +469,7 @@ exports.createPaymentIntent = onRequest(
 // ─────────────────────────────────────────────────────────────
 exports.stripeWebhook = onRequest(
   {
-    secrets: [stripeSecret, webhookSecret],
+    secrets: [stripeSecret, webhookSecret, SENTRY_DSN],
     // Stripe retries on non-2xx, so we need fast acks even under burst.
     // High concurrency + bigger memory + tight timeout — webhook bodies
     // are small but order-creation transactions need headroom.
@@ -474,7 +479,7 @@ exports.stripeWebhook = onRequest(
     concurrency: 200,
     maxInstances: 50,
   },
-  async (req, res) => {
+  wrapFunction(async (req, res) => {
     const stripeClient = stripe(stripeSecret.value());
     const sig = req.headers["stripe-signature"];
     let event;
@@ -672,7 +677,7 @@ exports.stripeWebhook = onRequest(
       }
       return res.status(200).json({received: true, error: "permanent"});
     }
-  }
+  })
 );
 
 // ─────────────────────────────────────────────────────────────
@@ -3418,8 +3423,12 @@ exports.createIdentitySession = onCall(
 //   token-not-registered" are pruned automatically.
 // ─────────────────────────────────────────────────────────────
 exports.pushNotificationDispatch = onDocumentCreated(
-  {document: "users/{uid}/notifications/{notifId}", ...LIGHT_TRIGGER},
-  async (event) => {
+  {
+    document: "users/{uid}/notifications/{notifId}",
+    ...LIGHT_TRIGGER,
+    secrets: [SENTRY_DSN],
+  },
+  wrapFunction(async (event) => {
     try {
       const uid = event.params.uid;
       const data = event.data && event.data.data();
@@ -3509,8 +3518,12 @@ exports.pushNotificationDispatch = onDocumentCreated(
       }
     } catch (err) {
       logger.error("pushNotificationDispatch error", err);
+      // Re-throw so the Sentry wrapper captures it. The original code
+      // swallowed errors here; Sentry visibility is more valuable than
+      // the (tiny) extra log line firebase-functions emits on throw.
+      throw err;
     }
-  }
+  })
 );
 
 // ─────────────────────────────────────────────────────────────
@@ -4424,8 +4437,8 @@ exports.createBillingPortalSession = onCall(
 //   (Stripe handles the maths via refund_application_fee=true).
 // ─────────────────────────────────────────────────────────────
 exports.refundOrder = onCall(
-  {secrets: [stripeSecret]},
-  async (request) => {
+  {secrets: [stripeSecret, SENTRY_DSN]},
+  wrapFunction(async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign in required.");
     }
@@ -4625,7 +4638,7 @@ exports.refundOrder = onCall(
       amountCents: refund.amount,
       fullRefund: isFullRefund,
     };
-  },
+  }),
 );
 
 // ─────────────────────────────────────────────────────────────

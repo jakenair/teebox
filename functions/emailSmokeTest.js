@@ -44,6 +44,7 @@ const http = require("http");
 const {URL} = require("url");
 
 const {sendEmail, RESEND_API_KEY} = require("./lib/email");
+const {wrapFunction, SENTRY_DSN} = require("./lib/sentry");
 
 // ── Secrets ─────────────────────────────────────────────────────
 // RESEND_API_KEY is imported from ./lib/email so we share the single
@@ -88,12 +89,13 @@ exports.dailyEmailSmoke = onSchedule({
     RESEND_WEBHOOK_SECRET,
     SMOKE_EMAIL_INBOX,
     SMOKE_ALERT_WEBHOOK,
+    SENTRY_DSN,
   ],
   timeoutSeconds: 540,
   memory: "512MiB",
-}, async () => {
+}, wrapFunction(async () => {
   await runEmailSmoke({trigger: "schedule"});
-});
+}));
 
 // ─────────────────────────────────────────────────────────────────
 // Manual trigger — POST with X-Smoke-Trigger: 1 header to force a run.
@@ -112,17 +114,18 @@ exports.dailyEmailSmokeManual = onRequest({
     RESEND_WEBHOOK_SECRET,
     SMOKE_EMAIL_INBOX,
     SMOKE_ALERT_WEBHOOK,
+    SENTRY_DSN,
   ],
   timeoutSeconds: 540,
   memory: "512MiB",
-}, async (req, res) => {
+}, wrapFunction(async (req, res) => {
   if (req.method !== "POST" || req.get("X-Smoke-Trigger") !== "1") {
     res.status(404).send("Not found");
     return;
   }
   const result = await runEmailSmoke({trigger: "manual"});
   res.status(result.ok ? 200 : 500).json(result);
-});
+}));
 
 // ─────────────────────────────────────────────────────────────────
 // Core run loop.

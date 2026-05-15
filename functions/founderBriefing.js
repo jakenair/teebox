@@ -60,6 +60,7 @@ const http = require("http");
 const {URL} = require("url");
 
 const {sendEmail, RESEND_API_KEY} = require("./lib/email");
+const {wrapFunction, SENTRY_DSN} = require("./lib/sentry");
 const cfg = require("./founderBriefingConfig");
 
 // ── Secrets ────────────────────────────────────────────────────
@@ -83,11 +84,16 @@ const SCHED_FN = {
 exports.dailyFounderBriefing = onSchedule({
   schedule: "every day 07:00",
   timeZone: "America/New_York",
-  secrets: [ANTHROPIC_API_KEY, SLACK_BRIEFING_WEBHOOK, RESEND_API_KEY],
+  secrets: [
+    ANTHROPIC_API_KEY,
+    SLACK_BRIEFING_WEBHOOK,
+    RESEND_API_KEY,
+    SENTRY_DSN,
+  ],
   ...SCHED_FN,
-}, async () => {
+}, wrapFunction(async () => {
   await runBriefing({trigger: "schedule"});
-});
+}));
 
 // ─────────────────────────────────────────────────────────────────
 // Manual trigger — POST with X-Briefing-Trigger: 1.
@@ -100,9 +106,14 @@ exports.dailyFounderBriefing = onSchedule({
 // RECIPIENT_EMAIL in founderBriefingConfig.js.
 // ─────────────────────────────────────────────────────────────────
 exports.dailyFounderBriefingManual = onRequest({
-  secrets: [ANTHROPIC_API_KEY, SLACK_BRIEFING_WEBHOOK, RESEND_API_KEY],
+  secrets: [
+    ANTHROPIC_API_KEY,
+    SLACK_BRIEFING_WEBHOOK,
+    RESEND_API_KEY,
+    SENTRY_DSN,
+  ],
   ...SCHED_FN,
-}, async (req, res) => {
+}, wrapFunction(async (req, res) => {
   if (req.method !== "POST" || req.get("X-Briefing-Trigger") !== "1") {
     res.status(404).send("Not found");
     return;
@@ -113,8 +124,12 @@ exports.dailyFounderBriefingManual = onRequest({
   } catch (e) {
     logger.error("[BRIEFING] manual trigger failed", {err: e.message || e});
     res.status(500).json({ok: false, error: e.message || String(e)});
+    // Re-throw so the Sentry wrapper captures it. The local catch is
+    // still useful — it ensures the HTTP response always lands (even
+    // before Sentry flushes), so the curl caller doesn't hang.
+    throw e;
   }
-});
+}));
 
 // ═════════════════════════════════════════════════════════════════
 // Core orchestrator
