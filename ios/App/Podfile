@@ -39,6 +39,10 @@ end
 target 'App' do
   capacitor_pods
   # Add your Pods here
+  # Sentry crash + error reporting. Pinned to ~> 8.x (released late 2025);
+  # the major-version pin guards against an 9.x SDK breaking-change rev
+  # auto-installing on a future `pod install --repo-update`.
+  pod 'Sentry', '~> 8.46'
 end
 
 post_install do |installer|

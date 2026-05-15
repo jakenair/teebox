@@ -2,6 +2,7 @@ import UIKit
 import Capacitor
 import FirebaseCore
 import FirebaseAuth
+import Sentry
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -9,6 +10,42 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // Sentry init runs FIRST so a crash inside FirebaseApp.configure
+        // (rare but seen on misconfigured GoogleService-Info.plist) is
+        // captured. PLACEHOLDER DSN — replace with the iOS DSN from
+        // Sentry → Settings → Projects → teebox-ios → Client Keys.
+        // See SENTRY_SETUP.md.
+        SentrySDK.start { options in
+            options.dsn = "https://PLACEHOLDER@sentry.io/PLACEHOLDER"
+            // Match the iOS bundle's environment: DEBUG builds report as
+            // "development", Release / TestFlight / App Store as
+            // "production". Aligns with the web init heuristic.
+            #if DEBUG
+            options.environment = "development"
+            #else
+            options.environment = "production"
+            #endif
+            // CFBundleShortVersionString is the user-visible version
+            // (e.g. "1.0.0"). Pair with the build number for uniqueness.
+            let shortVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
+            let buildNumber = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
+            options.releaseName = "teebox-ios@\(shortVersion)+\(buildNumber)"
+            options.tracesSampleRate = 0.1
+            // Privacy: screenshots + view hierarchy attachments can leak
+            // photos in listings + chat content. Disable both.
+            options.attachScreenshot = false
+            options.attachViewHierarchy = false
+            // Auto session tracking powers crash-free-user-rate in the
+            // Sentry release-health dashboard.
+            options.enableAutoSessionTracking = true
+            // PII scrubber. Mirror the web/server beforeSend behaviour.
+            options.beforeSend = { event in
+                event.user?.email = nil
+                event.user?.ipAddress = nil
+                event.user?.username = nil
+                return event
+            }
+        }
         FirebaseApp.configure()
         DispatchQueue.main.async {
             application.registerForRemoteNotifications()
