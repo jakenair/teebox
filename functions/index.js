@@ -629,7 +629,10 @@ exports.createPaymentIntent = onRequest(
       // cardFingerprint on the same hour-bucketed doc via merge:true.
       // Best-effort, never throws.
       if (callerIp) {
-        captureFraudSignal({uid: buyerId, ip: callerIp});
+        // Fire-and-forget, but guard the promise so a rejection can't become
+        // an unhandledRejection in the checkout path (improvement-pass).
+        Promise.resolve(captureFraudSignal({uid: buyerId, ip: callerIp}))
+            .catch((e) => logger.error("captureFraudSignal failed", e));
       }
 
       return res.json({
@@ -1254,7 +1257,23 @@ async function handleDisputeFundsWithdrawn(dispute, stripeClient) {
       },
     });
   } catch (revErr) {
+    // Reversal FAILED — do NOT record the seller as debited (the old code fell
+    // through and set sellerDebited:true regardless, corrupting balances).
+    // Flag for reconciliation/ops and stop. (improvement-pass hardening.)
     logger.error("funds_withdrawn: transfer reversal failed", revErr);
+    try {
+      await orderRef.set({
+        disputeFundsWithdrawn: true,
+        sellerDebited: false,
+        failedReversal: true,
+        reversalError: (revErr && revErr.message) || String(revErr),
+        disputeFundsWithdrawnAt:
+          admin.firestore.FieldValue.serverTimestamp(),
+      }, {merge: true});
+    } catch (e) {
+      logger.error("funds_withdrawn: failed-reversal marker write failed", e);
+    }
+    return;
   }
 
   await orderRef.set({
@@ -1526,7 +1545,11 @@ async function handlePaymentSucceeded(pi) {
     if (listingSnap && listingSnap.exists) {
       const listing = listingSnap.data();
       const totalQty = Math.max(1, Number(listing.quantity || 1));
-      const newSold = Math.max(0, Number(listing.quantitySold || 0)) + orderQty;
+      // Clamp so concurrent/duplicate webhook deliveries can't push sold past
+      // total (inventory invariant hardening — improvement-pass).
+      const newSold = Math.min(
+          totalQty,
+          Math.max(0, Number(listing.quantitySold || 0)) + orderQty);
       const fullySold = newSold >= totalQty;
       // Decrement quantityReserved by exactly the orderQty that this PI
       // had reserved, clamped at 0. Increment quantitySold in the same
