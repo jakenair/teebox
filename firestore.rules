@@ -1161,6 +1161,14 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // moderationQueue — behavioral anti-phisher findings (scoreMessagePhishing).
+    // Server-written ONLY (Cloud Function w/ Admin SDK bypasses rules); admins
+    // read to triage. No client writes, ever. NOT YET DEPLOYED with the trigger.
+    match /moderationQueue/{entryId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
     // ─────────────────────────────────────────────
     // PRESENCE — lightweight per-user "what am I looking at right now"
     // doc used by pushOnNewMessage to skip pushes for a recipient who
