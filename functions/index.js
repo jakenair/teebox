@@ -7992,3 +7992,8 @@ Object.assign(exports, require("./sitemapRegenerator"));
 // See SHIPPING_LABELS_DEPLOY.md for the integration checklist when v1.1
 // is ready to ship real labels.
 Object.assign(exports, require("./shippoIntegration"));
+
+// Behavioral anti-phisher (scoreMessagePhishing). ⚠️ NOT YET DEPLOYED — additive
+// onDocumentCreated trigger that runs alongside moderateMessage; writes findings
+// to moderationQueue, fail-closed. Deploy per IMPROVEMENT_PASS_2026-07-01.md.
+Object.assign(exports, require("./antiPhisher"));
