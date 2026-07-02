@@ -21,3 +21,23 @@ prep lives in `ios/IOS_BUILD_PREP.md`.
       - **After the mirror exists:** update `sellerMetaHtml()` (detail identity
         row) and the `openCheckout` seller line to read the public flag. Keep
         the two call sites identical so detail + checkout stay consistent.
+
+- [ ] **Fix 9 functions with concurrency>1 but <1 CPU (blocks ALL firebase-native
+      deploys).** `firebase deploy` (even `--only functions:X`) runs a
+      whole-codebase precheck and rejects: `onMessageHoldCreated`, `releaseHold`,
+      `listMessageHolds`, `releaseListingHold`, `moderateListingOnUpdate`,
+      `updateListing`, `updateProfile`, `markOrderShipped`, `confirmOrderDelivered`.
+      Error: *"configured to allow concurrent execution and less than one full
+      CPU. This is not supported."* gen2 requires ≥1 CPU when
+      `maxInstanceRequestConcurrency > 1`.
+      - **Impact:** `firebase deploy` is unusable until fixed; per-function
+        `gcloud functions deploy <name> --source=./functions` bypasses the
+        precheck (this is why the house deploy lane is gcloud).
+      - **Two fix options (pick one, per function):**
+        1. **Bump CPU to 1** — set `cpu: 1` (or memory ≥ the tier that yields 1
+           vCPU) in each function's runtime options, keeping current concurrency.
+        2. **Set concurrency to 1** — `concurrency: 1` in each function's options
+           (allowed at <1 CPU); lower throughput per instance but valid.
+      - Do NOT bundle with unrelated work: `moderateListingOnUpdate` is an
+        `onDocumentUpdated` trigger — treat it with the #34 migration caution.
+      - Discovered 2026-07-01 during the supervised onOrderCreatedEmail deploy.
