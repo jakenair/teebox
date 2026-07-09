@@ -5167,6 +5167,48 @@
   </div>
 </div>
 
+<!-- SELLER NAME REQUIRED MODAL (2026-07, r144) -->
+<!--
+  Listing-time identity gate. handleSellClick opens this AFTER the Stripe
+  onboard check passes but BEFORE the sell form, when the seller has no public
+  handle (profiles/{uid}.displayName empty). Single field + optional avatar,
+  written via the updateProfile callable (same content-scan path as the profile
+  editor). The prefill is a SUGGESTION from the email local-part — never the
+  Auth real name. Reuses the sell-modal styles (no new CSS rule).
+-->
+<div class="sell-modal-backdrop" id="sellerNameBackdrop" data-close-on-backdrop="close-seller-name">
+  <div class="sell-modal" role="dialog" aria-modal="true" aria-labelledby="sellerNameTitle" style="max-width:480px;">
+    <div class="modal-header">
+      <span class="modal-title" id="sellerNameTitle">Pick your seller name</span>
+      <button class="modal-close" data-action="close-seller-name" aria-label="Close" data-ico="close"></button>
+    </div>
+    <div class="sell-form">
+      <p style="margin:0 0 14px 0;font-size:13.5px;color:var(--gray-700);line-height:1.45;">
+        This is the public name buyers see on your listings and messages. Your real name stays private. You can change it anytime in your profile.
+      </p>
+      <div class="form-row">
+        <label for="sellerNameInput">Seller name</label>
+        <input type="text" id="sellerNameInput" maxlength="60" placeholder="e.g. GolfGuyChicago" autocomplete="off" />
+        <div id="sellerNameError" style="display:none;color:#c0392b;font-size:12.5px;font-weight:600;margin-top:6px;"></div>
+      </div>
+      <div class="form-row">
+        <label>Profile photo (optional)</label>
+        <div class="avatar-upload-row" style="display:flex;align-items:center;gap:12px;">
+          <div class="profile-avatar" id="sellerNameAvatarPreview" style="width:56px;height:56px;flex:0 0 auto;"></div>
+          <div>
+            <button type="button" class="avatar-upload-btn" data-action="seller-name-avatar-pick">Add a photo</button>
+            <input type="file" id="sellerNameAvatarInput" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" style="display:none" />
+            <div class="profile-meta" style="margin-top:4px;">Buyers recognize you faster with a photo — or skip for now.</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="padding:0;margin-top:1rem;">
+        <button class="btn-full green" id="saveSellerNameBtn" data-action="save-seller-name">Save &amp; continue</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- SEARCH -->
 <div class="search-overlay" id="searchOverlay" data-close-on-backdrop="close-search">
   <div class="search-box">
@@ -6834,6 +6876,29 @@ window.confirmPayment = async function() {
       window.STRIPE_CHARGES_ENABLED = onboarded;
     } catch (_e) { /* fall back to cached flag */ }
     if (!onboarded) { showStripeRequiredDialog(); return; }
+    // GATE 2 (2026-07, r144): a public seller name is REQUIRED to list. The
+    // handle lives on profiles/{uid}.displayName (world-readable, callable-only
+    // write) — NOT users/{uid}.displayName (which CURRENT_PROFILE_NAME wrongly
+    // reads) and NOT window.CURRENT_PROFILE (never assigned). So read profiles
+    // FRESH here. Empty → the lightweight "Pick your seller name" modal, which
+    // drops the seller straight into the sell form on save. bio/location are
+    // passed through so the name save can't blank existing profile content
+    // (updateProfile always writes all three). Fail OPEN on a read hiccup — the
+    // submit-time fallback re-checks authoritatively, so a flaky read never
+    // traps the seller behind this gate.
+    try {
+      const psnap = await getDoc(doc(db, 'profiles', window.CURRENT_USER.uid));
+      const pdata = psnap.exists() ? psnap.data() : null;
+      const handle = pdata && typeof pdata.displayName === 'string'
+        ? pdata.displayName.trim() : '';
+      if (!handle) {
+        window.openSellerNameModal({
+          bio: (pdata && pdata.bio) || '',
+          location: (pdata && pdata.location) || '',
+        });
+        return;
+      }
+    } catch (_e) { /* fail open — submit-time fallback still enforces */ }
     // ToS acceptance is now INLINE in the sell modal (no separate verify
     // screen) — onboarded sellers go straight to the sell flow. openSellModal
     // reveals the inline Terms row for non-verified sellers, and submitListing
@@ -8018,7 +8083,13 @@ window.confirmPayment = async function() {
   window.showSellVerifyPrompt = showSellVerifyPrompt;
 
   window.submitListing = async function() {
-    if (!window.CURRENT_USER || !window.IS_VERIFIED_SELLER) { showToast('Please verify as a seller first.'); return; }
+    // F1 fix (2026-07, r144): only hard-return when signed out. An onboarded
+    // seller who hasn't yet accepted the Seller Terms must NOT dead-end here —
+    // they fall through to the inline-terms block below (8083-8099), which
+    // records acceptance via requestSellerVerification and then publishes. The
+    // listing-create rule (firestore.rules:92-97) does NOT gate on
+    // sellerVerified, so this is purely the client-side product gate.
+    if (!window.CURRENT_USER) { showToast('Please sign in to publish.'); return; }
     // EDIT MODE: when __editingListingId is set the modal is reused as
     // an edit form. Route to the update path (updateListing callable)
     // and skip the Stripe KYC gate entirely — a seller with a live
@@ -8027,15 +8098,15 @@ window.confirmPayment = async function() {
     // "Edit path is not gated" decision below).
     if (window.__editingListingId) { return saveListingEdit(); }
     // ─────────────────────────────────────────────────────────────
-    // LIST-FIRST (2026-06): publishing NO LONGER requires Stripe Connect to be
-    // complete. The listing goes live immediately and renders as "finalizing
-    // setup" / not-buyable to buyers until charges_enabled — the real money
-    // gate lives at checkout (createPaymentIntent 409s + rolls back if the
-    // seller isn't charges-ready, before any PaymentIntent). We surface the
-    // REMAINING create preconditions below with clear, actionable messages so a
-    // Submit tap never fails silently (the bug that hit our first beta seller).
-    // `stripeChargesEnabled` is read AFTER publish only, to decide the seller
-    // "finish setup to get paid" nudge.
+    // ONBOARDED-TO-LIST (2026-06, reaffirmed 2026-07 r144): publishing REQUIRES
+    // a Stripe payout-onboarded seller. The create rule gates on
+    // users/{uid}.stripeChargesEnabled === true (firestore.rules:96), so the
+    // old "publish now, finish payout later" model is gone — handleSellClick
+    // blocks un-onboarded sellers before the form, and the pre-addDoc re-check
+    // above re-verifies it fresh. We surface the REMAINING create preconditions
+    // below with clear, actionable messages so a Submit tap never fails silently
+    // (the bug that hit our first beta seller). The checkout money-gate
+    // (createPaymentIntent) stays the independent server-side enforcement.
     //
     // Precondition (firestore.rules create gate): EMAIL must be verified. The
     // cached flag goes stale after the user clicks the verify link without
@@ -8099,6 +8170,34 @@ window.confirmPayment = async function() {
     }
     const btn = document.getElementById('submitListingBtn');
     btn.disabled = true; btn.textContent = selectedFiles.length > 0 ? 'Uploading photos…' : 'Submitting…';
+    // Pre-publish precondition re-check (2026-07, r144). Read BOTH gates FRESH
+    // so a stale client cache can't slip an un-onboarded or nameless seller
+    // into a 403 at addDoc. F5: Stripe must still be charges-enabled (the
+    // create rule gets users/{uid}.stripeChargesEnabled). Handle fallback: a
+    // public displayName must exist — defense-in-depth for the choke-point gate.
+    // Fail OPEN on a read hiccup: the server rules stay the final authority.
+    try {
+      const uid = window.CURRENT_USER.uid;
+      const [uSnap, pSnap] = await Promise.all([
+        getDoc(doc(db, 'users', uid)),
+        getDoc(doc(db, 'profiles', uid)),
+      ]);
+      if (!(uSnap.exists() && uSnap.data().stripeChargesEnabled === true)) {
+        showStripeRequiredDialog();
+        btn.disabled = false; btn.textContent = 'Submit Listing';
+        return;
+      }
+      const handle = pSnap.exists() && typeof pSnap.data().displayName === 'string'
+        ? pSnap.data().displayName.trim() : '';
+      if (!handle) {
+        window.openSellerNameModal({
+          bio: (pSnap.exists() && pSnap.data().bio) || '',
+          location: (pSnap.exists() && pSnap.data().location) || '',
+        });
+        btn.disabled = false; btn.textContent = 'Submit Listing';
+        return;
+      }
+    } catch (_e) { /* read hiccup — proceed; server rules are the final gate */ }
     // Track the just-created listing doc so we can roll it back if the
     // photo-upload step fails. Without this, a 403/network error mid-upload
     // leaves an orphaned listing doc with photos: [] in Firestore.
@@ -8165,21 +8264,12 @@ window.confirmPayment = async function() {
       } catch (_e) { /* analytics never blocks publish */ }
       closeSellModalDirect();
       showToast("You're live — your listing is on the marketplace now.", 'success');
-      // Seller "finish setup to get paid" nudge. The listing is visible now, but
-      // buyers can't purchase until Stripe Connect charges_enabled. If the seller
-      // isn't ready, prompt them to finish onboarding. Best-effort, non-blocking
-      // — reads their OWN user doc (owner-readable). The actual money gate is
-      // enforced server-side at checkout regardless.
-      (async () => {
-        try {
-          const { getDoc, doc } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
-          const us = await getDoc(doc(db, 'users', window.CURRENT_USER.uid));
-          const chargesReady = us.exists() && us.data().stripeChargesEnabled === true;
-          if (!chargesReady) {
-            setTimeout(() => { try { showStripeRequiredDialog(); } catch (_e) {} }, 1300);
-          }
-        } catch (_e) { /* non-blocking */ }
-      })();
+      // F2 (2026-07, r144): the old post-publish "finish setup to get paid"
+      // nudge was removed. Publishing now HARD-requires Stripe charges-enabled
+      // (the choke-point gate in handleSellClick + the pre-addDoc re-check both
+      // verify stripeChargesEnabled===true before we ever reach addDoc), so a
+      // seller here is always payout-ready — the nudge could never fire. The
+      // checkout money-gate remains the independent server-side enforcement.
       loadListings();
       // Contextual push prompt: ask once the seller has their first listing
       // up, framed as "get notified when buyers respond". Cooldown logic
@@ -8226,18 +8316,29 @@ window.confirmPayment = async function() {
       // back in" copy. unauthenticated is a separate case (token expired)
       // and gets the generic retry copy.
       if (code.includes('permission-denied')) {
-        // Post list-first the create rule no longer gates on charges, so a
-        // denial here is a remaining precondition — almost always email-not-
-        // verified (App Check is the rare other case). Surface the specific
-        // reason + Resend; never the old "set up payouts" misdirection and
-        // never a dead Submit. emailVerified may be stale → reload first.
+        // F5 fix (2026-07, r144): a denied create can be email-not-verified OR
+        // Stripe payouts not charges-enabled (firestore.rules:96 gets
+        // users/{uid}.stripeChargesEnabled) OR App Check. Re-check BOTH fresh
+        // instead of assuming email — the old code always blamed email, which
+        // mis-routed a genuine payout-setup gap. emailVerified may be stale →
+        // reload first.
         let emailOk = true;
         try { await window.CURRENT_USER.reload(); emailOk = !!window.CURRENT_USER.emailVerified; } catch (_e) {}
         if (!emailOk) {
           try { window.maybeShowVerifyBanner && window.maybeShowVerifyBanner(window.CURRENT_USER); } catch (_e) {}
           msg = 'Verify your email to publish — tap Resend on the banner above.';
         } else {
-          msg = "Couldn't publish — make sure all fields are valid and try again. If it persists, refresh the page.";
+          let stripeOk = true;
+          try {
+            const us = await getDoc(doc(db, 'users', window.CURRENT_USER.uid));
+            stripeOk = !!(us.exists() && us.data().stripeChargesEnabled === true);
+          } catch (_e) { /* on read failure, don't misattribute — fall to generic */ }
+          if (!stripeOk) {
+            try { showStripeRequiredDialog(); } catch (_e) {}
+            msg = 'Finish payment setup to publish — buyers pay through TeeBox.';
+          } else {
+            msg = "Couldn't publish — make sure all fields are valid and try again. If it persists, refresh the page.";
+          }
         }
       } else if (code.includes('unauthenticated')) {
         msg = 'Session expired. Please try again.';
@@ -12488,10 +12589,13 @@ function openSellModal() {
     const _vp = document.getElementById('sellVerifyPrompt');
     if (_vp) _vp.style.display = 'none';
   } catch (_e) { /* non-blocking */ }
-  // List-first orientation (#1): if the seller hasn't completed Stripe payout
-  // setup, show the non-blocking heads-up (publish now; finish payout to get
-  // paid). Reads their OWN user doc (owner-readable). Best-effort; defaults
-  // hidden, so a read failure never blocks listing. Hidden in edit mode.
+  // Defense-in-depth payout heads-up: handleSellClick already blocks
+  // un-onboarded sellers before this modal opens (routing them to the Stripe
+  // dialog), so an onboarded seller normally never sees this banner. If one
+  // ever reaches the form un-onboarded, the copy says "finish setup to publish"
+  // (before the listing goes live) — NOT the old "publish now, finish payout
+  // later". Reads their OWN user doc (owner-readable). Best-effort; defaults
+  // hidden, so a read failure never blocks the form. Hidden in edit mode.
   (async () => {
     const el = document.getElementById('sellPayoutHeadsUp');
     if (!el) return;
@@ -14645,6 +14749,7 @@ document.addEventListener('keydown',e=>{
     const so = document.getElementById('searchOverlay');
     if (so) so.classList.remove('open');
     closeModalDirect(); closeSellModalDirect(); closeDetailModalDirect();
+    if (typeof closeSellerNameDirect === 'function') closeSellerNameDirect();
     const vb = document.getElementById('verifyBackdrop');
     if (vb) vb.classList.remove('open');
     document.querySelectorAll('.info-backdrop.open').forEach(b => b.classList.remove('open'));
@@ -16748,6 +16853,124 @@ async function saveProfileEdits() {
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+// Seller-name gate (2026-07, r144). Opened by handleSellClick / submitListing
+// when the seller has no public handle (profiles/{uid}.displayName empty).
+// Single field + optional avatar, written via the updateProfile callable — the
+// SAME content-scan path as the profile editor. bio/location are passed through
+// so a name-only save never blanks existing profile content (updateProfile
+// always writes all three fields). On success we drop straight into the sell
+// form. Co-located with saveProfileEdits so httpsCallable/fns/downscaleAvatar/
+// avatarHtml/PROFILE_CACHE resolve identically.
+// ─────────────────────────────────────────────────────────────
+let _sellerNamePassthrough = { bio: '', location: '' };
+function openSellerNameModal(opts) {
+  opts = opts || {};
+  _sellerNamePassthrough = { bio: opts.bio || '', location: opts.location || '' };
+  pendingAvatarFile = null; // shared with the profile editor; reset on open
+  const uid = window.CURRENT_USER ? window.CURRENT_USER.uid : '';
+  const input = document.getElementById('sellerNameInput');
+  const err = document.getElementById('sellerNameError');
+  const preview = document.getElementById('sellerNameAvatarPreview');
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  if (input) {
+    // Prefill a SUGGESTION from the email local-part — the user can replace it.
+    // Never Auth displayName (that's the real/legal name). Set via .value (not
+    // innerHTML) so it can't inject markup.
+    const suggestion = ((window.CURRENT_USER && window.CURRENT_USER.email) || '').split('@')[0] || '';
+    input.value = suggestion;
+  }
+  if (preview) preview.innerHTML = avatarHtml({ displayName: (input && input.value) || '', id: uid });
+  const backdrop = document.getElementById('sellerNameBackdrop');
+  if (backdrop) backdrop.classList.add('open');
+  const fi = document.getElementById('sellerNameAvatarInput');
+  if (fi && !fi.__wired) { fi.__wired = true; fi.addEventListener('change', onSellerNameAvatarFile); }
+  setTimeout(() => { try { if (input) { input.focus(); input.select(); } } catch (_e) {} }, 50);
+}
+window.openSellerNameModal = openSellerNameModal;
+
+function closeSellerNameDirect() {
+  const backdrop = document.getElementById('sellerNameBackdrop');
+  if (backdrop) backdrop.classList.remove('open');
+  pendingAvatarFile = null;
+}
+window.closeSellerNameDirect = closeSellerNameDirect;
+
+async function onSellerNameAvatarFile(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) { showToast('Photo must be under 2MB.'); return; }
+  pendingAvatarFile = file;
+  const blobUrl = URL.createObjectURL(file);
+  const preview = document.getElementById('sellerNameAvatarPreview');
+  if (preview) preview.innerHTML = `<img src="${blobUrl}" alt="" />`;
+}
+
+async function saveSellerName() {
+  if (!window.CURRENT_USER) return;
+  const input = document.getElementById('sellerNameInput');
+  const err = document.getElementById('sellerNameError');
+  const btn = document.getElementById('saveSellerNameBtn');
+  const name = (input ? input.value : '').trim().slice(0, 60);
+  if (!name) {
+    if (err) { err.textContent = 'Enter a name to continue.'; err.style.display = ''; }
+    if (input) { try { input.focus(); } catch (_e) {} }
+    return;
+  }
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const uid = window.CURRENT_USER.uid;
+    // Pass bio/location through — updateProfile always writes all three, so a
+    // name-only payload would blank any existing bio/location.
+    const payload = {
+      displayName: name,
+      bio: _sellerNamePassthrough.bio || '',
+      location: _sellerNamePassthrough.location || '',
+    };
+    if (pendingAvatarFile) {
+      const { getStorage, ref: sref, uploadBytes, getDownloadURL } =
+        await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js");
+      const st = getStorage();
+      const avaFile = await downscaleAvatar(pendingAvatarFile);
+      const ext = (avaFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const ref = sref(st, `avatars/${uid}/${Date.now()}.${ext}`);
+      await uploadBytes(ref, avaFile);
+      payload.avatarUrl = await getDownloadURL(ref);
+    }
+    // Resolve the callable via a LOCAL import — the proven pattern used by the
+    // 17 other plain-block callables (sendMessage, incrementListingView, the
+    // Stripe callables, …). We deliberately do NOT reuse the bare
+    // `httpsCallable(fns, …)` reference that saveProfileEdits/confirmShip/
+    // confirmDelivery use: `fns`/`httpsCallable` are NOT bound in this script
+    // block's scope (module-scope import at 5869 isn't visible here, and no
+    // window mirror exists), so a bare reference would ReferenceError. See
+    // AUTONOMOUS_RUN_2026-07-09.md → "bare-fns latent-bug" finding.
+    const { getFunctions, httpsCallable } =
+      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
+    const fns = getFunctions();
+    await httpsCallable(fns, 'updateProfile')(payload);
+    PROFILE_CACHE.delete(uid);
+    window.CURRENT_PROFILE_NAME = name; // warm the badge cache
+    pendingAvatarFile = null;
+    closeSellerNameDirect();
+    openSellModal();
+  } catch (e) {
+    console.error('saveSellerName failed:', e);
+    if (window.isContentViolationError && window.isContentViolationError(e)) {
+      showContentViolationToast();
+    } else if (err) {
+      err.textContent = 'Could not save your name. Please try again.';
+      err.style.display = '';
+    } else {
+      showToast('Could not save your name. Please try again.');
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save & continue'; }
+  }
+}
+window.saveSellerName = saveSellerName;
+
 // Pin / unpin a featured listing on the seller's own profile (Feature #7).
 // Pass listingId to pin, or null to unpin.
 async function pinListingToProfile(listingId) {
@@ -17949,6 +18172,9 @@ A['open-report-review']       = (el) => { if (!window.requireAuth('to report a r
 A['confirm-report-review']    = () => { if (!window.requireAuth('to submit your report')) return; confirmReportReview(); };
 A['close-sell-direct']       = () => closeSellModalDirect();
 A['close-stripe-required']   = () => closeStripeRequiredDirect();
+A['close-seller-name']       = () => closeSellerNameDirect();
+A['seller-name-avatar-pick'] = () => { const el = document.getElementById('sellerNameAvatarInput'); if (el) el.click(); };
+A['save-seller-name']        = () => { if (!window.requireAuth('to set your seller name')) return; saveSellerName(); };
 A['submit-listing']          = () => { if (!window.requireAuth('to publish your listing')) return; submitListing(); };
 A['ai-write-desc']            = () => { if (!window.requireAuth('to use AI description')) return; aiWriteDescription(); };
 A['ai-suggest-price']         = () => { if (!window.requireAuth('to suggest a price')) return; aiSuggestPrice(); };
