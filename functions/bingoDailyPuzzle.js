@@ -60,6 +60,7 @@
 // client produce identical 9-course arrays for the same date.
 // ─────────────────────────────────────────────────────────────────────────────
 
+const {wrapFunction} = require("./lib/sentry"); // r345: no-op until SENTRY_DSN is set
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {logger} = require("firebase-functions");
@@ -251,7 +252,7 @@ async function writePuzzleForDate(db, dateStr) {
 // running slightly ahead of UTC midnight finds the next puzzle ready.
 exports.generateDailyBingoPuzzle = onSchedule(
     {schedule: "0 0 * * *", timeZone: "UTC", ...SCHEDULED_BATCH},
-    async () => {
+    wrapFunction("generateDailyBingoPuzzle", "onSchedule", async () => {
       const db = admin.firestore();
       const today = todayUtcDateKey();
       const dates = [];
@@ -283,7 +284,7 @@ exports.generateDailyBingoPuzzle = onSchedule(
           {results},
       );
     },
-);
+));
 
 // ── Manual callable — pre-generate a range of dates ─────────────────────────
 // Founder-only callable that backfills/regenerates a date range. Useful

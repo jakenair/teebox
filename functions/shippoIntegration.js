@@ -46,6 +46,7 @@
  * flat $0.05/label transaction fee stays platform-paid.
  */
 
+const {wrapFunction} = require("./lib/sentry"); // r345: no-op until SENTRY_DSN is set
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {defineSecret} = require("firebase-functions/params");
 const {logger} = require("firebase-functions");
@@ -356,7 +357,7 @@ exports.createShippingLabel = onCall(
     // STRIPE_SECRET_KEY dropped from this binding with Structure 1's
     // payout-deduction retirement — the label flow makes no Stripe calls.
     {...USER_CALLABLE, secrets: [SHIPPO_API_KEY, OPS_ALERT_WEBHOOK]},
-    async (request) => {
+    wrapFunction("createShippingLabel", "onCall", async (request) => {
       if (!request.auth) {
         throw new HttpsError("unauthenticated", "Sign in required.");
       }
@@ -821,7 +822,7 @@ exports.createShippingLabel = onCall(
         env,
       };
     },
-);
+));
 
 /**
  * getShippingFeatureFlag — lightweight callable for the client to

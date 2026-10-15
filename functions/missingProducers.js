@@ -33,6 +33,7 @@
  *   trigger — emailTriggers.js has no handler for `priceDropEvents/{id}`).
  */
 
+const {wrapFunction} = require("./lib/sentry"); // r345: no-op until SENTRY_DSN is set
 const {logger} = require("firebase-functions");
 const {onRequest} = require("firebase-functions/v2/https");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
@@ -483,7 +484,7 @@ exports.stripeConnectWebhook = onRequest(
       ...WEBHOOK_FN,
       secrets: [stripeSecret, stripeConnectWebhookSecret],
     },
-    async (req, res) => {
+    wrapFunction("stripeConnectWebhook", "onRequest", async (req, res) => {
       const stripeClient = stripe(stripeSecret.value());
       const sig = req.headers["stripe-signature"];
       // Empty-body probes from scanners hitting the public URL fail
@@ -616,7 +617,7 @@ exports.stripeConnectWebhook = onRequest(
         return res.status(200).json({received: true, error: "permanent"});
       }
     },
-);
+));
 
 // ═══════════════════════════════════════════════════════════════════════
 // PRODUCER 3 — saved-search match (V2)

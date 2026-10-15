@@ -27,6 +27,7 @@
 // catches the missing-doc case before users notice.
 // ─────────────────────────────────────────────────────────────────────────────
 
+const {wrapFunction} = require("./lib/sentry"); // r345: no-op until SENTRY_DSN is set
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {onRequest} = require("firebase-functions/v2/https");
 const {logger} = require("firebase-functions");
@@ -282,9 +283,9 @@ exports.dailyBingoMonitor = onSchedule({
   secrets: [SMOKE_ALERT_WEBHOOK],
   timeoutSeconds: 60,
   memory: "256MiB",
-}, async () => {
+}, wrapFunction("dailyBingoMonitor", "onSchedule", async () => {
   await runMonitor({trigger: "schedule"});
-});
+}));
 
 // ── Manual trigger ─────────────────────────────────────────────────────────
 exports.dailyBingoMonitorManual = onRequest({

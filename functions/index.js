@@ -1,3 +1,4 @@
+const {wrapFunction} = require("./lib/sentry"); // r345: no-op until SENTRY_DSN is set
 const {onRequest, onCall, HttpsError} = require("firebase-functions/v2/https");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {
@@ -294,7 +295,7 @@ exports.createPaymentIntent = onRequest(
     minInstances: 1,
     maxInstances: 50,
   },
-  async (req, res) => {
+  wrapFunction("createPaymentIntent", "onRequest", async (req, res) => {
     if (req.method !== "POST") {
       return res.status(405).json({error: "Method not allowed"});
     }
@@ -791,7 +792,7 @@ exports.createPaymentIntent = onRequest(
       return res.status(500).json({error: "Internal error"});
     }
   }
-);
+));
 
 // ─────────────────────────────────────────────────────────────
 // stripeWebhook
@@ -816,7 +817,7 @@ exports.stripeWebhook = onRequest(
     concurrency: 200,
     maxInstances: 50,
   },
-  async (req, res) => {
+  wrapFunction("stripeWebhook", "onRequest", async (req, res) => {
     const stripeClient = stripe(stripeSecret.value());
     const sig = req.headers["stripe-signature"];
     let event;
@@ -1022,7 +1023,7 @@ exports.stripeWebhook = onRequest(
       return res.status(200).json({received: true, error: "permanent"});
     }
   }
-);
+));
 
 // ─────────────────────────────────────────────────────────────
 // Pro Seller subscription handlers
@@ -1955,7 +1956,7 @@ exports.expireListings = onSchedule(
     memory: "512MiB",
     timeoutSeconds: 300,
   },
-  async () => {
+  wrapFunction("expireListings", "onSchedule", async () => {
     const db = admin.firestore();
     const now = admin.firestore.Timestamp.now();
     const snap = await db
@@ -1978,7 +1979,7 @@ exports.expireListings = onSchedule(
     await batch.commit();
     logger.info(`expireListings: flipped ${snap.size} listing(s) to expired`);
   }
-);
+));
 
 // ─────────────────────────────────────────────────────────────
 // moderateImage (callable, STUB)
@@ -4029,7 +4030,7 @@ exports.expireOldOffers = onSchedule(
     memory: "512MiB",
     timeoutSeconds: 300,
   },
-  async () => {
+  wrapFunction("expireOldOffers", "onSchedule", async () => {
     try {
       const db = admin.firestore();
       const now = admin.firestore.Timestamp.now();
@@ -4065,7 +4066,7 @@ exports.expireOldOffers = onSchedule(
       logger.error("expireOldOffers error", err);
     }
   }
-);
+));
 
 // ─────────────────────────────────────────────────────────────
 // generateReferralCode (callable)
@@ -5627,7 +5628,7 @@ exports.sendBrandedVerification = onCall(
 // ─────────────────────────────────────────────────────────────
 exports.createStripeOnboardingLink = onCall(
   {secrets: [stripeSecret]},
-  async (request) => {
+  wrapFunction("createStripeOnboardingLink", "onCall", async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign in required.");
     }
@@ -5691,7 +5692,7 @@ exports.createStripeOnboardingLink = onCall(
     });
     return {url: link.url, accountId};
   },
-);
+));
 
 exports.getStripeAccountStatus = onCall(
   {secrets: [stripeSecret], ...USER_CALLABLE},
@@ -6007,7 +6008,7 @@ exports.refundOrder = onCall(
   // after the Stripe refund + Firestore mirror succeed. ADMIN_ALLOWLIST
   // is bound so isAdminEmail() can resolve the admin branch.
   {secrets: [stripeSecret, posthogSecret, ADMIN_ALLOWLIST, OPS_ALERT_WEBHOOK]},
-  async (request) => {
+  wrapFunction("refundOrder", "onCall", async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign in required.");
     }
@@ -6314,7 +6315,7 @@ exports.refundOrder = onCall(
       fullRefund: isFullRefund,
     };
   },
-);
+));
 
 // ─────────────────────────────────────────────────────────────
 // generateListingDescription + suggestListingPrice (Gemini) RETIRED

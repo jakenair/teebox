@@ -21,6 +21,7 @@
  * exist yet — keeps deploys green while the build pipeline catches up.
  */
 
+const {wrapFunction} = require("./lib/sentry"); // r345: no-op until SENTRY_DSN is set
 const crypto = require("crypto");
 const {onRequest, onCall, HttpsError} = require("firebase-functions/v2/https");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
@@ -339,7 +340,7 @@ async function resolvePartyEmail(party, fallbackUid) {
 // 1. Order placed → buyer + seller
 exports.onOrderCreatedEmail = onDocumentCreated(
     {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
-    async (event) => {
+    wrapFunction("onOrderCreatedEmail", "onDocumentCreated", async (event) => {
       const order = {id: event.params.orderId, ...(event.data && event.data.data())};
       if (!order || !order.buyerId) return;
       const {buyer, seller, listing} = await loadOrderParties(order);
@@ -379,7 +380,7 @@ exports.onOrderCreatedEmail = onDocumentCreated(
       });
       await Promise.allSettled(tasks);
     },
-);
+));
 
 // 2. Label created → buyer
 exports.onOrderLabelEmail = onDocumentUpdated(
@@ -501,7 +502,7 @@ exports.onOrderShippingStatusEmail = onDocumentUpdated(
 // 6. Funds released → seller
 exports.onPayoutReleasedEmail = onDocumentCreated(
     {document: "payouts/{payoutId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
-    async (event) => {
+    wrapFunction("onPayoutReleasedEmail", "onDocumentCreated", async (event) => {
       const payout = {id: event.params.payoutId, ...(event.data && event.data.data())};
       if (!payout || !payout.sellerId) return;
       const db = admin.firestore();
@@ -530,12 +531,12 @@ exports.onPayoutReleasedEmail = onDocumentCreated(
         ctx: {order, seller, payout},
       });
     },
-);
+));
 
 // 7. Refund issued → buyer
 exports.onRefundEmail = onDocumentCreated(
     {document: "refunds/{refundId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
-    async (event) => {
+    wrapFunction("onRefundEmail", "onDocumentCreated", async (event) => {
       const refund = {id: event.params.refundId, ...(event.data && event.data.data())};
       if (!refund || !refund.orderId) return;
       const db = admin.firestore();
@@ -559,7 +560,7 @@ exports.onRefundEmail = onDocumentCreated(
         ctx: {order, buyer, refund},
       });
     },
-);
+));
 
 // 8. Dispute opened → buyer + seller
 exports.onDisputeOpenedEmail = onDocumentCreated(
@@ -837,7 +838,7 @@ exports.weeklyDigestScheduler = onSchedule(
 const AUTO_CONFIRM_DAYS = 7;
 exports.autoConfirmDeliveryScheduler = onSchedule(
     {schedule: "0 16 * * *", ...SCHED_FN},
-    async () => {
+    wrapFunction("autoConfirmDeliveryScheduler", "onSchedule", async () => {
       const db = admin.firestore();
       const cutoff = new Date(Date.now() - AUTO_CONFIRM_DAYS * 24 * 60 * 60 * 1000);
       const snap = await db
@@ -885,7 +886,7 @@ exports.autoConfirmDeliveryScheduler = onSchedule(
         logger.info(`autoConfirmDeliveryScheduler: auto-confirmed ${confirmed} order(s)`);
       }
     },
-);
+));
 
 // ═══════════════════════════════════════════════════════════════════════
 // E. updateEmailPreferences — callable preference center
@@ -1146,7 +1147,7 @@ exports.markOrderShipped = onCall(
     // gcloud ignores this config — you MUST pass `--memory=512Mi` explicitly.
     {...EMAIL_FN, memory: "512MiB",
       secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK]},
-    async (request) => {
+    wrapFunction("markOrderShipped", "onCall", async (request) => {
       if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
       const uid = request.auth.uid;
       const d = request.data || {};
@@ -1223,13 +1224,13 @@ exports.markOrderShipped = onCall(
       }
       return {ok: true};
     },
-);
+));
 
 exports.confirmOrderDelivered = onCall(
     // memory 512MiB — see markOrderShipped note (gcloud needs --memory=512Mi).
     {...EMAIL_FN, memory: "512MiB",
       secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK]},
-    async (request) => {
+    wrapFunction("confirmOrderDelivered", "onCall", async (request) => {
       if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
       const uid = request.auth.uid;
       const orderId = (request.data || {}).orderId;
@@ -1325,7 +1326,7 @@ exports.confirmOrderDelivered = onCall(
       }
       return {ok: true};
     },
-);
+));
 
 // ═══════════════════════════════════════════════════════════════════════
 module.exports.__emailTriggersLoaded = true;

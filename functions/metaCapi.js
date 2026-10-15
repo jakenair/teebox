@@ -25,6 +25,7 @@
 // Fails CLOSED and SILENT: no token, no pixel, a network error or a 4xx all
 // log and return. A measurement call must never affect an order.
 
+const {wrapFunction} = require("./lib/sentry"); // r345: no-op until SENTRY_DSN is set
 const {onDocumentCreated} = require("firebase-functions/v2/firestore");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {defineSecret} = require("firebase-functions/params");
@@ -144,7 +145,7 @@ function buildUserData(order) {
  */
 exports.capiPurchaseOnOrderCreated = onDocumentCreated(
     {document: "orders/{orderId}", ...LIGHT, secrets: [META_CAPI_TOKEN]},
-    async (event) => {
+    wrapFunction("capiPurchaseOnOrderCreated", "onDocumentCreated", async (event) => {
       const snap = event.data;
       if (!snap) return;
       const order = snap.data() || {};
@@ -208,7 +209,7 @@ exports.capiPurchaseOnOrderCreated = onDocumentCreated(
             {orderId, body: res.body});
       }
     },
-);
+));
 
 
 // ─────────────────────────────────────────────────────────────────────────
