@@ -167,6 +167,19 @@
   window.__popupResolver = browserPopupRedirectResolver;
 
   const db = getFirestore(app);
+  // LOCAL TEST-MODE HARNESS: point the SDKs at the emulators (see window.__TB_EMU in index.html).
+  if (window.__TB_EMU) {
+    try {
+      const E = window.__TB_EMU;
+      const { connectAuthEmulator } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js");
+      const { connectFirestoreEmulator } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+      const { connectFunctionsEmulator, getFunctions: _gf } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
+      connectAuthEmulator(auth, `http://${E.host}:${E.authPort}`, { disableWarnings: true });
+      connectFirestoreEmulator(db, E.host, E.firestorePort);
+      connectFunctionsEmulator(_gf(app), E.host, E.functionsPort);
+      console.info('[emu] SDKs connected to local emulators');
+    } catch (e) { console.error('[emu] connect failed', e); }
+  }
   const storage = getStorage(app);
   const fns = getFunctions(app);
   let currentUser = null;

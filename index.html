@@ -96,6 +96,23 @@
 // warm) polls this and resumes within ~3 s of the hold clearing.
 // Why: on Slow 3G the 2026-10-20 timeline showed the reCAPTCHA bundle starting
 // mid-sign-up and the Auth SDK waiting ~40 s for an App Check token.
+// LOCAL TEST-MODE HARNESS (scripts/local-checkout.mjs). Active ONLY on
+// 127.0.0.1/localhost AND when localStorage.tb_emulators === '1': the app then
+// talks to the Firebase emulators (Auth 9099, Firestore 8080, Functions 5001)
+// and Stripe TEST keys. Inert everywhere else — production never sees this.
+window.__TB_EMU = (function () {
+  try {
+    if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return null;
+    if (localStorage.getItem('tb_emulators') !== '1') return null;
+    return {
+      host: '127.0.0.1', authPort: 9099, firestorePort: 8080, functionsPort: 5001,
+      functionsBase: 'http://127.0.0.1:5001/teebox-market/us-central1',
+      firestoreRest: 'http://127.0.0.1:8080/v1/projects/teebox-market/databases/(default)/documents',
+      stripePk: localStorage.getItem('tb_stripe_pk_test') || '',
+      returnUrl: location.origin + '/?checkout=complete'
+    };
+  } catch (_e) { return null; }
+})();
 window.__authBusy = function() {
   var g = document.getElementById('authScreen');
   var busy = !!((g && g.classList.contains('open')) || window.__authInFlight);
@@ -7578,7 +7595,7 @@ window.__phDeferLoad = function(load) {
             select: {fields: ['title', 'brand', 'ask', 'photos', 'photoVariants', 'createdAt'].map(function (f) { return {fieldPath: f}; })},
             where: {fieldFilter: {field: {fieldPath: 'status'}, op: 'EQUAL', value: {stringValue: 'active'}}},
             orderBy: [{field: {fieldPath: 'createdAt'}, direction: 'DESCENDING'}], limit: 14}});
-          fetch('https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents:runQuery', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body})
+          fetch(((window.__TB_EMU && window.__TB_EMU.firestoreRest) || 'https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents') + ':runQuery', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body})
             .then(function (r) { return r.ok ? r.json() : []; })
             .then(function (rows) {
               if (window.__listingsLoaded || !grid.isConnected || grid.children.length) return;
@@ -8250,8 +8267,8 @@ window.__phDeferLoad = function(load) {
 //      contents with the file Stripe gives you, then redeploy.
 // Google Pay needs no domain step — works once the Payment Element loads.
 // ──────────────────────────────────────────────────────────────────────
-const STRIPE_PK = 'pk_live_51TNLBCACdHwBgjjdvEbJm8dnyMSpoOUBMlm9NA3GRpUbRIacTVWyAOwNE5Uz7a0epMm7vxO7WuMENFQojWR2JQy800wZTQ934p';
-const CLOUD_FUNCTION_URL = 'https://us-central1-teebox-market.cloudfunctions.net/createPaymentIntent';
+const STRIPE_PK = (window.__TB_EMU && window.__TB_EMU.stripePk) || 'pk_live_51TNLBCACdHwBgjjdvEbJm8dnyMSpoOUBMlm9NA3GRpUbRIacTVWyAOwNE5Uz7a0epMm7vxO7WuMENFQojWR2JQy800wZTQ934p';
+const CLOUD_FUNCTION_URL = (window.__TB_EMU ? window.__TB_EMU.functionsBase + '/createPaymentIntent' : 'https://us-central1-teebox-market.cloudfunctions.net/createPaymentIntent');
 let stripeInstance = null;
 let stripeElements = null;       // current Elements instance (rebuilt per checkout — clientSecret is per-PI)
 let paymentElement = null;       // the mounted Payment Element
@@ -9066,7 +9083,7 @@ window.confirmPayment = async function() {
       elements: stripeElements,
       redirect: 'if_required',
       confirmParams: {
-        return_url: 'https://teeboxmarket.com/?checkout=complete',
+        return_url: (window.__TB_EMU && window.__TB_EMU.returnUrl) || 'https://teeboxmarket.com/?checkout=complete',
         shipping: shippingForStripe || undefined,
       },
     });
