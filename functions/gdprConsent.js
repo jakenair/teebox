@@ -41,8 +41,8 @@ const CURRENT_CONSENT_VERSION = 1;
 // the send gate). Don't refactor to a shared import without checking that
 // gdprConsent.js can't be required without pulling in the Resend SDK.
 const MARKETING_PREF_KEYS = [
-  "savedSearchMatches",
-  "priceDrops",
+  // r361: savedSearchMatches / priceDrops / follows are PREFERENCE categories
+  // (user-initiated alerts) and no longer ride the marketing-consent cascade.
   "abandonedDraft",
   "abandonedCart",
   "reviewRequests",

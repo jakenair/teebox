@@ -63,6 +63,7 @@ const CATEGORIES = Object.freeze({
   TRANSACTIONAL: "transactional",
   SAVED_SEARCH: "savedSearchMatches",
   PRICE_DROP: "priceDrops",
+  FOLLOWS: "follows",
   ABANDONED_DRAFT: "abandonedDraft",
   ABANDONED_CART: "abandonedCart",
   REVIEW_REQUEST: "reviewRequests",
@@ -80,8 +81,6 @@ const TRANSACTIONAL_CATEGORIES = new Set([CATEGORIES.TRANSACTIONAL]);
  * (don't do that without legal review).
  */
 const MARKETING_CATEGORIES = new Set([
-  CATEGORIES.SAVED_SEARCH,
-  CATEGORIES.PRICE_DROP,
   CATEGORIES.ABANDONED_DRAFT,
   CATEGORIES.ABANDONED_CART,
   CATEGORIES.REVIEW_REQUEST,
@@ -90,8 +89,27 @@ const MARKETING_CATEGORIES = new Set([
   CATEGORIES.PRODUCT_UPDATES,
 ]);
 
+/**
+ * r361: PREFERENCE categories — alerts the user explicitly asked for by
+ * watching a listing, saving a search or following a seller. Not marketing
+ * (no GDPR consent gate, no marketing pause), but not transactional either:
+ * they honour emailPrefs[category] === false and the bounce suppression
+ * list, and they carry List-Unsubscribe headers. Before r361 these sat in
+ * MARKETING_CATEGORIES, so ~97% of accounts (no marketing consent) could
+ * never receive an alert they had set up themselves.
+ */
+const PREFERENCE_CATEGORIES = new Set([
+  CATEGORIES.SAVED_SEARCH,
+  CATEGORIES.PRICE_DROP,
+  CATEGORIES.FOLLOWS,
+]);
+
 function isTransactional(category) {
   return TRANSACTIONAL_CATEGORIES.has(category);
+}
+
+function isPreference(category) {
+  return PREFERENCE_CATEGORIES.has(category);
 }
 
 function isMarketing(category) {
@@ -445,6 +463,8 @@ module.exports = {
   isMarketing,
   CATEGORIES,
   MARKETING_CATEGORIES,
+  PREFERENCE_CATEGORIES,
+  isPreference,
   RESEND_API_KEY,
   UNSUBSCRIBE_SECRET,
   FROM,

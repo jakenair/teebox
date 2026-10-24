@@ -4170,77 +4170,11 @@ exports.reconcileReferralCredits = onSchedule(
   }
 );
 
-// ─────────────────────────────────────────────────────────────
-// notifyOnWatchlistPriceDrop (scheduled, every 4 hours)
-//   For each listing whose ask price decreased since the last
-//   recorded `lastPriceCheck` value, write a notification doc to
-//   every user who has it in their watchlist. Uses a small
-//   index doc (`pricesIndex/{listingId}`) to remember the
-//   previous price between runs.
-// ─────────────────────────────────────────────────────────────
-exports.notifyOnWatchlistPriceDrop = onSchedule(
-  {schedule: "every 4 hours", ...SCHEDULED_BATCH},
-  async () => {
-    try {
-      const db = admin.firestore();
-      const listingsSnap = await db.collection("listings")
-        .where("status", "==", "active")
-        .limit(500)
-        .get();
-
-      let notified = 0;
-      for (const doc of listingsSnap.docs) {
-        const listing = doc.data();
-        const ask = Number(listing.ask || 0);
-        if (!ask) continue;
-
-        const idxRef = db.collection("pricesIndex").doc(doc.id);
-        const idx = await idxRef.get();
-        const prev = idx.exists ? Number(idx.data().ask || 0) : 0;
-
-        // Always update the index. Only notify if it dropped.
-        await idxRef.set({ask, updatedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
-        if (prev <= 0 || ask >= prev) continue;
-
-        // Find users who have this listing in their watchlist
-        const watchSnap = await db.collectionGroup("watchlist")
-          .where("listingId", "==", doc.id)
-          .limit(200)
-          .get();
-        if (watchSnap.empty) continue;
-
-        const drop = prev - ask;
-        const pct = Math.round((drop / prev) * 100);
-
-        const batch = db.batch();
-        watchSnap.forEach((w) => {
-          // Path is users/{uid}/watchlist/{listingId}; uid is parent.parent.id
-          const uid = w.ref.parent.parent.id;
-          if (uid === listing.sellerId) return; // don't notify the seller
-          const notifRef = db.collection("users").doc(uid)
-            .collection("notifications").doc();
-          batch.set(notifRef, {
-            kind: "price-drop",
-            listingId: doc.id,
-            listingTitle: listing.title || "Listing",
-            previousAsk: prev,
-            currentAsk: ask,
-            dropAmount: drop,
-            dropPct: pct,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            read: false,
-          });
-        });
-        await batch.commit();
-        notified += watchSnap.size;
-      }
-
-      logger.info(`notifyOnWatchlistPriceDrop: wrote ${notified} notification(s)`);
-    } catch (err) {
-      logger.error("notifyOnWatchlistPriceDrop error", err);
-    }
-  }
-);
+// notifyOnWatchlistPriceDrop REMOVED r361 (2026-10-24): it queried
+// collectionGroup("watchlist"), a subcollection nothing ever wrote (likes live
+// in users/{uid}.watchlist), so it never notified anyone and only churned
+// pricesIndex/ every 4 hours. Price-drop alerts return in r362 on a real
+// watchers graph. Cloud function + scheduler deleted alongside this commit.
 
 // ─────────────────────────────────────────────────────────────
 // NSFW / SafeSearch helpers (Cloud Vision)

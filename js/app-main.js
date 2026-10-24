@@ -3429,13 +3429,14 @@ async function loadNotifications(force) {
           <div class="notif-skeleton-bar" style="width:36px"></div>
         </div>`).join('')}
     </div>`;
-  const [offersR, ordersR, msgsR, stripeR] = await Promise.all([
+  const [offersR, ordersR, msgsR, stripeR, inboxR] = await Promise.all([
     fetchNotifOffers().catch(e => ({ error: true, msg: e && e.message || 'error' })),
     fetchNotifOrders().catch(e => ({ error: true, msg: e && e.message || 'error' })),
     fetchNotifUnreadMessages().catch(e => ({ error: true, msg: e && e.message || 'error' })),
     fetchNotifStripeStatus().catch(e => ({ error: true, msg: e && e.message || 'error' })),
+    fetchNotifInbox().catch(e => ({ error: true, msg: e && e.message || 'error' })),
   ]);
-  const data = { offers: offersR, orders: ordersR, messages: msgsR, stripe: stripeR };
+  const data = { offers: offersR, orders: ordersR, messages: msgsR, stripe: stripeR, inbox: inboxR };
   window.__notifCache = { ts: Date.now(), data };
   renderNotifications(data);
 }
@@ -3619,6 +3620,29 @@ function renderNotifications(data) {
   if (!body) return;
   const sections = [];
 
+  // r361: in-app alerts. Until now users/{uid}/notifications was written by
+  // ~20 server paths and read by nothing — the bell only showed live
+  // offers/orders/messages queries. Each doc is normalized by `kind` into a
+  // title/sub/route (see normalizeNotif); unread rows are bold with a dot.
+  const inbox = Array.isArray(data.inbox) ? data.inbox : [];
+  const unread = inbox.filter(n => !n.read).length;
+  if (inbox.length) {
+    sections.push(`<div class="notif-section">
+      <div class="notif-section-head"><span>Alerts</span><span class="notif-section-count">${unread}</span></div>
+      ${inbox.map(n => {
+        const v = normalizeNotif(n);
+        return `<button type="button" class="notif-row${n.read ? '' : ' unread'}" data-action="notif-open-item" data-notif-id="${window.safeAttr(n.id)}">
+          <div class="notif-row-body">
+            <div class="notif-row-title">${window.safeText(v.title)}</div>
+            <div class="notif-row-sub">${window.safeText(v.sub)}</div>
+          </div>
+          <div class="notif-row-meta">${window.safeText(formatRelativeTime(n.createdAt))}</div>
+        </button>`;
+      }).join('')}
+      ${unread ? '<div class="notif-inbox-actions"><button type="button" data-action="notif-mark-all-read">Mark all read</button></div>' : ''}
+    </div>`);
+  }
+
   // Section: offers
   sections.push(renderNotifSection({
     title: 'Offers received',
@@ -3703,7 +3727,8 @@ function renderNotifications(data) {
   const ordersEmpty   = !data.orders   || (Array.isArray(data.orders)   && data.orders.length === 0);
   const msgsEmpty     = !data.messages || (Array.isArray(data.messages) && data.messages.length === 0);
   const stripeNoAction = !data.stripe || data.stripe.error || !data.stripe.needsAction;
-  const allEmpty = offersEmpty && ordersEmpty && msgsEmpty && stripeNoAction;
+  const inboxEmpty    = !Array.isArray(data.inbox) || data.inbox.length === 0; // r361
+  const allEmpty = offersEmpty && ordersEmpty && msgsEmpty && stripeNoAction && inboxEmpty;
   const anyError = (data.offers && data.offers.error) || (data.orders && data.orders.error)
     || (data.messages && data.messages.error);
 
@@ -3739,9 +3764,100 @@ function renderNotifSection({ title, result, errorMsg, emptyMsg, rowsHtml }) {
   </div>`;
 }
 
+// ── r361: in-app alert inbox ─────────────────────────────────────
+async function fetchNotifInbox() {
+  if (!window.CURRENT_USER) return [];
+  const { getFirestore, collection, query, orderBy, limit, getDocs } =
+    await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+  const db = getFirestore();
+  const snap = await getDocs(query(
+    collection(db, 'users', window.CURRENT_USER.uid, 'notifications'),
+    orderBy('createdAt', 'desc'), limit(30)));
+  const cutoff = Date.now() - 30 * 24 * 3600 * 1000;
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() }))
+    .filter(n => { const t = n.createdAt && n.createdAt.toMillis ? n.createdAt.toMillis() : 0; return !t || t >= cutoff; });
+}
+// Producers write heterogeneous docs (kind vs type, varied fields). Map each
+// known kind to copy + a route; unknown kinds fall back to a generic row so
+// nothing the server writes is invisible again.
+function normalizeNotif(n) {
+  const kind = String(n.kind || n.type || '').replace(/_/g, '-');
+  const t = (x) => String(x || '').trim();
+  const title = t(n.title), body = t(n.body || n.preview || n.message);
+  const L = n.listingTitle || n.title || '';
+  switch (kind) {
+    case 'listing-liked': return { title: `${t(n.likerName) || 'Someone'} liked your listing`, sub: t(n.preview) || 'Open it to see the listing', route: ['listing', n.listingId] };
+    case 'price-drop': return { title: 'Price drop on an item you like', sub: `${L}${n.currentAsk ? ` · now $${Number(n.currentAsk).toLocaleString()}` : ''}`, route: ['listing', n.listingId] };
+    case 'saved-search-match': return { title: 'New listing for your saved search', sub: L || body, route: ['listing', n.listingId] };
+    case 'buyer-interest': return { title: 'A buyer is interested', sub: body || L || 'Finish setting up payouts so they can buy', route: ['shop'] };
+    case 'listings-hidden': return { title: 'Your listings are paused', sub: body || 'Set up payouts to put them back on the marketplace', route: ['shop'] };
+    case 'payout-setup-nudge': return { title: 'Set up payouts', sub: body || 'Your listing is live — connect a bank account to get paid', route: ['shop'] };
+    case 'listing-available': return { title: 'An item you wanted is available', sub: L || body, route: ['listing', n.listingId] };
+    case 'listing-under-review': return { title: 'A listing is under review', sub: body || L, route: ['shop'] };
+    case 'new-message': return { title: title || 'New message', sub: body, route: ['inbox'] };
+    case 'offer-received': return { title: title || 'New offer', sub: body, route: ['shop-offers'] };
+    case 'offer-accepted': case 'offer-countered': case 'offer-declined': case 'offer-updated': return { title: title || 'Offer update', sub: body, route: ['my-offers'] };
+    case 'order-placed': case 'order-confirmed': case 'order-shipped': case 'order-delivered-seller': case 'order-delivered-buyer': return { title: title || 'Order update', sub: body || L, route: ['orders'] };
+    case 'payout-released': case 'payout-failed': case 'chargeback': return { title: title || 'Payout update', sub: body, route: ['shop'] };
+    case 'pro-welcome': case 'pro-payment-failed': case 'pro-payment-retry-succeeded': case 'pro-downgraded': case 'pro-payment-action-required': return { title: title || 'Pro Seller', sub: body, route: ['shop'] };
+    case 'passport-photo-removed': return { title: 'A Passport photo was removed', sub: body, route: ['passport'] };
+    case 'bingo-daily-reminder': case 'bingo-streak-saver': return { title: title || 'Logo Bingo', sub: body, route: ['bingo'] };
+    default: return { title: title || 'Activity on TeeBox', sub: body || L, route: n.listingId ? ['listing', n.listingId] : null };
+  }
+}
+async function markNotifRead(ids) {
+  if (!window.CURRENT_USER || !ids.length) return;
+  try {
+    const { getFirestore, doc, writeBatch, serverTimestamp } =
+      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+    const db = getFirestore(); const b = writeBatch(db);
+    ids.forEach(id => b.update(doc(db, 'users', window.CURRENT_USER.uid, 'notifications', id), { read: true, readAt: serverTimestamp() }));
+    await b.commit();
+  } catch (e) { console.warn('markNotifRead failed', e); }
+  const data = window.__notifCache.data;
+  if (data && Array.isArray(data.inbox)) data.inbox.forEach(n => { if (ids.includes(n.id)) n.read = true; });
+}
+function routeNotif(route) {
+  if (!route) return;
+  const [kind, id] = route;
+  closeNotifications();
+  switch (kind) {
+    case 'listing': if (id && window.openDetailModal) window.openDetailModal(id); break;
+    case 'inbox': window.__actions['open-inbox'] && window.__actions['open-inbox'](); break;
+    case 'orders': if (typeof openOrders === 'function') openOrders(); break;
+    case 'shop': window.openShopDashboard && window.openShopDashboard(); break;
+    case 'shop-offers': if (window.openShopDashboard) { window.openShopDashboard(); setTimeout(() => { try { switchDashTab('offers'); } catch (_e) {} }, 350); } break;
+    case 'my-offers': window.openMyOffers && window.openMyOffers(); break;
+    case 'passport': window.__actions['open-passport-feed'] && window.__actions['open-passport-feed'](); break;
+    case 'bingo': window.__actions['open-bingo'] && window.__actions['open-bingo'](); break;
+  }
+}
+window.__actions['notif-open-item'] = (el) => {
+  const data = window.__notifCache.data; const id = el.dataset.notifId;
+  const n = data && Array.isArray(data.inbox) ? data.inbox.find(x => x.id === id) : null;
+  if (!n) return;
+  if (!n.read) markNotifRead([id]).then(() => { renderNotifications(window.__notifCache.data); refreshNotifDot(); });
+  routeNotif(normalizeNotif(n).route);
+};
+window.__actions['notif-mark-all-read'] = () => {
+  const data = window.__notifCache.data;
+  const ids = data && Array.isArray(data.inbox) ? data.inbox.filter(n => !n.read).map(n => n.id) : [];
+  markNotifRead(ids).then(() => { renderNotifications(window.__notifCache.data); refreshNotifDot(); });
+};
+// r361: the bell's "Offers received" rows had no handler since r116 — they
+// are the seller's pending offers, so open the shop dashboard on that tab.
+window.__actions['notif-open-offer'] = () => {
+  closeNotifications();
+  if (!window.openShopDashboard) return;
+  window.openShopDashboard();
+  setTimeout(() => { try { switchDashTab('offers'); } catch (_e) {} }, 350);
+};
+
 function refreshNotifDot() {
   const data = window.__notifCache.data;
   let dot = false;
+  if (data && Array.isArray(data.inbox) && data.inbox.some(n => !n.read)) dot = true;
   if (data) {
     // Messages carry their own unread state — they clear when the
     // conversation is read, so count their presence directly.
@@ -8505,6 +8621,7 @@ const __action = __params.get('action');
 const __brandQ = __params.get('brand');
 const __listingQ = __params.get('listing');
 const __orderQ   = __params.get('order');
+const __offerQ   = __params.get('offer'); // r361: offer emails link /?offer=<id>
 const __sellerQ  = __params.get('seller');
 const __checkoutQ = __params.get('checkout');
 // Detect /seller/<uid> path-style route — Firebase rewrites + GitHub Pages
@@ -8544,8 +8661,23 @@ if (__checkoutQ === 'pro_success') {
   }, 600);
   try { history.replaceState({}, '', location.pathname); } catch (_e) {}
 }
-if (__launch || __action || __brandQ || __listingQ || __orderQ || __sellerQ || __sellerPath) {
+if (__launch || __action || __brandQ || __listingQ || __orderQ || __offerQ || __sellerQ || __sellerPath) {
   setTimeout(() => {
+    if (__offerQ) {
+      // Buyer or seller: My Offers shows the buyer side; sellers land on their
+      // dashboard Offers tab. Decided by reading the offer (rules: party-only).
+      const __routeOffer = async () => {
+        if (!window.CURRENT_USER) { window.requireAuth && window.requireAuth('to view your offer', __routeOffer); return; }
+        let sellerSide = false;
+        try {
+          const { getFirestore, doc, getDoc } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+          const snap = await getDoc(doc(getFirestore(), 'offers', __offerQ));
+          sellerSide = !!(snap.exists() && snap.data().sellerId === window.CURRENT_USER.uid);
+        } catch (_e) {}
+        if (sellerSide) window.__actions['notif-open-offer'](); else if (window.openMyOffers) window.openMyOffers();
+      };
+      let __tries = 0; const __wait = () => { if (window.CURRENT_USER || __tries++ > 20) __routeOffer(); else setTimeout(__wait, 250); }; __wait();
+    }
     if (__launch === 'sell' || __action === 'sell') {
       window.handleSellClick && window.handleSellClick();
     }

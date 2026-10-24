@@ -929,6 +929,7 @@ exports.autoConfirmDeliveryScheduler = onSchedule(
 const PREF_KEYS = new Set([
   "savedSearchMatches",
   "priceDrops",
+  "follows",
   "abandonedDraft",
   "abandonedCart",
   "reviewRequests",

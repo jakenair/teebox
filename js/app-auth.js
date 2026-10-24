@@ -1917,13 +1917,15 @@
     { key: 'orders',       label: 'Orders',         hint: 'Sold, shipped, delivered, funds released' },
     { key: 'savedSearches',label: 'Saved searches', hint: 'Daily digest of new matches' },
     { key: 'priceDrops',   label: 'Price drops',    hint: 'Alerts on watchlist items' },
+    { key: 'likes',        label: 'Likes',          hint: 'Someone liked one of your listings' },
+    { key: 'follows',      label: 'Sellers you follow', hint: 'New listings from sellers you follow' },
     { key: 'bingo',        label: 'Logo Bingo',     hint: 'Daily puzzle reminder + streak alerts' },
     { key: 'news',         label: 'News & updates', hint: 'Occasional product announcements' },
   ];
   const PUSH_PREF_DEFAULTS = {
     messages: true, offers: true, orders: true,
     savedSearches: true, priceDrops: true, news: false,
-    bingo: true,
+    bingo: true, likes: true, follows: true,
     quietHours: { start: '21:00', end: '08:00', tz: 'America/New_York' },
   };
   // Bingo sub-preferences — only meaningful when pushPrefs.bingo === true.
@@ -2103,12 +2105,18 @@
       hint: 'Managed under Account → Notifications', kind: 'xref',
       xref: 'open-push-prefs', marketing: false },
     // marketing toggles — keys must match PREF_KEYS in emailTriggers.js
-    { key: 'savedSearchMatches', label: 'Saved search matches',
-      hint: 'Daily email digest of new listings matching your saved searches',
-      kind: 'toggle', marketing: true },
-    { key: 'priceDrops', label: 'Price drops on watched items',
-      hint: 'When a seller cuts the price on something you watchlisted',
-      kind: 'toggle', marketing: true },
+    // r361: these three are PREFERENCE alerts the user set up themselves
+    // (watch / save / follow) — not gated on marketing consent, so they
+    // stay toggleable when marketing is off or paused.
+    { key: 'savedSearchMatches', label: 'New listings for your saved searches',
+      hint: 'Up to 3 alerts a day as they happen, then a daily digest',
+      kind: 'toggle', marketing: false },
+    { key: 'priceDrops', label: 'Price drops on items you like',
+      hint: 'When a seller lowers the price on something you liked',
+      kind: 'toggle', marketing: false },
+    { key: 'follows', label: 'Sellers you follow',
+      hint: 'When a seller you follow lists something new',
+      kind: 'toggle', marketing: false },
     { key: 'weeklyDigest', label: 'Weekly deals digest',
       hint: 'Curated weekly newsletter: top deals + new arrivals',
       kind: 'toggle', marketing: true },
@@ -2121,6 +2129,7 @@
   ];
   // Match the marketing default-on cascade in gdprConsent.js.
   const EMAIL_PREF_DEFAULTS = {
+    follows: true,
     savedSearchMatches: true,
     priceDrops: true,
     abandonedDraft: true,

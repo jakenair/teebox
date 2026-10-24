@@ -38,6 +38,9 @@ const VALID_CATEGORIES = new Set([
   // "likes" — someone saved/favorited your listing (notifyLike). Default ON;
   // batched/deduped at the producer so toggling can't fan out.
   "likes",
+  // "follows" — a seller you follow listed something (r361 foundation; the
+  // follow feature itself lands later). Default ON.
+  "follows",
 ]);
 
 // Sensible defaults if the user has never opened the preferences screen.
@@ -53,6 +56,7 @@ const DEFAULT_PREFS = {
   // Bingo default ON — see VALID_CATEGORIES comment above for rationale.
   bingo: true,
   likes: true,
+  follows: true,
   quietHours: {start: "21:00", end: "08:00", tz: "America/New_York"},
 };
 
@@ -255,6 +259,8 @@ function apnsCategoryFor(category) {
     case "priceDrops": return "TEEBOX_PRICE_DROP";
     case "savedSearches": return "TEEBOX_SAVED_SEARCH";
     case "bingo": return "TEEBOX_BINGO";
+    case "likes": return "TEEBOX_LIKE";
+    case "follows": return "TEEBOX_FOLLOW";
     default: return "TEEBOX_DEFAULT";
   }
 }
@@ -272,6 +278,8 @@ function androidChannelFor(category) {
     case "priceDrops": return "teebox_price_drops";
     case "savedSearches": return "teebox_saved_searches";
     case "bingo": return "teebox_bingo";
+    case "likes": return "teebox_likes";
+    case "follows": return "teebox_follows";
     default: return "teebox_default";
   }
 }

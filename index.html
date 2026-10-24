@@ -800,6 +800,11 @@ window.__phDeferLoad = function(load) {
   .notif-btn .ico { width: 18px; height: 18px; }
   .notif-dot { display: none; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--red-500); box-shadow: 0 0 0 2px var(--green-900); pointer-events: none; }
   .notif-dot.active { display: block; }
+  /* r361: in-app alerts (users/{uid}/notifications) rendered at the top of the bell. */
+  .notif-row.unread .notif-row-title { font-weight: 700; }
+  .notif-row.unread::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--gold-500); flex: 0 0 7px; }
+  .notif-inbox-actions { display: flex; justify-content: flex-end; padding: 4px 16px 8px; }
+  .notif-inbox-actions button { background: none; border: none; color: var(--green-700); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 4px 0; }
   .mobile-top-icon .notif-dot { top: 5px; right: 5px; box-shadow: 0 0 0 2px var(--green-800); }
   .notif-panel { position: fixed; top: calc(var(--nav-h) + 6px); right: 16px; width: 360px; max-height: 70vh; background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius-md); box-shadow: var(--shadow-card, 0 12px 32px rgba(0,0,0,0.18)); display: none; flex-direction: column; overflow: hidden; z-index: 130; }
   .notif-panel.open { display: flex; }
@@ -5774,7 +5779,7 @@ window.__phDeferLoad = function(load) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r361</span></div>
+        <span class="auth-build" aria-hidden="true">r362</span></div>
     </div>
   </div>
 </div>
@@ -7141,6 +7146,10 @@ window.__phDeferLoad = function(load) {
         <span class="mobile-nav-link-label">My Orders</span>
         <span class="mobile-nav-link-chev">›</span>
       </a>
+      <a href="#" class="mobile-nav-link" data-action="open-my-offers">
+        <span class="mobile-nav-link-label">My Offers</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
       <a href="#" class="mobile-nav-link" data-action="open-inbox">
         <span class="mobile-nav-link-label">Messages</span>
         <span class="mobile-nav-link-chev">›</span>
@@ -7309,6 +7318,7 @@ window.__phDeferLoad = function(load) {
         <a href="#" data-action="open-profile-self" class="user-menu-item">Profile</a>
         <a href="#" data-action="open-watchlist" class="user-menu-item">Likes</a>
         <a href="#" data-action="open-saved-searches" class="user-menu-item">Saved Searches</a>
+        <a href="#" data-action="open-my-offers" class="user-menu-item">My Offers</a>
         <a href="#" data-action="open-about" class="user-menu-item">About TeeBox</a>
         <div class="user-menu-divider"></div>
         <a href="#" data-action="resend-verification-email" class="user-menu-item">Resend verification email</a>
@@ -9213,8 +9223,8 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/app-main.js?v=r361"></script>
-<script type="module" src="/js/app-auth.js?v=r361"></script>
+<script defer src="/js/app-main.js?v=r362"></script>
+<script type="module" src="/js/app-auth.js?v=r362"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
@@ -9244,7 +9254,7 @@ window.confirmPayment = async function() {
      CSP: script is `type="module"` and the import target lives at our origin
      (`./bingo-courses.js`), satisfied by `script-src 'self'`.
      ───────────────────────────────────────────────────────────────────── -->
-<script type="module" src="/js/bingo.js?v=r361"></script>
+<script type="module" src="/js/bingo.js?v=r362"></script>
 </div><!-- /#app-scroll (r171) -->
 </body>
 </html>
