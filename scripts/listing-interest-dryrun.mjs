@@ -18,6 +18,10 @@
 //   node scripts/listing-interest-dryrun.mjs --drop <listingId> <newAsk>
 //        # who a hypothetical price drop on one listing would notify
 //
+// Heating-up emails also apply the audience rule (marketing opt-in AND active
+// within core.ACTIVITY_AUDIENCE_DAYS by Firebase Auth lastRefreshTime /
+// lastSignInTime). The report ends with how many accounts qualify today.
+//
 // Auth: firebase-admin default credentials (gcloud ADC), projectId teebox-market.
 
 import {createRequire} from 'module';
@@ -71,11 +75,16 @@ async function emailGate(uid, category) {
   else if (pausedMs > Date.now()) out = 'in-app only (marketing paused)';
   else if ((d.emailPrefs || {})[category] === false) out = `in-app only (opted out of ${category})`;
   else {
+    let u = null;
     try {
-      const u = await admin.auth().getUser(uid);
-      if (!u.email) out = 'in-app only (no email on account)';
+      u = await admin.auth().getUser(uid);
     } catch (_e) {
       out = 'in-app only (no auth user)';
+    }
+    if (u && !u.email) out = 'in-app only (no email on account)';
+    else if (u && category === 'listingActivity') {
+      const aud = core.activityAudienceDecision({authUser: u, userDoc: d, nowMs: Date.now()});
+      if (!aud.allowed) out = `in-app only (audience: ${aud.why})`;
     }
   }
   gateCache.set(k, out);
@@ -214,9 +223,45 @@ async function priceDrop() {
   console.log('try: --drop <listingId> <newAsk> to see one hypothetical drop');
 }
 
+// ── Heating-up email audience size ───────────────────────────────────────
+// Every Auth account (read-only listUsers) x users/{uid}: how many pass
+// core.activityAudienceDecision today, plus a histogram of why the rest fail.
+async function audienceCount() {
+  console.log(`\n== HEATING-UP EMAIL AUDIENCE (marketing opt-in AND active <= ${core.ACTIVITY_AUDIENCE_DAYS}d) ==`);
+  const nowMs = Date.now();
+  const reasons = {};
+  let total = 0;
+  let qualify = 0;
+  let token;
+  do {
+    const page = await admin.auth().listUsers(1000, token);
+    token = page.pageToken;
+    const refs = page.users.map((u) => db.collection('users').doc(u.uid));
+    const snaps = refs.length ? await db.getAll(...refs) : [];
+    page.users.forEach((u, i) => {
+      total += 1;
+      let why;
+      if (!u.email) why = 'no-email';
+      else {
+        const aud = core.activityAudienceDecision({
+          authUser: u, userDoc: snaps[i].exists ? snaps[i].data() : null, nowMs,
+        });
+        why = aud.allowed ? 'qualifies' : aud.why;
+      }
+      reasons[why] = (reasons[why] || 0) + 1;
+      if (why === 'qualifies') qualify += 1;
+    });
+  } while (token);
+  console.log(`auth accounts scanned: ${total}`);
+  console.log(`qualify for the heating-up email: ${qualify}`);
+  for (const [k, n] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`  ${k}: ${n}`);
+  console.log('(suppression / marketing pause are re-checked by sendEmail at send time and not subtracted here)');
+}
+
 console.log(`listing-interest dry run — READ ONLY — Chicago day ${DAY}`);
 console.log(`kill switch in this shell: ${core.ENABLE_ENV}=${process.env[core.ENABLE_ENV] || '(unset)'} ` +
   '(the deployed value is set on the functions, not here)');
 await heatingUp();
 await priceDrop();
+await audienceCount();
 process.exit(0);

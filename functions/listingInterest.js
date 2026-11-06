@@ -13,6 +13,13 @@
 //   • recordListingView when today's distinct viewers cross the threshold
 //     (lib/listingInterestCore.recordView, same transaction) → {reason:"views"}
 //
+// EMAIL AUDIENCE: the heating-up email goes only to watchers who opted in to
+// marketing AND were active (Firebase Auth lastRefreshTime/lastSignInTime) in
+// the last ACTIVITY_AUDIENCE_DAYS (90); everyone else gets the in-app
+// notification only. Every email is category listingActivity with a uid, so
+// sendEmail adds RFC 8058 List-Unsubscribe headers and Base adds the footer
+// link (lib/listingInterestCore.activityAudienceDecision, buildHeatEmail).
+//
 // KILL SWITCH: env LISTING_INTEREST_EMAILS_ENABLED must be exactly "true" to
 // send anything. Off (the default) = compute + log the would-send list only;
 // no email, no in-app doc, no cap docs. View counting is NOT gated — it only
@@ -134,6 +141,35 @@ function getTemplate(name) {
 }
 
 /**
+ * The heating-up email for ONE recipient, or {email:null, why} when this
+ * watcher is outside the email audience (lib/listingInterestCore
+ * activityAudienceDecision: marketing opt-in AND active within
+ * ACTIVITY_AUDIENCE_DAYS) or has no deliverable address. The returned opts
+ * always carry uid + the listingActivity category, which is what makes
+ * sendEmail add List-Unsubscribe / List-Unsubscribe-Post and the Base
+ * footer render the signed one-click unsubscribe link.
+ */
+async function buildHeatEmail({uid, authUser, userDoc, Tpl, tplListing, counts, dayKey, nowMs}) {
+  const aud = core.activityAudienceDecision({authUser, userDoc, nowMs});
+  if (!aud.allowed) return {email: null, why: aud.why};
+  if (!Tpl) return {email: null, why: "no-template"};
+  const resolved = await resolveUserEmail(uid, null, async () => authUser);
+  if (!resolved.email) return {email: null, why: "no-email"};
+  const ctx = {user: {uid}, listing: tplListing, counts};
+  return {
+    email: {
+      to: resolved.email,
+      subject: Tpl.subject(ctx),
+      react: Tpl(ctx),
+      category: CATEGORIES.LISTING_ACTIVITY,
+      uid,
+      template: "InterestHeatingUp",
+      idempotencyKey: `heat-${tplListing.id}-${uid}-${dayKey}`,
+    },
+  };
+}
+
+/**
  * Plan + (when enabled) send one heating-up fan-out. Returns a summary for
  * logs. scripts/listing-interest-dryrun.mjs re-does the reads read-only but
  * takes every decision from the same lib/listingInterestCore functions.
@@ -172,25 +208,24 @@ async function runHeatFanout({listingId, reason, triggerUid, dayKey}) {
   };
   let sent = 0;
   let capped = 0;
+  let emailInactive = 0;
   for (const uid of recipients) {
     const cap = await core.claimHeatCaps({db, listingId, uid, dayKey, nowMs: Date.now()});
     if (!cap.allowed) { capped += 1; continue; }
     let email;
     try {
-      const resolved = await resolveUserEmail(uid, null, (u) => admin.auth().getUser(u));
-      if (resolved.email && Tpl) {
-        const ctx = {user: {uid}, listing: tplListing, counts};
-        email = {
-          to: resolved.email,
-          subject: Tpl.subject(ctx),
-          react: Tpl(ctx),
-          category: CATEGORIES.LISTING_ACTIVITY,
-          uid,
-          template: "InterestHeatingUp",
-          idempotencyKey: `heat-${listingId}-${uid}-${dayKey}`,
-        };
-      } else if (!resolved.email) {
-        logger.warn("heating-up: no deliverable email (in-app only)", {uid: core.redactUid(uid)});
+      const [authUser, userSnap] = await Promise.all([
+        admin.auth().getUser(uid).catch(() => null),
+        db.collection("users").doc(uid).get(),
+      ]);
+      const plan = await buildHeatEmail({
+        uid, authUser, userDoc: userSnap.exists ? userSnap.data() : null,
+        Tpl, tplListing, counts, dayKey, nowMs: Date.now(),
+      });
+      email = plan.email || undefined;
+      if (!email) {
+        logger.info("heating-up: in-app only", {uid: core.redactUid(uid), why: plan.why});
+        if (plan.why === "inactive" || plan.why === "no-activity-signal") emailInactive += 1;
       }
     } catch (e) {
       logger.warn("heating-up: email build failed (in-app only)", e && e.message);
@@ -212,7 +247,7 @@ async function runHeatFanout({listingId, reason, triggerUid, dayKey}) {
     });
     sent += 1;
   }
-  return {listingId, reason, recipients: recipients.length, sent, capped};
+  return {listingId, reason, recipients: recipients.length, sent, capped, emailInactive};
 }
 
 exports.onListingInterestEvent = onDocumentCreated(
@@ -238,4 +273,4 @@ exports.onListingInterestEvent = onDocumentCreated(
     },
 );
 
-module.exports.__test = {checkViewRateLimit, clientIp, runHeatFanout};
+module.exports.__test = {checkViewRateLimit, clientIp, runHeatFanout, buildHeatEmail};

@@ -122,6 +122,19 @@ function makeUnsubscribeUrl({uid, category}) {
 }
 
 /**
+ * RFC 8058 one-click unsubscribe headers for a non-transactional send ({}
+ * for transactional mail or when there is no uid to sign a token for).
+ */
+function unsubscribeHeaders({uid, category}) {
+  if (isTransactional(category) || !uid) return {};
+  const unsubUrl = makeUnsubscribeUrl({uid, category});
+  return {
+    "List-Unsubscribe": `<${unsubUrl}>, <mailto:unsubscribe@mail.teeboxmarket.com?subject=unsubscribe-${category}>`,
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+  };
+}
+
+/**
  * Validate a token from the unsubscribe page. Returns { ok, uid, category }.
  * Side-effect free — caller decides what to do with the result.
  */
@@ -373,12 +386,7 @@ async function sendEmail(opts) {
   }
 
   // RFC 8058 one-click + List-Unsubscribe headers for non-transactional.
-  const finalHeaders = {...headers};
-  if (!isTransactional(category) && uid) {
-    const unsubUrl = makeUnsubscribeUrl({uid, category});
-    finalHeaders["List-Unsubscribe"] = `<${unsubUrl}>, <mailto:unsubscribe@mail.teeboxmarket.com?subject=unsubscribe-${category}>`;
-    finalHeaders["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
-  }
+  const finalHeaders = {...headers, ...unsubscribeHeaders({uid, category})};
   finalHeaders["X-Entity-Ref-ID"] =
     finalHeaders["X-Entity-Ref-ID"] || `${template || "send"}-${Date.now()}`;
 
@@ -447,6 +455,7 @@ async function sendEmail(opts) {
 module.exports = {
   sendEmail,
   makeUnsubscribeUrl,
+  unsubscribeHeaders,
   verifyUnsubscribeToken,
   isTransactional,
   isMarketing,

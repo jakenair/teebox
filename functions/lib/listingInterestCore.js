@@ -49,6 +49,11 @@ const VIEW_RATE_PER_MIN = 60;
 const MAX_WATCHERS_READ = 500;
 // Per-viewer marker docs carry expireAt for a Firestore TTL policy.
 const VIEW_MARKER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// Heating-up EMAIL audience (founder decision 2026-11-06): marketing opt-in
+// AND active within this many days. Inactive or non-consenting watchers still
+// get the in-app notification; only the email is gated.
+const ACTIVITY_AUDIENCE_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // ── Dates ───────────────────────────────────────────────────────────────
 function chicagoDayKey(when) {
@@ -320,6 +325,56 @@ async function viewsToday(db, listingId, dayKey) {
   return snap.exists ? Number((snap.data() || {}).count) || 0 : 0;
 }
 
+// ── Heating-up email audience ───────────────────────────────────────────
+function _toMs(v) {
+  if (!v) return 0;
+  if (typeof v.toMillis === "function") return v.toMillis();
+  if (typeof v === "number") return v;
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+/**
+ * Last activity for an account, from Firebase Auth metadata. The app never
+ * writes a users/{uid}.lastActiveAt (or any lastSeen) field, so Auth is the
+ * only real signal. lastRefreshTime moves every time the client SDK refreshes
+ * the ID token (each app open / about hourly while open, web and iOS alike);
+ * lastSignInTime only moves on an explicit sign-in, which a persisted session
+ * may not repeat for months. Take the later of the two.
+ * @param {{metadata?:{lastRefreshTime?:string|null, lastSignInTime?:string}}} authUser
+ * @return {number} epoch ms, 0 when unknown
+ */
+function lastActiveMs(authUser) {
+  const m = (authUser && authUser.metadata) || {};
+  return Math.max(_toMs(m.lastRefreshTime), _toMs(m.lastSignInTime));
+}
+
+/**
+ * Who may receive the heating-up EMAIL: marketing opt-in
+ * (users/{uid}.marketingConsent.granted === true, same field lib/email.js
+ * gates on), not opted out of listingActivity, and active within
+ * ACTIVITY_AUDIENCE_DAYS. sendEmail's preflight still re-checks consent,
+ * suppression and pause at send time; this is the audience rule on top.
+ * @return {{allowed:boolean, why?:string, lastActiveMs?:number}}
+ */
+function activityAudienceDecision({authUser, userDoc, nowMs}) {
+  const d = userDoc || {};
+  if (!d.marketingConsent || d.marketingConsent.granted !== true) {
+    return {allowed: false, why: "no-marketing-consent"};
+  }
+  if (d.emailPrefs && d.emailPrefs.listingActivity === false) {
+    return {allowed: false, why: "opted-out"};
+  }
+  if (!authUser) return {allowed: false, why: "no-auth-user"};
+  const last = lastActiveMs(authUser);
+  if (!last) return {allowed: false, why: "no-activity-signal"};
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (now - last > ACTIVITY_AUDIENCE_DAYS * DAY_MS) {
+    return {allowed: false, why: "inactive", lastActiveMs: last};
+  }
+  return {allowed: true, lastActiveMs: last};
+}
+
 /** First 6 chars of a uid, for logs and the dry-run report. */
 function redactUid(uid) {
   return uid ? String(uid).slice(0, 6) + "…" : "?";
@@ -330,6 +385,7 @@ module.exports = {
   TZ, PRICE_DROP_MIN_FRAC, HEAT_VIEWS_THRESHOLD, HEAT_MIN_WATCHERS,
   SHOW_WATCHERS_MIN, SHOW_VIEWS_MIN, PAIR_COOLDOWN_MS,
   ANON_PER_IP_PER_LISTING_DAY, VIEW_RATE_PER_MIN, MAX_WATCHERS_READ,
+  ACTIVITY_AUDIENCE_DAYS, lastActiveMs, activityAudienceDecision,
   chicagoDayKey, isValidDeviceId, isValidListingId, viewerKey, viewerHash,
   ipHash, crossedThreshold,
   priceDropDecision, priceDropEventId, selectPriceDropRecipients,
