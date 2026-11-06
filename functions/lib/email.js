@@ -63,6 +63,8 @@ const CATEGORIES = Object.freeze({
   TRANSACTIONAL: "transactional",
   SAVED_SEARCH: "savedSearchMatches",
   PRICE_DROP: "priceDrops",
+  // Watched-listing activity ("N golfers are watching"). functions/listingInterest.js.
+  LISTING_ACTIVITY: "listingActivity",
   ABANDONED_DRAFT: "abandonedDraft",
   ABANDONED_CART: "abandonedCart",
   REVIEW_REQUEST: "reviewRequests",
@@ -82,6 +84,7 @@ const TRANSACTIONAL_CATEGORIES = new Set([CATEGORIES.TRANSACTIONAL]);
 const MARKETING_CATEGORIES = new Set([
   CATEGORIES.SAVED_SEARCH,
   CATEGORIES.PRICE_DROP,
+  CATEGORIES.LISTING_ACTIVITY,
   CATEGORIES.ABANDONED_DRAFT,
   CATEGORIES.ABANDONED_CART,
   CATEGORIES.REVIEW_REQUEST,

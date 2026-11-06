@@ -1,6 +1,6 @@
 /**
  * PriceDrop — FULLY BUILT
- * Fires when a watched listing drops by >= 10%.
+ * Fires when a watched listing drops by >= 5% (missingProducers.js onListingPriceUpdate).
  */
 const React = require("react");
 const {Base, Button, H1, P} = require("../layout/Base");

@@ -206,6 +206,7 @@ function prettyCategory(c) {
     {
       savedSearchMatches: "saved-search",
       priceDrops: "price-drop",
+      listingActivity: "watchlist activity",
       abandonedDraft: "abandoned-draft",
       abandonedCart: "abandoned-cart",
       reviewRequests: "review-request",

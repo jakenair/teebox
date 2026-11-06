@@ -760,28 +760,39 @@ exports.savedSearchMatchSchedulerV2 = onSchedule(
 // PRODUCER 4 — price-drop
 //
 // (a) `onListingPriceUpdate` — onDocumentUpdated('listings/{id}'):
-//     watches for `ask` decreases ≥ 5%, fans out to every user with the
-//     listing in their watchlist, writes
+//     watches for `ask` decreases ≥ 5% on ACTIVE listings, fans out to every
+//     watcher except the seller, writes
 //     `priceDropEvents/{listingId}_{uid}_{newPriceCents}`. Doc id
 //     includes new price → if the seller bumps DOWN then UP then DOWN to
 //     the same price, the dedup key blocks the third event. If they
 //     drop to a NEW lower price, a new doc fires.
 //
 // (b) `onPriceDropEventEmail` — onDocumentCreated('priceDropEvents/{id}'):
-//     loads the PriceDrop template + sends. Wired here because
-//     emailTriggers.js has no producer/handler for this collection.
+//     writes the in-app notification + sends the PriceDrop email.
 //
-// 5% threshold reasoning: per user spec, "avoid spam on rounding
-// adjustments". A $99→$98 drop on a $99 listing is 1% — below threshold,
-// skip. A $99→$94 drop is 5% — fires.
+// ONE PRODUCER (2026-11-06). This trigger is the only price-drop producer.
+// The scheduled `notifyOnWatchlistPriceDrop` (index.js, every 4h, diffed
+// against pricesIndex/{listingId}) was removed: it saw a drop up to 4h late,
+// missed any down-then-up inside its window, kept its own dedupe state, and
+// wrote in-app docs with no dedupe at all, so leaving both live would have
+// notified every watcher twice per drop. This trigger sees the exact
+// before/after of every write and dedupes per (listing, watcher, price) with
+// create(). The in-app doc the scheduler used to write (same shape, so the
+// bell feed and the legacy push dispatcher render it unchanged) now comes
+// from (b).
 //
-// Watchlist read shape (per index.js:3109): collectionGroup('watchlist')
-// where each doc lives at users/{uid}/watchlist/{listingId} with a
-// `listingId` field. Listings store price in `ask` (dollars), not
-// `price` or `priceCents`.
+// Watchers come from the Phase 3 graph, listings/{id}/watchers/{uid}. Both
+// old producers read collectionGroup('watchlist') (users/{uid}/watchlist/
+// {listingId}), which has zero docs in prod — no drop had ever notified.
+//
+// Kill switch: LISTING_INTEREST_EMAILS_ENABLED !== "true" → (a) logs the
+// would-notify list and writes NO event docs (so the per-price dedupe isn't
+// burned by a dry run); (b) logs and returns.
 // ═══════════════════════════════════════════════════════════════════════
 
-const PRICE_DROP_THRESHOLD_PCT = 0.05;
+const interestCore = require("./lib/listingInterestCore");
+const {notify} = require("./lib/notify");
+const {resolveUserEmail} = require("./lib/emailRecipient");
 
 exports.onListingPriceUpdate = onDocumentUpdated(
     {document: "listings/{listingId}", ...LIGHT_TRIGGER},
@@ -791,33 +802,25 @@ exports.onListingPriceUpdate = onDocumentUpdated(
             event.data.before.data();
         const after = event.data && event.data.after &&
             event.data.after.data();
-        if (!before || !after) return;
-
-        const beforeAsk = Number(before.ask);
-        const afterAsk = Number(after.ask);
-        if (!Number.isFinite(beforeAsk) || !Number.isFinite(afterAsk)) return;
-        if (beforeAsk <= 0) return;
-        // Only fire on drops.
-        if (afterAsk >= beforeAsk) return;
-        // 5% threshold — skip rounding adjustments and sub-percent tweaks.
-        const dropFrac = (beforeAsk - afterAsk) / beforeAsk;
-        if (dropFrac < PRICE_DROP_THRESHOLD_PCT) return;
-        // Don't fire on listings that aren't sellable.
-        if (after.status && after.status !== "active") return;
+        const d = interestCore.priceDropDecision(before, after);
+        if (!d.fire) return;
 
         const listingId = event.params.listingId;
         const db = admin.firestore();
-
-        const watchSnap = await db.collectionGroup("watchlist")
-            .where("listingId", "==", listingId)
-            .limit(500)
-            .get();
-        if (watchSnap.empty) return;
-
-        const newPriceCents = Math.round(afterAsk * 100);
-        const oldPriceCents = Math.round(beforeAsk * 100);
-        const percentDropped = Math.round(dropFrac * 100);
         const sellerId = after.sellerId || before.sellerId || null;
+        const recipients = interestCore.selectPriceDropRecipients({
+          watcherUids: await interestCore.listWatcherUids(db, listingId),
+          sellerId,
+        });
+        if (!recipients.length) return;
+
+        if (!interestCore.isEnabled()) {
+          logger.info("onListingPriceUpdate DRY RUN (kill switch off) — would notify", {
+            listingId, percentDropped: d.percentDropped,
+            recipients: recipients.map(interestCore.redactUid),
+          });
+          return;
+        }
 
         // We use create() (not set()) per doc so the second drop to the
         // same price hits ALREADY_EXISTS and silently no-ops. set()
@@ -825,39 +828,26 @@ exports.onListingPriceUpdate = onDocumentUpdated(
         // onCreate, but would silently corrupt downstream queries that
         // sort by createdAt. create() is the explicit "first-write-wins"
         // primitive and surfaces the dedup in error logs.
-        const tasks = [];
-        watchSnap.forEach((w) => {
-          const uid = w.ref.parent && w.ref.parent.parent &&
-              w.ref.parent.parent.id;
-          if (!uid) return;
-          if (uid === sellerId) return; // don't email the seller
-          const docId = `${listingId}_${uid}_${newPriceCents}`;
-          const ref = db.collection("priceDropEvents").doc(docId);
-          tasks.push(ref.create({
+        const tasks = recipients.map((uid) => {
+          const docId = interestCore.priceDropEventId(listingId, uid, d.newPriceCents);
+          return db.collection("priceDropEvents").doc(docId).create({
             listingId,
             uid,
-            oldPrice: beforeAsk,
-            newPrice: afterAsk,
-            oldPriceCents,
-            newPriceCents,
-            percentDropped,
+            oldPrice: d.oldPrice,
+            newPrice: d.newPrice,
+            oldPriceCents: d.oldPriceCents,
+            newPriceCents: d.newPriceCents,
+            percentDropped: d.percentDropped,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
           }).catch((e) => {
-            const code = e && (e.code || e.status);
-            if (code === 6 || code === "already-exists" ||
-                /already exists/i.test(String(e && e.message))) {
-              return; // expected idempotent dedup
-            }
-            logger.warn(
-                `priceDropEvents/${docId} create failed`, e.message);
-          }));
+            if (interestCore.isAlreadyExists(e)) return; // expected idempotent dedup
+            logger.warn(`priceDropEvents/${docId} create failed`, e.message);
+          });
         });
-        if (tasks.length) {
-          await Promise.allSettled(tasks);
-          logger.info(
-              `onListingPriceUpdate: listing ${listingId} dropped ` +
-              `${percentDropped}% → fanned out to ${tasks.length} watchers`);
-        }
+        await Promise.allSettled(tasks);
+        logger.info(
+            `onListingPriceUpdate: listing ${listingId} dropped ` +
+            `${d.percentDropped}% → fanned out to ${tasks.length} watchers`);
       } catch (err) {
         logger.error("onListingPriceUpdate error", err);
       }
@@ -874,22 +864,51 @@ exports.onPriceDropEventEmail = onDocumentCreated(
       try {
         const evt = event.data && event.data.data();
         if (!evt || !evt.uid || !evt.listingId) return;
+        if (!interestCore.isEnabled()) {
+          logger.info("onPriceDropEventEmail DRY RUN (kill switch off)", {
+            eventId: event.params.eventId.slice(0, 40),
+          });
+          return;
+        }
         const db = admin.firestore();
-        const [userSnap, listingSnap] = await Promise.all([
-          db.collection("users").doc(evt.uid).get(),
-          db.collection("listings").doc(evt.listingId).get(),
-        ]);
-        if (!userSnap.exists || !listingSnap.exists) return;
-        const user = {uid: userSnap.id, ...userSnap.data()};
-        if (!user.email) return;
+        const listingSnap = await db.collection("listings").doc(evt.listingId).get();
+        if (!listingSnap.exists) return;
         const listingRaw = listingSnap.data();
+        // Re-check at send time: sold/hidden since the drop → say nothing.
+        if (listingRaw.status !== "active") return;
+        const title = listingRaw.title || "Listing";
+
+        // In-app — same shape the removed notifyOnWatchlistPriceDrop wrote
+        // (kind/previousAsk/currentAsk/dropAmount/dropPct), so the bell
+        // feed and the legacy push dispatcher keep rendering it.
+        await notify({
+          recipientUid: evt.uid,
+          inApp: {
+            kind: "price-drop",
+            listingId: evt.listingId,
+            listingTitle: title,
+            previousAsk: evt.oldPrice,
+            currentAsk: evt.newPrice,
+            dropAmount: Math.round((evt.oldPrice - evt.newPrice) * 100) / 100,
+            dropPct: evt.percentDropped,
+          },
+        });
+
+        // users/{uid} has no `email` on real accounts — Auth is canonical
+        // (lib/emailRecipient.js). The old `user.email` read skipped every send.
+        const resolved = await resolveUserEmail(
+            evt.uid, null, (u) => admin.auth().getUser(u));
+        if (!resolved.email) {
+          logger.warn("onPriceDropEventEmail: no deliverable email",
+              {uid: interestCore.redactUid(evt.uid)});
+          return;
+        }
         // Project listing into the shape PriceDrop.jsx expects:
         // {id, title, imageUrl, previousPriceCents, priceCents}
         const listing = {
           id: listingSnap.id,
-          title: listingRaw.title || "Listing",
-          imageUrl: (Array.isArray(listingRaw.photos) && listingRaw.photos[0]) ||
-              listingRaw.imageUrl || null,
+          title,
+          imageUrl: interestCore.listingImageUrl(listingRaw),
           previousPriceCents: evt.oldPriceCents,
           priceCents: evt.newPriceCents,
         };
@@ -897,9 +916,9 @@ exports.onPriceDropEventEmail = onDocumentCreated(
           category: CATEGORIES.PRICE_DROP,
           templateCategory: "lifecycle",
           templateName: "PriceDrop",
-          to: user.email,
-          uid: user.uid,
-          ctx: {user, listing},
+          to: resolved.email,
+          uid: evt.uid,
+          ctx: {user: {uid: evt.uid}, listing},
         });
       } catch (err) {
         logger.error("onPriceDropEventEmail error", err);

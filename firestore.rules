@@ -104,6 +104,20 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // Per-day distinct-viewer counts (recordListingView callable,
+      // functions/listingInterest.js). Server-written only. The listing's
+      // seller (copied onto the doc as sellerId) may read the aggregate
+      // count; nobody else can. The per-viewer markers and per-IP caps
+      // underneath hold viewer hashes and are never client-readable.
+      match /viewDays/{day} {
+        allow read: if request.auth != null
+          && (resource.data.sellerId == request.auth.uid || isAdmin());
+        allow write: if false;
+        match /{sub=**} {
+          allow read, write: if false;
+        }
+      }
+
       // LIST-FIRST (founder ruling 2026-10-19, reverses the 2026-06
       // onboarded-to-list gate): anyone with a VERIFIED email (or a phone
       // sign-in) can create a listing without finishing Stripe. Stripe is
@@ -460,6 +474,19 @@ service cloud.firestore {
 
     // pricesIndex — server-only state for price-drop diffing.
     match /pricesIndex/{listingId} {
+      allow read, write: if false;
+    }
+
+    // Watched-listing activity (functions/listingInterest.js): heating-up
+    // events, per-recipient email caps (ids embed the uid) and view-call rate
+    // limits (uid / hashed IP). All server-only.
+    match /listingInterestEvents/{eventId} {
+      allow read, write: if false;
+    }
+    match /listingInterestCaps/{capId} {
+      allow read, write: if false;
+    }
+    match /viewRateLimits/{key} {
       allow read, write: if false;
     }
 
