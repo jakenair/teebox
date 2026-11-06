@@ -633,6 +633,11 @@
     "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
     "sha": null
   },
+  "syncSundayNine": {
+    "sha": "3aa3a9708cebf6ff9e85a8cba20f16f367d9a66e",
+    "at": "2026-11-06",
+    "region": "us-central1"
+  },
   "syncWatchlistCount": {
     "at": "2026-07-31",
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
