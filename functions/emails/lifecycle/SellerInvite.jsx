@@ -35,8 +35,8 @@ function SellerInvite({user = {}}) {
       <P>
         Clubs, a bag, shoes, polos, headcovers. A listing is photos and a
         price and takes a couple of minutes. Shipping labels are built in,
-        payouts land through Stripe, and the only fee is 8.5% when something
-        sells.
+        payouts land through Stripe, and the only fee is 8.5% ($1.35 minimum)
+        when something sells.
       </P>
       <Button href={CTA_URL}>Start selling</Button>
       <P muted>

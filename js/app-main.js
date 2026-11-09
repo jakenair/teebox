@@ -4845,7 +4845,7 @@ async function renderProTierBanner() {
   if (tier === 'pro') {
     const cancelNote = cancelAtPeriodEnd
       ? '<span>Your subscription will end at the next billing cycle. Reactivate any time.</span>'
-      : '<span>3% transaction fee, keeping more of every sale.</span>';
+      : '<span>5% seller fee ($2.29 minimum) on every sale.</span>';
     // On iOS we still show the Pro status banner (it's just an info
     // badge — no IAP issue), but we replace the "Manage subscription"
     // button (which would deep-link to Stripe's portal) with a plain
@@ -4862,19 +4862,20 @@ async function renderProTierBanner() {
       ${cta}
     </div>`;
   } else {
-    // Free tier: render NOTHING, on every platform (2026-09-22, founder
-    // ruling). Pro signup has been disabled server-side since 2026-08-27
-    // (createSubscriptionCheckout throws) and the tier was repriced to
-    // 8.5% — this banner was still advertising "8.5% -> 3% for
-    // $14.99/month" over a dead callable, the exact dead-button
-    // dishonesty the Pro-disable ruling was meant to end, and an App
-    // Review tester could tap it. The paid-tier status banner above is
-    // untouched (zero accounts were ever on Pro, but it stays correct
-    // for the future perks-based re-launch). The open-pro-upgrade
-    // action + proUpgradeBackdrop modal become unreachable-by-UI dead
-    // code — left in place deliberately, same convention as the r116
-    // bid/offer code, for that re-launch.
-    el.innerHTML = '';
+    // Free tier on iOS: render nothing. Apple rejects in-app digital
+    // subscription CTAs that don't go through their IAP rails, so Pro is
+    // sold on the web only.
+    if (isNative) {
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = `<div class="pro-tier-banner free">
+      <div class="pro-tier-banner-info">
+        <strong>Upgrade to Pro Seller</strong>
+        <span>Cut your seller fee from 8.5% to 5% for $14.99/month.</span>
+      </div>
+      <button class="pro-tier-banner-cta" data-action="open-pro-upgrade" type="button">Upgrade to Pro</button>
+    </div>`;
   }
 }
 
@@ -5658,24 +5659,22 @@ function openSellModal() {
     const priceEl = document.getElementById('sellPrice');
     // Structure 2 (founder ruling 2026-09-04, shipped 2026-09-08): the
     // buyer pays shipping at checkout and it funds the prepaid label, so
-    // the take-home is exactly item − 8.5% — no label estimate, no
+    // the take-home is exactly item − TeeBox fee — no label estimate, no
     // category dependence (Structure 1's LABEL_EST_BY_CAT retired).
     const renderTakeHome = () => {
       const v = parseFloat(priceEl && priceEl.value || '0');
       const th = document.getElementById('sellTakeHome');
       if (th) {
         if (v > 0) {
-          // Pro repriced to 8.5% and signup disabled (founder ruling
-          // 2026-08-25) — one flat rate for everyone, so the preview no
-          // longer branches on __SELLER_TIER (which stays resolved at
-          // modal-open for the future perks re-launch).
-          const feePct = 8.5;
-          const net = v * (1 - feePct / 100);
+          // __SELLER_TIER is resolved at modal-open (defaults to standard).
+          const f = tbSellerFee(v, window.__SELLER_TIER);
+          const net = v - f.fee;
           // Fee-only on the eBay line too — apples to apples (buyers
           // commonly fund shipping on both platforms now).
           const ebayNet = v * (1 - 13 / 100);
+          const why = f.atMin ? `the $${f.min.toFixed(2)} minimum fee` : `${f.pct}% fee`;
           th.innerHTML =
-            `You&rsquo;ll receive <strong>$${net.toFixed(2)}</strong>: ${feePct}% fee, and your buyer pays for shipping.` +
+            `You&rsquo;ll receive <strong>$${net.toFixed(2)}</strong>: ${why}, and your buyer pays for shipping.` +
             `<span style="display:block;font-weight:500;color:var(--gray-500);margin-top:2px;">On eBay (~13%): &asymp;$${ebayNet.toFixed(2)}.</span>`;
           th.style.display = '';
         } else {
@@ -9338,7 +9337,7 @@ const __sellerPath = (location.pathname.match(/^\/seller\/([A-Za-z0-9_\-]+)\/?$/
 if (__checkoutQ === 'pro_success') {
   setTimeout(async () => {
     if (typeof showToast === 'function') {
-      showToast("You're on Pro Seller. Fees are now 3%. Welcome aboard.", 'success');
+      showToast("You're on Pro Seller. Your seller fee is now 5%. Welcome aboard.", 'success');
     }
     // L2: force a token refresh + banner re-render so the user immediately
     // sees their new Pro status. Without this, the banner still reads the
@@ -13356,6 +13355,20 @@ A['toggle-advanced-insights']= (el) => {
   // Render lazily on first open so we don't compute on every dashboard mount.
   if (isOpen) { try { renderAdvancedInsights(); } catch (_) {} }
 };
+// Seller fee — mirrors functions/lib/fees.js (the server computes the real
+// fee at checkout; this only drives the sell-form preview). fees.test.js
+// parses TB_FEES and fails if it drifts from the server values.
+const TB_FEES = {"std":{"rate":0.085,"minCents":135,"minFrom":1796796000000},"pro":{"rate":0.05,"minCents":229,"minFrom":0}};
+function tbSellerFee(price, tier) {
+  const t = tier === 'pro' ? TB_FEES.pro : TB_FEES.std;
+  const cents = Math.max(0, Math.round(price * 100));
+  const minCents = Date.now() >= t.minFrom ? t.minCents : 0;
+  const pctCents = Math.round(cents * t.rate);
+  const feeCents = Math.min(cents, Math.max(pctCents, minCents));
+  return {fee: feeCents / 100, pct: +(t.rate * 100).toFixed(1), min: t.minCents / 100,
+    atMin: pctCents < minCents};
+}
+
 A['open-pro-upgrade']        = () => {
   if (!window.CURRENT_USER) { showToast('Sign in to upgrade.'); return; }
   // iOS guard (Apple Guideline 3.1.1): never open the Pro upgrade modal

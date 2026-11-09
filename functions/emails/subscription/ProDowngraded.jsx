@@ -23,7 +23,7 @@ function ProDowngraded({user = {}} = {}) {
       <H1>Pro Seller has ended</H1>
       <P>
         Hi {firstName} — your TeeBox Pro Seller plan has ended. Your seller
-        fee is now <strong>8.5%</strong> on new sales. Existing active
+        fee is now <strong>8.5%</strong> ($1.35 minimum) on new sales. Existing active
         listings stay live; the Pro badge has been removed.
       </P>
 
@@ -59,7 +59,7 @@ function subject() {
 }
 
 function previewText() {
-  return "Reactivate any time to drop your seller fee back to 3%.".slice(0, 90);
+  return "Reactivate any time to drop your seller fee back to 5%.".slice(0, 90);
 }
 
 module.exports = ProDowngraded;

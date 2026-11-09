@@ -26,8 +26,9 @@ function ProWelcome({user = {}} = {}) {
     >
       <H1>Welcome to Pro Seller</H1>
       <P>
-        Thanks for upgrading, {firstName}. Your TeeBox seller fees just dropped
-        from 8.5% to <strong>3%</strong> on every sale — effective immediately.
+        Thanks for upgrading, {firstName}. Your TeeBox seller fee is now{" "}
+        <strong>5%</strong> ($2.29 minimum per sale), down from 8.5% — effective
+        immediately.
       </P>
 
       <Section
@@ -43,11 +44,8 @@ function ProWelcome({user = {}} = {}) {
           Pro Seller benefits
         </Text>
         <Text style={{margin: "8px 0 0", fontSize: "15px", lineHeight: "22px"}}>
-          - 3% seller fee (vs. 8.5% on the free plan)<br />
-          - Pro badge on your listings + profile<br />
-          - Priority placement in search results<br />
-          - Up to 50 active listings (vs. 10)<br />
-          - Saved-search alerts up to every 15 minutes
+          - 5% seller fee, $2.29 minimum (vs. 8.5%, $1.35 minimum)<br />
+          - Pro badge on your listings + profile
         </Text>
       </Section>
 
@@ -66,12 +64,12 @@ function ProWelcome({user = {}} = {}) {
 }
 
 function subject() {
-  return "Welcome to Pro Seller — fees are now 3%";
+  return "Welcome to Pro Seller — your fee is now 5%";
 }
 
 function previewText({user} = {}) {
   const first = (user && (user.firstName || user.displayName)) || "Welcome";
-  return `${first}, your seller fee dropped from 8.5% to 3%.`.slice(0, 90);
+  return `${first}, your seller fee is now 5%.`.slice(0, 90);
 }
 
 module.exports = ProWelcome;

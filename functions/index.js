@@ -126,12 +126,10 @@ const SCHEDULED_BATCH = {
 // Product + Price in the Stripe Dashboard.
 const stripeProPriceId = defineSecret("STRIPE_PRO_PRICE_ID");
 
-// Tier-based platform fees. Free sellers pay 8.5%; Pro Seller subscribers
-// ($14.99/mo) pay 3%. Break-even is ~$385/mo of GMV. Keep these in sync
-// with the marketing copy in the Pro upgrade modal in index.html.
-// Fee constants from lib/fees.js. computeFees() wiring is deferred to its own
-// dedicated money-math deploy (see createPaymentIntent) — inline for now.
-const {PLATFORM_FEE_PERCENT, PLATFORM_FEE_PERCENT_PRO} = require("./lib/fees");
+// Tier-based platform fees live in lib/fees.js: 8.5% (min $1.35), Pro Seller
+// subscribers ($14.99/mo) 5% (min $2.29). Keep the seller-facing copy
+// (Pro modal in index.html, js/app-main.js, terms.html) in sync with it.
+const {computeFees} = require("./lib/fees");
 // Structure 2 (founder ruling 2026-09-04): buyer-paid shipping. Flat tiers
 // live in shippoIntegration.js next to the live-rate quote engine so the
 // checkout charge and getShippingQuote can never disagree on a price.
@@ -599,21 +597,14 @@ exports.createPaymentIntent = onRequest(
       const stripeAccountId = sellerData.stripeAccountId || null;
       const stripeChargesEnabled = !!sellerData.stripeChargesEnabled;
 
-      // Tier-aware platform fee. Pro Seller subscribers ($14.99/mo,
-      // tier === 'pro') pay the same 8.5% as everyone else (fee flattened 2026-08-27). The tier value
-      // is server-written by stripeWebhook on customer.subscription.*
-      // events, so a malicious client can't fabricate it (the firestore
-      // rules whitelist also blocks client writes to `tier`).
-      // NOTE: computeFees(lib/fees.js) wiring is intentionally DEFERRED to its
-      // own dedicated money-math deploy (keeps this list-first deploy
-      // logging-only so the money-gate result is unambiguous). Behavior here is
-      // identical to lib/fees.js (which is unit-tested) — inline for now.
+      // Tier-aware platform fee from lib/fees.js (the unit-tested single
+      // source): Pro 5% (min $2.29), everyone else 8.5% (min $1.35). `tier`
+      // is server-written by stripeWebhook on customer.subscription.* events,
+      // so a client can't fabricate it (firestore.rules also blocks client
+      // writes to `tier`).
       const sellerTier = sellerData.tier === "pro" ? "pro" : "free";
-      const feeRate = sellerTier === "pro"
-        ? PLATFORM_FEE_PERCENT_PRO
-        : PLATFORM_FEE_PERCENT;
-      const platformFeeCents = Math.round(reservation.priceCents * feeRate);
-      const sellerPayoutCents = reservation.priceCents - platformFeeCents;
+      const {feeRate, platformFeeCents, sellerPayoutCents} =
+        computeFees(reservation.priceCents, sellerTier);
 
       // Roll back the reservation: revert status if we flipped it, clear
       // pending pointers, and decrement quantityReserved by exactly the
@@ -5656,18 +5647,9 @@ exports.createSubscriptionCheckout = onCall(
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign in required.");
     }
-    // Pro signup DISABLED (founder ruling 2026-08-25): the 3% rate was a
-    // guaranteed per-sale loss and has been repriced to the standard rate (lib/fees.js, 8.5% since 2026-08-27);
-    // selling the subscription in this state would charge $14.99/mo for
-    // nothing. Zero subscribers existed at disable time. The client maps
-    // "not configured" to a friendly "not available yet" toast. Re-enable
-    // only with the perks-based re-launch (see follow-up in
-    // .internal-docs/FEE_STRUCTURE1_2026-08-25.md).
-    throw new HttpsError(
-      "failed-precondition",
-      "Pro plan is not configured for new signups right now.",
-    );
-    // eslint-disable-next-line no-unreachable
+    // Pro signup re-enabled 2026-11 at 5% (min $2.29) — lib/fees.js. It was
+    // disabled 2026-08-25 when the 3% rate was a per-sale loss. Web only:
+    // the client never opens this on iOS (Apple Guideline 3.1.1).
     const priceId = stripeProPriceId.value();
     // M1: validate the price-ID shape — catches placeholder strings or
     // mis-pasted values that would otherwise surface as opaque Stripe

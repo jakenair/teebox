@@ -45,7 +45,7 @@ function OrderPlacedSeller({order = {}, seller = {}, listing = {}, shippoEnabled
 
       <Receipt>
         <ReceiptRow label="Sale price" value={sale} />
-        <ReceiptRow label="TeeBox fee · 8.5%" value={fee} negative />
+        <ReceiptRow label="TeeBox fee" value={fee} negative />
         <ReceiptRow label="Your payout" value={payout} strong />
       </Receipt>
 

@@ -231,7 +231,7 @@ exports.proWelcomeEmail = onDocumentUpdated(
     // Push: actionable celebratory notification.
     try {
       await sendPush(uid, {
-        title: "You're on Pro Seller — fees are now 3%",
+        title: "You're on Pro Seller — your fee is now 5%",
         body: "Welcome to Pro. Open your seller dashboard to see the new fee in action.",
         deepLink: "teebox://shop/dashboard",
         kind: "pro-welcome",
@@ -383,7 +383,7 @@ exports.proPaymentFailedEmail = onDocumentUpdated(
     try {
       await sendPush(uid, {
         title: "Pro Seller payment failed",
-        body: "Update your payment method to keep your 3% seller fee.",
+        body: "Update your payment method to keep your 5% seller fee.",
         deepLink: "teebox://billing",
         kind: "pro-payment-failed",
         data: {event: "pro-payment-failed"},
@@ -444,7 +444,7 @@ exports.proPaymentRetryEmail = onDocumentUpdated(
     try {
       await sendPush(uid, {
         title: "Pro Seller renewed",
-        body: "Your payment went through. You're back on the 3% seller fee.",
+        body: "Your payment went through. You're back on the 5% seller fee.",
         deepLink: "teebox://shop/dashboard",
         kind: "pro-payment-retry-succeeded",
         data: {event: "pro-payment-retry-succeeded"},
@@ -531,7 +531,7 @@ exports.proDowngradedEmail = onDocumentUpdated(
     try {
       await sendPush(uid, {
         title: "Pro Seller ended",
-        body: "Your seller fee is now 6.5%. Reactivate any time.",
+        body: "Your seller fee is now 8.5%. Reactivate any time.",
         deepLink: "teebox://billing",
         kind: "pro-downgraded",
         data: {event: "pro-downgraded"},

@@ -61,7 +61,7 @@ function subject() {
 }
 
 function previewText() {
-  return "Update your payment method to keep Pro Seller fees at 3%.".slice(0, 90);
+  return "Update your payment method to keep your Pro Seller fee at 5%.".slice(0, 90);
 }
 
 module.exports = ProPaymentFailed;
