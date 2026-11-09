@@ -160,7 +160,7 @@
   <ul>
     <li>We do not collect your precise location.</li>
     <li>We do not collect your contacts, calendar, photos library, microphone audio, or health data.</li>
-    <li>The iOS app includes one advertising-measurement SDK, from Meta Platforms, which reports that the app was installed and opened (see Section 7). It does not collect Apple&rsquo;s Advertising Identifier (IDFA) unless you have allowed tracking, and this app does not currently ask for tracking permission, so the identifier is never collected. On the website we use the Meta Pixel for the same purpose. Beyond that we do not track you across other apps or websites.</li>
+    <li>The iOS app includes one advertising-measurement SDK, from Meta Platforms, which reports that the app was installed and opened and, when you open the app from one of our ads, which ad campaign brought you there (counted in aggregate; see Section 7). It does not collect Apple&rsquo;s Advertising Identifier (IDFA) unless you have allowed tracking, and this app does not currently ask for tracking permission, so the identifier is never collected. On the website we use the Meta Pixel for the same purpose. Beyond that we do not track you across other apps or websites.</li>
     <li>We never see or store your full credit card number. Payments are processed entirely by Stripe.</li>
   </ul>
 
@@ -218,7 +218,7 @@
   </ul>
 
   <h3 id="do-not-share">Do Not Sell or Share My Personal Information</h3>
-  <p>Setting this switch turns Meta measurement off in this browser: the pixel will not load, no server copies of your browsing events are sent, and purchases you make while it is on are not reported to Meta. In the iOS app it also turns off the Meta SDK&rsquo;s install and app-open events. Your choice is stored on your own device (a <code>tb_dnsps</code> flag in localStorage and a first-party cookie) &mdash; clearing your browser data resets it. It applies per browser, so set it on each device you use.</p>
+  <p>Setting this switch turns Meta measurement off in this browser: the pixel will not load, no server copies of your browsing events are sent, and purchases you make while it is on are not reported to Meta. In the iOS app it also turns off the Meta SDK&rsquo;s install and app-open events and its ad-campaign attribution. Your choice is stored on your own device (a <code>tb_dnsps</code> flag in localStorage and a first-party cookie) &mdash; clearing your browser data resets it. It applies per browser, so set it on each device you use.</p>
   <p>
     <label style="display:inline-flex;align-items:center;gap:10px;font-weight:600;cursor:pointer;">
       <input type="checkbox" id="dnsToggle" style="width:20px;height:20px;accent-color:#1f4827;" />
