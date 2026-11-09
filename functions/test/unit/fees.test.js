@@ -44,11 +44,22 @@ test("standard minimum is $1.35 once effective, and not before", () => {
   assert.equal(computeFees(1500, "free", BEFORE).platformFeeCents, 128);
 });
 
-test("pro minimum is $2.29 and applies immediately", () => {
-  assert.equal(computeFees(500, "pro", BEFORE).platformFeeCents, 229);
+test("pro minimum is $2.29, but pro never pays more than standard", () => {
   assert.equal(computeFees(4500, "pro", AFTER).platformFeeCents, 229); // 225 → min
   assert.equal(computeFees(4580, "pro", AFTER).platformFeeCents, 229);
   assert.equal(computeFees(5000, "pro", AFTER).platformFeeCents, 250); // percentage wins
+  // Below ~$26.94 the standard fee is lower than the $2.29 Pro minimum.
+  assert.equal(computeFees(500, "pro", AFTER).platformFeeCents, 135);
+  assert.equal(computeFees(2000, "pro", AFTER).platformFeeCents, 170);
+  assert.equal(computeFees(2700, "pro", AFTER).platformFeeCents, 229);
+  // Before the standard minimum starts, the cap is the bare 8.5%.
+  assert.equal(computeFees(500, "pro", BEFORE).platformFeeCents, 43);
+  for (let c = 0; c <= 200000; c += 7) {
+    for (const now of [BEFORE, AFTER]) {
+      assert.ok(computeFees(c, "pro", now).platformFeeCents <= computeFees(c, "free", now).platformFeeCents,
+          `price=${c}: pro must not exceed standard`);
+    }
+  }
 });
 
 test("the minimum never exceeds the price itself", () => {
@@ -64,6 +75,10 @@ test("missing / unknown tier defaults to standard — no client-fabricated disco
     assert.equal(r.platformFeeCents, 850);
   }
   assert.equal(computeFees(10000, "pro", AFTER).platformFeeCents, 500);
+});
+
+test("the minimum never exceeds the price itself (pro)", () => {
+  assert.equal(computeFees(100, "pro", AFTER).sellerPayoutCents, 0);
 });
 
 test("fee rounds half-up and fee + payout always equals price", () => {

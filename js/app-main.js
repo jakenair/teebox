@@ -13360,13 +13360,16 @@ A['toggle-advanced-insights']= (el) => {
 // parses TB_FEES and fails if it drifts from the server values.
 const TB_FEES = {"std":{"rate":0.085,"minCents":135,"minFrom":1796796000000},"pro":{"rate":0.05,"minCents":229,"minFrom":0}};
 function tbSellerFee(price, tier) {
-  const t = tier === 'pro' ? TB_FEES.pro : TB_FEES.std;
   const cents = Math.max(0, Math.round(price * 100));
-  const minCents = Date.now() >= t.minFrom ? t.minCents : 0;
-  const pctCents = Math.round(cents * t.rate);
-  const feeCents = Math.min(cents, Math.max(pctCents, minCents));
-  return {fee: feeCents / 100, pct: +(t.rate * 100).toFixed(1), min: t.minCents / 100,
-    atMin: pctCents < minCents};
+  const one = (t) => {
+    const minCents = Date.now() >= t.minFrom ? t.minCents : 0;
+    const pctCents = Math.round(cents * t.rate);
+    return {t, feeCents: Math.min(cents, Math.max(pctCents, minCents)), atMin: pctCents < minCents};
+  };
+  const std = one(TB_FEES.std);
+  // Pro pays the lower of the Pro and standard fees (same rule as the server).
+  const f = tier === 'pro' ? [one(TB_FEES.pro), std].sort((a, b) => a.feeCents - b.feeCents)[0] : std;
+  return {fee: f.feeCents / 100, pct: +(f.t.rate * 100).toFixed(1), min: f.t.minCents / 100, atMin: f.atMin};
 }
 
 A['open-pro-upgrade']        = () => {

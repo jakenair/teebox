@@ -30,7 +30,8 @@ const MIN_FEE_EFFECTIVE_MS = Date.parse("2026-12-09T06:00:00Z");
 /**
  * Compute the platform fee + seller payout for a sale.
  * @param {number} priceCents  integer sale price in cents (the buyer's item total)
- * @param {string} tier        "pro" → 5% (min $2.29); everything else → 8.5% (min $1.35)
+ * @param {string} tier        "pro" → 5% (min $2.29), never more than the
+ *                             standard fee; everything else → 8.5% (min $1.35)
  * @param {number} [nowMs]     sale time (defaults to now); gates the Standard minimum
  * @return {{tier: string, feeRate: number, minFeeCents: number,
  *           platformFeeCents: number, sellerPayoutCents: number}}
@@ -38,15 +39,17 @@ const MIN_FEE_EFFECTIVE_MS = Date.parse("2026-12-09T06:00:00Z");
 function computeFees(priceCents, tier, nowMs = Date.now()) {
   const cents = Math.max(0, Math.round(Number(priceCents) || 0));
   const normalizedTier = tier === "pro" ? "pro" : "free";
-  const feeRate = normalizedTier === "pro"
-    ? PLATFORM_FEE_PERCENT_PRO
-    : PLATFORM_FEE_PERCENT;
-  const minFeeCents = normalizedTier === "pro" ? MIN_FEE_CENTS_PRO :
-    (nowMs >= MIN_FEE_EFFECTIVE_MS ? MIN_FEE_CENTS : 0);
   // Math.round on the percentage, then the per-sale minimum, never more than
   // the price itself. Payout is the remainder, so fee + payout === price.
-  const platformFeeCents = Math.min(cents,
-      Math.max(Math.round(cents * feeRate), minFeeCents));
+  const fee = (rate, min) => Math.min(cents, Math.max(Math.round(cents * rate), min));
+  const stdMin = nowMs >= MIN_FEE_EFFECTIVE_MS ? MIN_FEE_CENTS : 0;
+  const stdFee = fee(PLATFORM_FEE_PERCENT, stdMin);
+  // Pro pays the lower of the two (founder ruling 2026-11-09): the $2.29 Pro
+  // minimum must never make a Pro seller pay more than a standard seller.
+  const isPro = normalizedTier === "pro";
+  const feeRate = isPro ? PLATFORM_FEE_PERCENT_PRO : PLATFORM_FEE_PERCENT;
+  const minFeeCents = isPro ? MIN_FEE_CENTS_PRO : stdMin;
+  const platformFeeCents = isPro ? Math.min(fee(PLATFORM_FEE_PERCENT_PRO, MIN_FEE_CENTS_PRO), stdFee) : stdFee;
   const sellerPayoutCents = cents - platformFeeCents;
   return {tier: normalizedTier, feeRate, minFeeCents, platformFeeCents, sellerPayoutCents};
 }
