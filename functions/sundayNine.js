@@ -54,6 +54,23 @@ function sanitizeGuesses(raw) {
 
 const sameGuess = (a, b) => a.cell === b.cell && a.pid === b.pid;
 
+// One-guess rules (core.oneGuess(date)): a square takes exactly one answer.
+// Any later answer for a square that already has one is discarded before the
+// log is scored or stored, so it can never count. The save itself succeeds:
+// a stale three-guess client (an r404 tab left open past the switch) keeps
+// its round and streak instead of having every later sync refused.
+function keepFirstAnswerPerSquare(date, guesses) {
+  if (!core.oneGuess(date)) return {guesses, dropped: 0};
+  const seen = new Set();
+  const out = [];
+  for (const g of guesses) {
+    if (seen.has(g.cell)) continue;
+    seen.add(g.cell);
+    out.push(g);
+  }
+  return {guesses: out, dropped: guesses.length - out.length};
+}
+
 function publicState(date, grid, guesses, gaveUp, result) {
   return {
     date,
@@ -115,8 +132,10 @@ exports.syncSundayNine = onCall({...USER_CALLABLE, secrets: [ADMIN_ALLOWLIST]}, 
       throw new HttpsError("failed-precondition", "Sunday Nine tees off " + core.SUNDAY_NINE_EPOCH);
     }
   }
-  const guesses = sanitizeGuesses(data.guesses);
-  if (!guesses) throw new HttpsError("invalid-argument", "guesses malformed");
+  const sanitized = sanitizeGuesses(data.guesses);
+  if (!sanitized) throw new HttpsError("invalid-argument", "guesses malformed");
+  const {guesses, dropped} = keepFirstAnswerPerSquare(date, sanitized);
+  if (dropped) logger.info("syncSundayNine: second answers discarded", {uid, date, dropped});
 
   const db = admin.firestore();
   const userRef = db.collection("users").doc(uid);
@@ -212,4 +231,4 @@ async function updateDaily(db, date, state) {
   await db.collection("sundayNineDaily").doc(date).set(upd, {merge: true});
 }
 
-exports.__test = {scoreSubmission, sanitizeGuesses, isPreviewDate, PLAYERS, PINNED};
+exports.__test = {scoreSubmission, sanitizeGuesses, isPreviewDate, keepFirstAnswerPerSquare, PLAYERS, PINNED};
