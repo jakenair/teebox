@@ -44,6 +44,13 @@ service cloud.firestore {
     // request.auth.token.email when the provider supplies one
     // (Google, email/password, Apple-with-email). Phone-only sign-ins
     // have no email so this check naturally excludes them.
+    // users/{uid}.banned is written only by admin/server paths (banUser,
+    // banEvasion). One extra read, only on the expired→active renewal.
+    function sellerIsBanned(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.get('banned', false) == true;
+    }
+
     function isAdmin() {
       return request.auth != null
         && request.auth.token.email_verified == true
@@ -303,7 +310,12 @@ service cloud.firestore {
         // touch `expiresAt` (renewal). All other status transitions are
         // server-only.
         && (next.get('status', 'active') == prev.get('status', 'active')
-            || (prev.get('status', 'active') == 'expired' && next.get('status', 'active') == 'active'))
+            || (prev.get('status', 'active') == 'expired' && next.get('status', 'active') == 'active'
+                // 2026-11-11 restore guard (functions/lib/listingRestoreGuard.js):
+                // a scam takedown (doNotRestore) or a banned seller's
+                // listing can never be renewed back to live.
+                && prev.get('doNotRestore', false) != true
+                && !sellerIsBanned(prev.sellerId)))
         // 2026-06-04 (#33): narrowed from the previous 16-field
         // whitelist (which mirrored updateListing's editable set) to
         // ONLY operational fields the client actually direct-writes.

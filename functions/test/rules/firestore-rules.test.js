@@ -294,3 +294,44 @@ test("messageReveals: a participant can log a reveal about THEMSELVES; nothing e
   await assertFails(updateDoc(doc(alice, "messageReveals", ref.id), {hosts: []}));
   await assertFails(deleteDoc(doc(alice, "messageReveals", ref.id)));
 });
+
+// ─── RESTORE GUARD (2026-11-11): a scam takedown or a banned seller's
+// listing can never be renewed back to live (see lib/listingRestoreGuard).
+function expiredListing(sellerId, extra) {
+  return {sellerId, title: "Shaft set", status: "expired", expiresAt: new Date(Date.now() - 86400000), ...(extra || {})};
+}
+const renewal = () => ({status: "active", expiresAt: new Date(Date.now() + 182 * 86400000), updatedAt: serverTimestamp()});
+
+test("restore guard: a normal seller CAN renew their own expired listing (control)", async () => {
+  await seed("users", "goodseller", {displayName: "Good"});
+  await seed("listings", "R1", expiredListing("goodseller"));
+  const me = testEnv.authenticatedContext("goodseller", {email_verified: true});
+  await assertSucceeds(updateDoc(doc(db(me), "listings", "R1"), renewal()));
+});
+
+test("restore guard: a BANNED seller cannot renew an expired listing", async () => {
+  await seed("users", "scammer", {displayName: "Scam", banned: true});
+  await seed("listings", "R2", expiredListing("scammer"));
+  const me = testEnv.authenticatedContext("scammer", {email_verified: true});
+  await assertFails(updateDoc(doc(db(me), "listings", "R2"), renewal()));
+});
+
+test("restore guard: a listing marked doNotRestore cannot be renewed, even by an unbanned seller", async () => {
+  await seed("users", "seller2", {displayName: "S2"});
+  await seed("listings", "R3", expiredListing("seller2", {doNotRestore: true}));
+  const me = testEnv.authenticatedContext("seller2", {email_verified: true});
+  await assertFails(updateDoc(doc(db(me), "listings", "R3"), renewal()));
+});
+
+test("restore guard: a removed (taken-down) listing cannot be flipped back to active by its seller", async () => {
+  await seed("users", "seller3", {displayName: "S3"});
+  await seed("listings", "R4", {...expiredListing("seller3"), status: "removed", removedReason: "scam"});
+  const me = testEnv.authenticatedContext("seller3", {email_verified: true});
+  await assertFails(updateDoc(doc(db(me), "listings", "R4"), renewal()));
+});
+
+test("restore guard: a seller cannot clear their own banned flag", async () => {
+  await seed("users", "scammer2", {displayName: "Scam2", banned: true});
+  const me = testEnv.authenticatedContext("scammer2", {email_verified: true});
+  await assertFails(setDoc(doc(db(me), "users", "scammer2"), {banned: false}, {merge: true}));
+});
