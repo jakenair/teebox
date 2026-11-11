@@ -2186,6 +2186,9 @@
     { key: 'priceDrops', label: 'Price drops on watched items',
       hint: 'When a seller cuts the price on something you watchlisted',
       kind: 'toggle', marketing: true },
+    { key: 'listingActivity', label: 'Activity on liked items',
+      hint: 'When other golfers start watching something you liked (at most one a day)',
+      kind: 'toggle', marketing: true },
     { key: 'weeklyDigest', label: 'Weekly deals digest',
       hint: 'Curated weekly newsletter: top deals + new arrivals',
       kind: 'toggle', marketing: true },
@@ -2200,6 +2203,7 @@
   const EMAIL_PREF_DEFAULTS = {
     savedSearchMatches: true,
     priceDrops: true,
+    listingActivity: true,
     abandonedDraft: true,
     abandonedCart: true,
     reviewRequests: true,

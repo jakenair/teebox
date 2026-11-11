@@ -270,6 +270,38 @@ test("watchers: no client may create, update or delete a watcher doc (setWatch c
   await assertFails(deleteDoc(doc(alice, "listings/L2/watchers/alice")));
 });
 
+// ── Listing views (recordListingView): seller reads the aggregate only ──────
+test("viewDays: only the listing's seller reads the day count; viewer markers are never readable", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "listings/LV"), {title: "v", status: "active", sellerId: "sam"});
+    await setDoc(doc(ctx.firestore(), "listings/LV/viewDays/2026-11-06"), {count: 3, sellerId: "sam"});
+    await setDoc(doc(ctx.firestore(), "listings/LV/viewDays/2026-11-06/viewers/abc"), {at: 1});
+    await setDoc(doc(ctx.firestore(), "listings/LV/viewDays/2026-11-06/ipCaps/def"), {n: 1});
+  });
+  const sam = testEnv.authenticatedContext("sam").firestore();
+  const bob = testEnv.authenticatedContext("bob").firestore();
+  const anon = testEnv.unauthenticatedContext().firestore();
+  await assertSucceeds(getDoc(doc(sam, "listings/LV/viewDays/2026-11-06")));
+  await assertFails(getDoc(doc(bob, "listings/LV/viewDays/2026-11-06")));
+  await assertFails(getDoc(doc(anon, "listings/LV/viewDays/2026-11-06")));
+  await assertFails(getDoc(doc(sam, "listings/LV/viewDays/2026-11-06/viewers/abc")));
+  await assertFails(getDoc(doc(sam, "listings/LV/viewDays/2026-11-06/ipCaps/def")));
+  await assertFails(setDoc(doc(sam, "listings/LV/viewDays/2026-11-06"), {count: 999, sellerId: "sam"}));
+  await assertFails(setDoc(doc(bob, "listings/LV/viewDays/2026-11-06/viewers/x"), {at: 1}));
+});
+
+test("listing-interest server collections: no client read or write", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "listingInterestCaps/day_alice_2026-11-06"), {at: 1});
+    await setDoc(doc(ctx.firestore(), "listingInterestEvents/E1"), {listingId: "L"});
+  });
+  const alice = testEnv.authenticatedContext("alice").firestore();
+  await assertFails(getDoc(doc(alice, "listingInterestCaps/day_alice_2026-11-06")));
+  await assertFails(getDoc(doc(alice, "listingInterestEvents/E1")));
+  await assertFails(setDoc(doc(alice, "listingInterestEvents/E2"), {listingId: "L", reason: "views"}));
+  await assertFails(setDoc(doc(alice, "viewRateLimits/u_alice"), {hits: []}));
+});
+
 // ── messageReveals (2026-10-29): "Show message anyway" tap log ──────────────
 test("messageReveals: a participant can log a reveal about THEMSELVES; nothing else", async () => {
   const {addDoc, collection, serverTimestamp, updateDoc, deleteDoc} = require("firebase/firestore");

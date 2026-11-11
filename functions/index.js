@@ -12,6 +12,7 @@ const disputeReversal = require("./lib/disputeReversal");
 const accountLinking = require("./lib/accountLinking");
 const exchangeFlow = require("./lib/exchangeFlow");
 const watchLib = require("./lib/watch");
+const listingInterestCore = require("./lib/listingInterestCore");
 // Best-effort ops alerting for money-path failures (never throws). Functions
 // that call opsAlert must include OPS_ALERT_WEBHOOK in their secrets array.
 const {opsAlert, OPS_ALERT_WEBHOOK} = require("./opsAlert");
@@ -3244,9 +3245,29 @@ exports.setWatch = onCall({...USER_CALLABLE}, async (request) => {
   const rl = await checkRateLimit(uid, "setWatch", 60);
   if (!rl.ok) throw new HttpsError("resource-exhausted", "Slow down a little and try again.");
   try {
-    return await watchLib.setWatch({
-      db: admin.firestore(), FieldValue: admin.firestore.FieldValue, uid, listingId, on,
+    const db = admin.firestore();
+    const r = await watchLib.setWatch({
+      db, FieldValue: admin.firestore.FieldValue, uid, listingId, on,
     });
+    // A NEW like is a "heating up" signal for the listing's other watchers
+    // (listingInterest.js fans out, kill-switched + capped there). Id is per
+    // (listing, liker, Chicago day), so like/unlike/like can't re-fire.
+    // Best-effort: never fails the like.
+    if (r && r.changed && r.on) {
+      const dayKey = listingInterestCore.chicagoDayKey();
+      const eventId = listingInterestCore.heatEventId({
+        listingId, reason: "watcher", dayKey, triggerUid: uid,
+      });
+      await db.collection("listingInterestEvents").doc(eventId).create({
+        listingId, reason: "watcher", triggerUid: uid, day: dayKey,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      }).catch((e) => {
+        if (!listingInterestCore.isAlreadyExists(e)) {
+          logger.warn("setWatch: interest event write failed", {listingId, err: e && e.message});
+        }
+      });
+    }
+    return r;
   } catch (err) {
     if (err && (err.code === "not-found" || err.code === "invalid-argument")) {
       throw new HttpsError(err.code, err.message);
@@ -3835,77 +3856,13 @@ exports.reconcileReferralCredits = onSchedule(
   }
 );
 
-// ─────────────────────────────────────────────────────────────
-// notifyOnWatchlistPriceDrop (scheduled, every 4 hours)
-//   For each listing whose ask price decreased since the last
-//   recorded `lastPriceCheck` value, write a notification doc to
-//   every user who has it in their watchlist. Uses a small
-//   index doc (`pricesIndex/{listingId}`) to remember the
-//   previous price between runs.
-// ─────────────────────────────────────────────────────────────
-exports.notifyOnWatchlistPriceDrop = onSchedule(
-  {schedule: "every 4 hours", ...SCHEDULED_BATCH},
-  async () => {
-    try {
-      const db = admin.firestore();
-      const listingsSnap = await db.collection("listings")
-        .where("status", "==", "active")
-        .limit(500)
-        .get();
-
-      let notified = 0;
-      for (const doc of listingsSnap.docs) {
-        const listing = doc.data();
-        const ask = Number(listing.ask || 0);
-        if (!ask) continue;
-
-        const idxRef = db.collection("pricesIndex").doc(doc.id);
-        const idx = await idxRef.get();
-        const prev = idx.exists ? Number(idx.data().ask || 0) : 0;
-
-        // Always update the index. Only notify if it dropped.
-        await idxRef.set({ask, updatedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
-        if (prev <= 0 || ask >= prev) continue;
-
-        // Find users who have this listing in their watchlist
-        const watchSnap = await db.collectionGroup("watchlist")
-          .where("listingId", "==", doc.id)
-          .limit(200)
-          .get();
-        if (watchSnap.empty) continue;
-
-        const drop = prev - ask;
-        const pct = Math.round((drop / prev) * 100);
-
-        const batch = db.batch();
-        watchSnap.forEach((w) => {
-          // Path is users/{uid}/watchlist/{listingId}; uid is parent.parent.id
-          const uid = w.ref.parent.parent.id;
-          if (uid === listing.sellerId) return; // don't notify the seller
-          const notifRef = db.collection("users").doc(uid)
-            .collection("notifications").doc();
-          batch.set(notifRef, {
-            kind: "price-drop",
-            listingId: doc.id,
-            listingTitle: listing.title || "Listing",
-            previousAsk: prev,
-            currentAsk: ask,
-            dropAmount: drop,
-            dropPct: pct,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            read: false,
-          });
-        });
-        await batch.commit();
-        notified += watchSnap.size;
-      }
-
-      logger.info(`notifyOnWatchlistPriceDrop: wrote ${notified} notification(s)`);
-    } catch (err) {
-      logger.error("notifyOnWatchlistPriceDrop error", err);
-    }
-  }
-);
+// notifyOnWatchlistPriceDrop (scheduled, every 4h) was REMOVED 2026-11-06.
+// It read collectionGroup('watchlist') (zero docs in prod), so it never
+// notified anyone, and once fixed it would have double-notified every drop
+// alongside onListingPriceUpdate. The single price-drop producer is now
+// onListingPriceUpdate → priceDropEvents → onPriceDropEventEmail
+// (missingProducers.js), which also writes the in-app doc this one used to.
+// pricesIndex/{listingId} is no longer written; the rule stays server-only.
 
 // ─────────────────────────────────────────────────────────────
 // NSFW / SafeSearch helpers (Cloud Vision)
@@ -8071,6 +8028,11 @@ Object.assign(exports, require("./abandonedCartTrigger"));
 // above — it writes refunds/{stripeRefundId} after the Stripe refund
 // succeeds.
 Object.assign(exports, require("./missingProducers"));
+
+// Watched-listing activity: per-day view counter (recordListingView) and the
+// "interest is heating up" fan-out (onListingInterestEvent). Kill-switched by
+// LISTING_INTEREST_EMAILS_ENABLED. See ./listingInterest.js.
+Object.assign(exports, require("./listingInterest"));
 
 // Marketing pause-30-days toggle (setMarketingPause callable). Writes
 // users/{uid}.marketingPausedUntil so the email send gate can skip

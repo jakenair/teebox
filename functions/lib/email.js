@@ -63,6 +63,8 @@ const CATEGORIES = Object.freeze({
   TRANSACTIONAL: "transactional",
   SAVED_SEARCH: "savedSearchMatches",
   PRICE_DROP: "priceDrops",
+  // Watched-listing activity ("N golfers are watching"). functions/listingInterest.js.
+  LISTING_ACTIVITY: "listingActivity",
   ABANDONED_DRAFT: "abandonedDraft",
   ABANDONED_CART: "abandonedCart",
   REVIEW_REQUEST: "reviewRequests",
@@ -82,6 +84,7 @@ const TRANSACTIONAL_CATEGORIES = new Set([CATEGORIES.TRANSACTIONAL]);
 const MARKETING_CATEGORIES = new Set([
   CATEGORIES.SAVED_SEARCH,
   CATEGORIES.PRICE_DROP,
+  CATEGORIES.LISTING_ACTIVITY,
   CATEGORIES.ABANDONED_DRAFT,
   CATEGORIES.ABANDONED_CART,
   CATEGORIES.REVIEW_REQUEST,
@@ -116,6 +119,19 @@ function makeUnsubscribeUrl({uid, category}) {
   const sig = crypto.createHmac("sha256", secret).update(payload).digest("hex");
   const token = Buffer.from(`${payload}.${sig}`).toString("base64url");
   return `${UNSUBSCRIBE_BASE}?t=${token}`;
+}
+
+/**
+ * RFC 8058 one-click unsubscribe headers for a non-transactional send ({}
+ * for transactional mail or when there is no uid to sign a token for).
+ */
+function unsubscribeHeaders({uid, category}) {
+  if (isTransactional(category) || !uid) return {};
+  const unsubUrl = makeUnsubscribeUrl({uid, category});
+  return {
+    "List-Unsubscribe": `<${unsubUrl}>, <mailto:unsubscribe@mail.teeboxmarket.com?subject=unsubscribe-${category}>`,
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+  };
 }
 
 /**
@@ -370,12 +386,7 @@ async function sendEmail(opts) {
   }
 
   // RFC 8058 one-click + List-Unsubscribe headers for non-transactional.
-  const finalHeaders = {...headers};
-  if (!isTransactional(category) && uid) {
-    const unsubUrl = makeUnsubscribeUrl({uid, category});
-    finalHeaders["List-Unsubscribe"] = `<${unsubUrl}>, <mailto:unsubscribe@mail.teeboxmarket.com?subject=unsubscribe-${category}>`;
-    finalHeaders["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
-  }
+  const finalHeaders = {...headers, ...unsubscribeHeaders({uid, category})};
   finalHeaders["X-Entity-Ref-ID"] =
     finalHeaders["X-Entity-Ref-ID"] || `${template || "send"}-${Date.now()}`;
 
@@ -444,6 +455,7 @@ async function sendEmail(opts) {
 module.exports = {
   sendEmail,
   makeUnsubscribeUrl,
+  unsubscribeHeaders,
   verifyUnsubscribeToken,
   isTransactional,
   isMarketing,

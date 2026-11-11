@@ -43,6 +43,7 @@ const CURRENT_CONSENT_VERSION = 1;
 const MARKETING_PREF_KEYS = [
   "savedSearchMatches",
   "priceDrops",
+  "listingActivity",
   "abandonedDraft",
   "abandonedCart",
   "reviewRequests",

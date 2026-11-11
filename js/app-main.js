@@ -1464,6 +1464,30 @@ async function openDetailModal(id) {
       } catch (_e) { /* swallow — view counter is best-effort */ }
     })();
   }
+  // Per-day distinct viewers (recordListingView, functions/listingInterest.js)
+  // — feeds the watcher "interest is heating up" email. Guests count too,
+  // keyed by a random per-device id; the server excludes the seller and
+  // dedupes per viewer per Chicago day. Fire-and-forget, no UI.
+  if (typeof p.id === 'string'
+      && !(window.CURRENT_USER && window.CURRENT_USER.uid === p.sellerId)) {
+    (async () => {
+      try {
+        let deviceId = null;
+        if (!window.CURRENT_USER) {
+          try { deviceId = localStorage.getItem('tb_vid'); } catch (_e) {}
+          if (!/^[A-Za-z0-9_-]{16,64}$/.test(deviceId || '')) {
+            deviceId = (crypto.randomUUID ? crypto.randomUUID()
+              : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''));
+            try { localStorage.setItem('tb_vid', deviceId); } catch (_e) {}
+          }
+        }
+        const { getFunctions, httpsCallable } =
+          await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
+        await httpsCallable(getFunctions(), 'recordListingView')(
+          deviceId ? { listingId: String(p.id), deviceId } : { listingId: String(p.id) });
+      } catch (_e) { /* best-effort */ }
+    })();
+  }
   // Analytics: priority event #3 — `listing_viewed`. Fires EVERY open
   // (not subject to the 24h dedupe that gates the view-counter
   // callable above) because analytics needs the raw stream. Skips
