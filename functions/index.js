@@ -1962,20 +1962,31 @@ exports.expireListings = onSchedule(
       .get();
     let toppedUp = 0;
     if (!due.empty) {
-      const topUp = db.batch();
-      due.docs.forEach((d) => {
-        const created = d.get("createdAt");
-        const exp = d.get("expiresAt");
-        if (!created || !created.toMillis || !exp || !exp.toMillis) return;
-        const sixMonths = created.toMillis() + LISTING_LIFETIME_DAYS * DAY_MS;
-        if (sixMonths > exp.toMillis() && sixMonths > now.toMillis()) {
-          topUp.update(d.ref, {
-            expiresAt: admin.firestore.Timestamp.fromMillis(sixMonths),
-          });
-          toppedUp++;
-        }
+      // Never extend a banned/suspended seller's listing or a takedown
+      // (lib/listingRestoreGuard — same rule as every restore path).
+      const {planTopUp} = require("./lib/listingRestoreGuard");
+      const sellerIds = [...new Set(due.docs.map((d) => d.get("sellerId")).filter(Boolean))];
+      const sellersById = {};
+      const sellerSnaps = sellerIds.length ?
+        await db.getAll(...sellerIds.map((id) => db.collection("users").doc(id))) : [];
+      sellerSnaps.forEach((s) => {
+        sellersById[s.id] = s.exists ? s.data() : null;
       });
-      if (toppedUp) await topUp.commit();
+      const plan = planTopUp(due.docs.map((d) => ({id: d.id, data: d.data()})),
+          sellersById, now.toMillis(), LISTING_LIFETIME_DAYS);
+      if (plan.blocked.length) {
+        logger.info("expireListings: top-up blocked by restore guard", {blocked: plan.blocked});
+      }
+      if (plan.extend.length) {
+        const topUp = db.batch();
+        plan.extend.forEach(({id, expiresAtMs}) => {
+          topUp.update(db.collection("listings").doc(id), {
+            expiresAt: admin.firestore.Timestamp.fromMillis(expiresAtMs),
+          });
+        });
+        await topUp.commit();
+        toppedUp = plan.extend.length;
+      }
     }
     if (toppedUp) logger.info(`expireListings: extended ${toppedUp} listing(s) to 6 months`);
     const snap = await db
