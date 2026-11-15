@@ -135,8 +135,8 @@ function planForUser({uid, views, listingsById, newItems, excludedSellers}) {
 function subjectFor(version, items) {
   if (version === "viewed") {
     return items.length === 1 ?
-      `Still available: ${items[0].title}` :
-      `${items.length} items you looked at are still available`;
+      `Still on the rack: ${items[0].title}` :
+      `Still on the rack: ${items.length} items you looked at`;
   }
   return "New on TeeBox this week";
 }

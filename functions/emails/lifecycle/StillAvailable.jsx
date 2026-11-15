@@ -14,8 +14,8 @@ function StillAvailable({user = {}, version = "new", items = [], preview}) {
   const viewed = version === "viewed";
   return (
     <Base preview={preview} uid={user.uid} category="weeklyDigest">
-      <Kicker>{viewed ? "Still available" : "New this week"}</Kicker>
-      <H1>{viewed ? "Items you looked at" : "New on TeeBox this week"}</H1>
+      <Kicker>{viewed ? "Items you looked at" : "New this week"}</Kicker>
+      <H1>{viewed ? "Still on the rack" : "New on TeeBox this week"}</H1>
       <P>
         {viewed ?
           "These haven't sold yet. One-of-a-kind gear from other golfers goes fast, so take another look while it's here." :

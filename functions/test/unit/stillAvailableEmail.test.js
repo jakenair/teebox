@@ -39,8 +39,8 @@ test("plan falls back to new when nothing viewed is still available", () => {
 });
 
 test("subjects, price format, masking", () => {
-  assert.strictEqual(S.subjectFor("viewed", [{title: "Scotty Cameron Newport"}]), "Still available: Scotty Cameron Newport");
-  assert.strictEqual(S.subjectFor("viewed", [{}, {}, {}]), "3 items you looked at are still available");
+  assert.strictEqual(S.subjectFor("viewed", [{title: "Scotty Cameron Newport"}]), "Still on the rack: Scotty Cameron Newport");
+  assert.strictEqual(S.subjectFor("viewed", [{}, {}, {}]), "Still on the rack: 3 items you looked at");
   assert.strictEqual(S.subjectFor("new", []), "New on TeeBox this week");
   assert.strictEqual(S.formatPrice(1200), "$1,200");
   assert.strictEqual(S.formatPrice(19.5), "$19.50");
