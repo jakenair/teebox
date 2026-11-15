@@ -1,7 +1,7 @@
 // GENERATED FILE - DO NOT EDIT.
 // Built from sunday-nine/categories.js + sunday-nine/engine.js by
 // scripts/sync-sunday-nine.mjs. Edit the sources, then re-run it.
-// source-sha256: cdd99241f4ad4cb8
+// source-sha256: 007e4bfe288fb5ce
 /* eslint-disable */
 "use strict";
 
@@ -146,9 +146,12 @@ function attemptsFor(date) { return oneGuess(date) ? 1 : MAX_ATTEMPTS; }
 // v2  one guess per square (dormant, see RULES_V2_FROM).
 // v3  three misses for the WHOLE grid (founder, 2026-11-10). Any open square
 //     can be guessed until the player has missed maxMisses times in total;
-//     the miss that uses the last ball ends the round. A solved square is a
-//     birdie (2) however many misses came before it (misses cost balls, not
-//     strokes); every square still open at the end is a double bogey (5).
+//     the miss that uses the last ball ends the round. Every guess on a
+//     square counts (2026-11-15, Dylan/Jake): solved on the first guess =
+//     birdie (2), second = par (3), third = bogey (4), the same as v1; a miss
+//     also costs one of the grid's balls. Every square still open at the end
+//     is a double bogey (5). (Grids No. 6-8, 11-13..11-15, were scored with
+//     solved = birdie whatever came before.)
 //     Sunday Red = all nine solved with no misses (18).
 // The rule set for a date comes from a schedule. The built-in one below is
 // the fallback; the live one is /sunday-nine/rules.json (same shape), which
@@ -462,10 +465,11 @@ function gridForDate(date, players, pinned) {
 // Each square is a par-3 hole. v1: correct on the first guess = birdie (2),
 // second = par (3), third = bogey (4); three misses, or giving up on the
 // square, = double bogey (5). Nine birdies (18, -9) is a Sunday Red.
-// v2 (one guess per square) is the same formula with one try. v3: a solved
-// square is always a birdie (2), an unsolved one at the end a double bogey.
-function strokesFor(cell, rules) {
-  if (cell.pid) return rules && rules.maxMisses ? 2 : cell.tries + 1;
+// v2 (one guess per square) is the same formula with one try. v3 is the same
+// formula too: tries on that square + 1, and an unsolved one at the end is a
+// double bogey. (`rules` is kept for callers; every rule set scores alike.)
+function strokesFor(cell, rules) { // eslint-disable-line no-unused-vars
+  if (cell.pid) return cell.tries + 1;
   if (cell.done) return PAR_PER_HOLE + 2;
   return null;
 }

@@ -344,7 +344,7 @@ function render() {
   const flash = S.flash && S.flash.until > Date.now() ? S.flash : null;
   const sub = document.getElementById('s9Sub');
   if (sub) sub.innerHTML = strikes
-    ? `Name a pro who fits <strong>both</strong> the row and the column. You get ${strikes} misses for the whole grid: get a square right for a birdie, and any square left when you're out is a double bogey. Each player only once.`
+    ? `Name a pro who fits <strong>both</strong> the row and the column. You get ${strikes} misses for the whole grid. Right on your first guess is a birdie, and every miss on a square adds a stroke to it. Any square left when you're out is a double bogey. Each player only once.`
     : R.id === 'v2'
     ? 'Name a pro who fits <strong>both</strong> the row and the column. One guess per square: right is a birdie, wrong is a double bogey. Each player only once.'
     : 'Name a pro who fits <strong>both</strong> the row and the column. Nine holes, par 27. First guess right is a birdie. Three guesses per square, and each player only once.';
@@ -515,7 +515,7 @@ function openGuess(i) {
   const left = (R.perSquare || 0) - r.cells[i].tries;
   const mLeft = Math.max(0, (R.maxMisses || 0) - (r.misses || 0));
   document.getElementById('s9Left').textContent = R.maxMisses
-    ? `${misses(mLeft)} left for the grid. Right is a birdie.`
+    ? `${misses(mLeft)} left for the grid. First guess right is a birdie.`
     : R.id === 'v2'
     ? 'One guess on this hole: right is a birdie, wrong is a double bogey.'
     : `${left} ${left === 1 ? 'guess' : 'guesses'} left on this hole.`;

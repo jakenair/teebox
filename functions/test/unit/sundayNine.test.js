@@ -298,7 +298,7 @@ test("v1 dates unchanged: three guesses per square, tries+1 strokes, v1 share ma
   assert.equal(out.state.rules, "v1");
 });
 
-test("v3 scoring: solved = birdie (2) whatever came before, open at the end = double bogey (5)", () => {
+test("v3 scoring: every guess counts (two misses then right = bogey 4), open at the end = double bogey (5)", () => {
   const grid = gridOf(V3_DATE);
   const sol = perfectAssignment(grid);
   const w = wrongsFor(grid, 4, 2, sol);
@@ -310,17 +310,18 @@ test("v3 scoring: solved = birdie (2) whatever came before, open at the end = do
   assert.equal(r.rules, "v3");
   assert.equal(r.misses, 2);
   assert.equal(r.complete, false);
-  assert.equal(core.strokesFor(r.cells[4], core.rulesFor(V3_DATE)), 2);
-  assert.equal(r.strokes, 4);
-  assert.equal(r.toPar, -2);
+  assert.equal(core.strokesFor(r.cells[4], core.rulesFor(V3_DATE)), 4);
+  assert.equal(core.holeName(core.strokesFor(r.cells[4], core.rulesFor(V3_DATE))), "Bogey");
+  assert.equal(r.strokes, 4 + 2);
+  assert.equal(r.toPar, 0);
   assert.equal(r.cells[1].done, false); // open squares stay open after a miss
   const gave = core.scoreGame(grid, BY_ID, guesses, true);
   assert.equal(gave.complete, true);
-  assert.equal(gave.strokes, 2 * 2 + 7 * 5);
+  assert.equal(gave.strokes, 4 + 2 + 7 * 5);
   assert.equal(gave.sundayRed, false);
 });
 
-test("v3: 9/9 with no misses is Sunday Red 18; 9/9 with misses is 18 but not a Sunday Red", () => {
+test("v3: 9/9 with no misses is Sunday Red 18; 9/9 with misses adds a stroke per miss and is not a Sunday Red", () => {
   const grid = gridOf(V3_DATE);
   const sol = perfectAssignment(grid);
   const clean = sol.map((pid, cell) => ({cell, pid}));
@@ -334,10 +335,10 @@ test("v3: 9/9 with no misses is Sunday Red 18; 9/9 with misses is 18 but not a S
   const w = wrongsFor(grid, 0, 2, sol);
   const messy = [{cell: 0, pid: w[0]}, {cell: 5, pid: w[1]}].concat(clean);
   const m = core.scoreGame(grid, BY_ID, messy, false);
-  assert.equal(m.strokes, 18);
+  assert.equal(m.strokes, 20);
   assert.equal(m.misses, 2);
   assert.equal(m.sundayRed, false);
-  assert.equal(core.shareText(V3_DATE, m).split("\n")[1], "18 (−9)");
+  assert.equal(core.shareText(V3_DATE, m).split("\n")[1], "20 (−7)");
 });
 
 test("v3 strike limit: the 3rd miss ends the round, the 4th miss and later guesses are ignored", () => {
