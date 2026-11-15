@@ -12,8 +12,19 @@
  *       <dir>/{viewed,new}.{html,json}. The json holds to/subject/headers so the
  *       test can be sent to that one address. Only @teeboxmarket.com is allowed.
  *
- *   --send   Bulk send. Refuses unless STILL_AVAILABLE_GO=1, and is not
- *            implemented yet: the real send needs Jake's GO first.
+ *   [--only viewed|new] limits the test render/send to one version.
+ *
+ *   STILL_AVAILABLE_GO=1 node scripts/still-available-email.cjs --send --schedule-at 2026-11-16T16:00:00Z --ledger <file>
+ *       Jake's GO 2026-11-15. One Resend email per eligible user, scheduled
+ *       (Resend scheduled_at). Ledger (chmod 600, uid + version + Resend id,
+ *       no addresses) is written after every send, so a re-run resumes and
+ *       never double-sends a uid. ~2 sends/second.
+ *   node scripts/still-available-email.cjs --recheck --ledger <file>
+ *       Before the send time: cancels each scheduled email whose user is no
+ *       longer eligible (unsubscribed, suppressed, paused, disabled) or whose
+ *       items are no longer all active... (version a: if none still active).
+ *   node scripts/still-available-email.cjs --cancel --ledger <file>
+ *       Cancels every scheduled email in the ledger.
  *
  * Needs `npm run build:emails` in functions/ first. The unsubscribe link is
  * signed with UNSUBSCRIBE_HMAC_SECRET, loaded in-process from Secret Manager
@@ -114,6 +125,7 @@ async function renderTest(to, uid, outDir) {
   const viewed = S.pickViewedItems({uid, views: w.viewsByUid[uid], listingsById: w.listingsById, excludedSellers: w.excludedSellers});
   fs.mkdirSync(outDir, {recursive: true});
   for (const [version, items] of [["viewed", viewed], ["new", newItems]]) {
+    if (opt("--only") && opt("--only") !== version) continue;
     if (!items.length) { console.log(`${version}: no items, skipped`); continue; }
     const subject = "[TEST] " + S.subjectFor(version, items);
     const html = await render(React.createElement(Tpl, {user: {uid}, version, items, preview: S.previewFor(version, items)}));
@@ -146,11 +158,112 @@ async function renderTest(to, uid, outDir) {
   }
 }
 
+// ── Bulk (GO 2026-11-15) ──────────────────────────────────────────────
+function readLedger(file) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (_e) { return {createdAt: new Date().toISOString(), entries: {}}; }
+}
+function writeLedger(file, L) {
+  fs.writeFileSync(file, JSON.stringify(L, null, 1), {mode: 0o600});
+  fs.chmodSync(file, 0o600);
+}
+function resendClient() {
+  const key = execFileSync("gcloud",
+      ["secrets", "versions", "access", "latest", "--secret=RESEND_API_KEY", "--project=teebox-market"],
+      {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim();
+  const {Resend} = require(path.join(FN, "node_modules", "resend"));
+  return new Resend(key);
+}
+const sleep = (n) => new Promise((r) => setTimeout(r, n));
+
+async function bulkSchedule(at, ledgerFile) {
+  const when = Date.parse(at || "");
+  if (!Number.isFinite(when) || when < Date.now() + 10 * 60e3 || when > Date.now() + 30 * 864e5) {
+    throw new Error("--schedule-at must be an ISO time 10 min to 30 days ahead");
+  }
+  if (!ledgerFile) throw new Error("--ledger <file> required");
+  process.env.UNSUBSCRIBE_HMAC_SECRET = execFileSync("gcloud",
+      ["secrets", "versions", "access", "latest", "--secret=UNSUBSCRIBE_HMAC_SECRET", "--project=teebox-market"],
+      {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim();
+  const React = require(path.join(FN, "node_modules", "react"));
+  const {render} = require(path.join(FN, "node_modules", "@react-email", "render"));
+  const Tpl = require(path.join(FN, "emails-build", "lifecycle", "StillAvailable.js"));
+  const {makeUnsubscribeUrl} = require(path.join(FN, "lib", "email"));
+  const resend = resendClient();
+  const w = await loadWorld();
+  const newItems = S.pickNewThisWeek({listings: w.listings, excludedSellers: w.excludedSellers});
+  const L = readLedger(ledgerFile);
+  L.scheduledAt = new Date(when).toISOString();
+  L.newItems = newItems.map((i) => i.id);
+  const tally = {viewed: 0, new: 0, alreadyInLedger: 0, failed: 0};
+  for (const uid of Object.keys(w.users)) {
+    if (skipReason(uid, w)) continue;
+    if (L.entries[uid]) { tally.alreadyInLedger++; continue; }
+    const plan = S.planForUser({uid, views: w.viewsByUid[uid], listingsById: w.listingsById,
+      newItems: newItems.filter((i) => w.listingsById[i.id].sellerId !== uid), excludedSellers: w.excludedSellers});
+    if (!plan.items.length) continue;
+    const subject = S.subjectFor(plan.version, plan.items);
+    const html = await render(React.createElement(Tpl, {user: {uid}, version: plan.version, items: plan.items, preview: S.previewFor(plan.version, plan.items)}));
+    const unsub = makeUnsubscribeUrl({uid, category: "weeklyDigest"});
+    const r = await resend.emails.send({
+      from: "TeeBox <hello@mail.teeboxmarket.com>", to: [w.users[uid].email], subject, html,
+      text: `${subject}\n\n` + plan.items.map((i) => `${i.title} - ${i.price}\n${i.url}`).join("\n\n") +
+        `\n\nTeeBox Market LLC, 16649 Oak Park Ave, Ste H #1160, Tinley Park, IL 60477, USA\nUnsubscribe: ${unsub}`,
+      headers: {"List-Unsubscribe": `<${unsub}>, <mailto:unsubscribe@mail.teeboxmarket.com?subject=unsubscribe-weeklyDigest>`,
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"},
+      tags: [{name: "category", value: "weeklyDigest"}, {name: "campaign", value: "still_available_2026_11_16"}, {name: "version", value: plan.version}],
+      scheduledAt: new Date(when).toISOString(),
+    });
+    if (r.error) { tally.failed++; console.log(`fail ${uid.slice(0, 6)}: ${r.error.message}`); await sleep(1200); continue; }
+    L.entries[uid] = {version: plan.version, id: r.data.id, items: plan.items.map((i) => i.id)};
+    writeLedger(ledgerFile, L);
+    tally[plan.version]++;
+    await sleep(550);
+  }
+  console.log(JSON.stringify({scheduledFor: L.scheduledAt, ...tally, totalInLedger: Object.keys(L.entries).length}));
+}
+
+async function recheck(ledgerFile) {
+  const L = readLedger(ledgerFile);
+  const w = await loadWorld();
+  const resend = resendClient();
+  const out = {checked: 0, cancelled: 0, kept: 0, reasons: {}};
+  for (const [uid, e] of Object.entries(L.entries)) {
+    if (e.cancelled) continue;
+    out.checked++;
+    let why = w.users[uid] ? skipReason(uid, w) : "account-deleted";
+    if (!why && e.version === "viewed" && !e.items.some((id) => w.listingsById[id])) why = "all-items-gone";
+    if (!why) { out.kept++; continue; }
+    const r = await resend.emails.cancel(e.id);
+    if (r.error) { console.log(`cancel failed ${uid.slice(0, 6)}: ${r.error.message}`); continue; }
+    e.cancelled = why; out.cancelled++; out.reasons[why] = (out.reasons[why] || 0) + 1;
+    writeLedger(ledgerFile, L);
+    await sleep(550);
+  }
+  console.log(JSON.stringify(out));
+}
+
+async function cancelAll(ledgerFile) {
+  const L = readLedger(ledgerFile);
+  const resend = resendClient();
+  let n = 0;
+  for (const e of Object.values(L.entries)) {
+    if (e.cancelled) continue;
+    const r = await resend.emails.cancel(e.id);
+    if (r.error) { console.log(`cancel failed ${e.id}: ${r.error.message}`); continue; }
+    e.cancelled = "manual"; n++;
+    writeLedger(ledgerFile, L);
+    await sleep(550);
+  }
+  console.log(`cancelled ${n}`);
+}
+
 (async () => {
   if (flag("--send")) {
     if (process.env.STILL_AVAILABLE_GO !== "1") throw new Error("Refusing: bulk send needs Jake's GO (STILL_AVAILABLE_GO=1).");
-    throw new Error("Bulk send is not implemented yet. Build it after Jake's GO.");
+    return bulkSchedule(opt("--schedule-at"), opt("--ledger"));
   }
+  if (flag("--recheck")) return recheck(opt("--ledger"));
+  if (flag("--cancel")) return cancelAll(opt("--ledger"));
   if (flag("--dry-run")) return dryRun();
   if (opt("--test-to")) return renderTest(opt("--test-to"), opt("--uid") || INTERNAL_UIDS[0], opt("--out"));
   console.log("usage: --dry-run | --test-to <addr@teeboxmarket.com> [--uid <uid>] --out <dir>");

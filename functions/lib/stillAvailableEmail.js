@@ -103,13 +103,56 @@ function pickViewedItems({uid, views, listingsById, excludedSellers}) {
  * watchlist then views; topped up from older active listings when the
  * week is thin so the email always has NEW_MIN items if they exist.
  */
-function pickNewThisWeek({listings, excludedSellers, now = Date.now(), excludeSellerUid}) {
-  const ok = (listings || []).filter((l) => isShowable(l, excludedSellers) &&
+// Jake 2026-11-15: hand-picked for the 11/16 send (seller's own photos, clear
+// brand + model, a range of categories). Any pick no longer showable at send
+// time (sold, removed) is dropped and the auto picks below fill the gap.
+const NEW_PICKS = [
+  "6gWgBBmmLmjhOAXYLqEp", // LAB Golf DF3 putter
+  "B2FtN0T6n8rq3Q4y5Kmi", // KRANK Formula Fire driver head
+  "NkObaz8CmXPEzgDpgYkY", // Ping s159 60° wedge
+  "UFs3egF358FS5PVt2JTK", // Adidas 2025 Ryder Cup Bethpage polo
+  "HRkxTGezEj6FCFoZCuJX", // Tommy Hilfiger 2002 US Open Bethpage polo
+  "Knwy0zvU7BCgTojs9h8k", // Michael Jordan Celebrity Challenge hat
+  "0bkcTXzkrBFHFRZTUaDW", // Titleist Vokey alignment sticks
+  "m1ZQWm32yqGm8FsQcfdp", // Srixon limited edition driver headcover
+];
+
+// Auto picks must look like a real listing: the seller's own photo (no .webp,
+// no eBay "s-l1600" or stock-style file names) and a specific title (3+
+// words, not just brand + "collection"/"putter").
+function photoName(l) {
+  return decodeURIComponent(String(firstPhoto(l) || "").split("?")[0]).split("/").pop().toLowerCase();
+}
+function strongPhoto(l) {
+  const f = photoName(l);
+  if (!f || /\.webp$/.test(f) || /s-l\d{3,4}/.test(f)) return false;
+  // Camera / phone uploads: IMG_1234.jpg, image.jpg, 1000010959.jpg, 2791.jpg.
+  return /(^|_)(img_\d+|image|\d{3,})\.(jpe?g|png|heic)$/.test(f);
+}
+function strongTitle(l) {
+  const t = String(l.title || "").trim();
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length < 3) return false;
+  if (/^[^A-Z]*$/.test(t)) return false; // all lower-case: "broad bay golf flag"
+  if (/\b(collection|stuff|lot|misc|various)\b/i.test(t) && words.length < 5) return false;
+  return true;
+}
+const catOf = (l) => String(l.cat || "accessories").toLowerCase();
+
+function pickNewThisWeek({listings, excludedSellers, now = Date.now(), excludeSellerUid, picks = NEW_PICKS}) {
+  const all = (listings || []).filter((l) => isShowable(l, excludedSellers) &&
     (!excludeSellerUid || l.sellerId !== excludeSellerUid));
+  const byId = Object.fromEntries(all.map((l) => [l.id, l]));
+  const pinned = (picks || []).map((id) => byId[id]).filter(Boolean);
+  if (pinned.length >= NEW_MIN) return pinned.slice(0, NEW_MAX).map((l) => toItem(l, "new"));
+  const ok = all.filter((l) => strongPhoto(l) && strongTitle(l) && !pinned.includes(l));
   const score = (l) => (Number(l.watchlistCount) || 0) * 3 + totalViews(l);
   const rank = (a, b) => score(b) - score(a) || ms(b.createdAt) - ms(a.createdAt);
   const fresh = ok.filter((l) => now - ms(l.createdAt) <= WEEK_MS).sort(rank);
-  let picked = fresh.slice(0, NEW_MAX);
+  // Fill after the pins, preferring categories not yet in the email.
+  const have = new Set(pinned.map(catOf));
+  fresh.sort((a, b) => (have.has(catOf(a)) - have.has(catOf(b))) || rank(a, b));
+  let picked = pinned.concat(fresh).slice(0, NEW_MAX);
   if (picked.length < NEW_MIN) {
     const ids = new Set(picked.map((l) => l.id));
     const older = ok.filter((l) => !ids.has(l.id))
@@ -156,7 +199,7 @@ function maskEmail(e) {
 }
 
 module.exports = {
-  pickViewedItems, pickNewThisWeek, planForUser, subjectFor, previewFor,
+  pickViewedItems, pickNewThisWeek, NEW_PICKS, strongPhoto, strongTitle, planForUser, subjectFor, previewFor,
   isShowable, firstPhoto, formatPrice, listingUrl, maskEmail,
   MAX_VIEWED, NEW_MIN, NEW_MAX,
 };
