@@ -33,6 +33,7 @@
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
+const {resolveUserEmail} = require("./lib/emailRecipient");
 
 const {
   sendEmail,
@@ -191,10 +192,6 @@ exports.abandonedCartScheduler = onSchedule(
         for (const u of snap.docs) {
           scanned += 1;
           const user = {uid: u.id, ...u.data()};
-          if (!user.email) {
-            skippedNoEmail += 1;
-            continue;
-          }
           // Defense in depth — preflight in lib/email.js will catch this,
           // but checking here saves a read+render+log churn.
           if (!user.marketingConsent || user.marketingConsent.granted !== true) {
@@ -220,7 +217,13 @@ exports.abandonedCartScheduler = onSchedule(
           const watchlistIds = Object.keys(watchlistMap);
           if (!watchlistIds.length) continue;
 
-          const listings = await resolveWatchlistListings(db, watchlistIds);
+          const __tl = require("./lib/testAccounts");
+          const __tctx = __tl.adminCtx();
+          const listings = [];
+          for (const l of await resolveWatchlistListings(db, watchlistIds)) {
+            // 2026-11-16: QA listings are never advertised to real users.
+            if (!(await __tl.isTestListing(l, l.id, __tctx))) listings.push(l);
+          }
           const totalValue = listings.reduce((s, l) => s + (l.ask || 0), 0);
           if (totalValue < MIN_WATCHLIST_VALUE_USD || !listings.length) {
             skippedLowValue += 1;
@@ -233,6 +236,16 @@ exports.abandonedCartScheduler = onSchedule(
           );
           if (purchased) {
             skippedRecentPurchase += 1;
+            continue;
+          }
+
+          // 2026-11-16 (founder): users docs carry no email for real
+          // accounts — resolve from Auth (doc fallback), AFTER the cheap gates
+          // so only users we'd actually email cost an Auth lookup.
+          user.email = (await resolveUserEmail(user.uid, user.email,
+              (x) => admin.auth().getUser(x))).email;
+          if (!user.email) {
+            skippedNoEmail += 1;
             continue;
           }
 

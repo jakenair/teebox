@@ -3605,68 +3605,20 @@ exports.notifyOnSavedSearchMatch = onDocumentCreated(
     try {
       const listing = event.data && event.data.data();
       if (!listing) return;
-      if (listing.status !== "active") return;
-
       const listingId = event.params.listingId;
-      const db = admin.firestore();
-
-      const searchesSnap = await db
-        .collection("savedSearches")
-        .where("notifyOnNew", "==", true)
-        .limit(SAVED_SEARCH_SCAN_CAP + 1)
-        .get();
-
-      if (searchesSnap.size > SAVED_SEARCH_SCAN_CAP) {
-        logger.warn(
-          `notifyOnSavedSearchMatch: more than ${SAVED_SEARCH_SCAN_CAP} ` +
-            `saved searches with notifyOnNew=true; skipping listing ${listingId}`
-        );
-        return;
-      }
-
-      let matched = 0;
-      const writes = [];
-      const listingTitle = listing.title || "a new listing";
-      const listingPrice = Number.isFinite(Number(listing.ask))
-        ? Number(listing.ask)
-        : null;
-
-      searchesSnap.forEach((doc) => {
-        const search = doc.data();
-        const userId = search.userId;
-        if (!userId) return;
-        // Don't self-notify the seller for their own listing.
-        if (userId === listing.sellerId) return;
-
-        if (!listingMatchesSavedSearch(listing, search.query)) return;
-
-        // Write to users/{uid}/notifications — that's the path the
-        // pushNotificationDispatch trigger listens on. The legacy
-        // top-level notifications/ path was a bug: it created docs
-        // that no dispatcher ever read.
-        const notifRef = db
-          .collection("users").doc(userId)
-          .collection("notifications").doc();
-        writes.push(
-          notifRef.set({
-            userId,
-            kind: "saved-search-match",
-            listingId,
-            listingTitle,
-            listingPrice,
-            searchId: doc.id,
-            searchName: search.name || null,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            read: false,
-          })
-        );
-        matched += 1;
+      // 2026-11-16: body moved to lib/savedSearchFanout.js; TEST listings
+      // (lib/testAccounts) fan out to nobody.
+      const {savedSearchFanout} = require("./lib/savedSearchFanout");
+      const {adminCtx} = require("./lib/testAccounts");
+      const r = await savedSearchFanout({
+        db: admin.firestore(), listing, listingId,
+        matches: listingMatchesSavedSearch, scanCap: SAVED_SEARCH_SCAN_CAP,
+        now: () => admin.firestore.FieldValue.serverTimestamp(),
+        testCtx: adminCtx(), log: logger,
       });
-
-      await Promise.all(writes);
-      if (matched > 0) {
+      if (r.matched > 0) {
         logger.info(
-          `notifyOnSavedSearchMatch: listing ${listingId} matched ${matched} ` +
+          `notifyOnSavedSearchMatch: listing ${listingId} matched ${r.matched} ` +
             `saved search(es)`
         );
       }
@@ -3889,10 +3841,13 @@ exports.notifyOnWatchlistPriceDrop = onSchedule(
         .get();
 
       let notified = 0;
+      const __testCtx = require("./lib/testAccounts").adminCtx();
       for (const doc of listingsSnap.docs) {
         const listing = doc.data();
         const ask = Number(listing.ask || 0);
         if (!ask) continue;
+        // 2026-11-16: QA listings never notify real watchers.
+        if (await require("./lib/testAccounts").isTestListing(listing, doc.id, __testCtx)) continue;
 
         const idxRef = db.collection("pricesIndex").doc(doc.id);
         const idx = await idxRef.get();
@@ -4052,7 +4007,12 @@ exports.optimizeListingPhoto = require("firebase-functions/v2/storage")
     // in-place update preserves bound secrets only if they were bound before;
     // the first deploy after this change needs
     //   --set-secrets=RESEND_API_KEY=RESEND_API_KEY:latest
-    {memory: "1GiB", region: "us-east1", bucket: "teebox-market.firebasestorage.app",
+    // r417 (2026-11-16): 2GiB + ONE photo per instance + 120s. At 1GiB with
+    // concurrency 80, a 48MP iPhone HEIC (raw from a browser that can't
+    // decode it) peaked at 1061MiB and the container was killed, taking the
+    // listing's other photo down with it — neither was converted.
+    {memory: "2GiB", cpu: 1, concurrency: 1, timeoutSeconds: 120,
+      region: "us-east1", bucket: "teebox-market.firebasestorage.app",
       secrets: [RESEND_KEY]},
     async (event) => {
       const obj = event.data;
@@ -4514,6 +4474,12 @@ exports.pushNotificationDispatch = onDocumentCreated(
         // Fail closed: if we can't read the flag, default to OFF.
         // Better to miss one legacy push than double-send every push.
         return;
+      }
+
+      // 2026-11-16: never push about a QA listing (lib/testAccounts).
+      if (data.listingId) {
+        const tl = require("./lib/testAccounts");
+        if (await tl.isTestListingId(data.listingId, tl.adminCtx())) return;
       }
 
       const tokensSnap = await db.collection("users").doc(uid)
@@ -6329,8 +6295,38 @@ exports.releaseListingHold = onCall(
         throw new HttpsError("failed-precondition",
             "Hold is missing listing content.");
       }
-      await db.collection("listings").doc(hold.listingId).set(
-          {...hold.content, moderationCleared: true}, {merge: false});
+      // 2026-11-16: the hold snapshot is taken before the client attaches
+      // photos, so content.photos is usually []. Rebuild it from the uploads
+      // in Storage (lib/holdPhotos.js), and keep the photoVariants that
+      // optimizeListingPhoto already wrote onto the (ghost) listing doc.
+      const restored = {...hold.content, moderationCleared: true};
+      let photosRebuilt = 0;
+      if (!Array.isArray(restored.photos) || restored.photos.length === 0) {
+        try {
+          const {photosForHeldListing} = require("./lib/holdPhotos");
+          const urls = await photosForHeldListing(admin.storage().bucket(),
+              hold.sellerId || restored.sellerId, hold.listingId);
+          if (urls.length) {
+            restored.photos = urls;
+            photosRebuilt = urls.length;
+          }
+        } catch (e) {
+          logger.warn("releaseListingHold: photo rebuild failed", {holdId, err: e && e.message});
+        }
+      }
+      const ghost = await db.collection("listings").doc(hold.listingId).get();
+      const pv = ghost.exists ? ghost.get("photoVariants") : null;
+      if (pv && typeof pv === "object" && !restored.photoVariants) restored.photoVariants = pv;
+      if (!Array.isArray(restored.photos) || restored.photos.length === 0) {
+        throw new HttpsError("failed-precondition",
+            "No photos found for this hold, so the listing would stay hidden. Not released.");
+      }
+      // Remove the empty copy first so this is a CREATE: onListingLive (the
+      // seller's "your listing is live" email + push) only fires on create.
+      // Found 2026-11-16: releasing over the ghost was an update, so the
+      // released seller was never told.
+      if (ghost.exists) await db.collection("listings").doc(hold.listingId).delete();
+      await db.collection("listings").doc(hold.listingId).set(restored, {merge: false});
       await holdRef.set({
         status: "released",
         releasedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -6339,8 +6335,8 @@ exports.releaseListingHold = onCall(
       }, {merge: true});
       await logAdminAction(req, "release_listing_hold", "listingHold", holdId,
           note, {listingId: hold.listingId});
-      logger.info(`releaseListingHold: restored ${hold.listingId} from ${holdId}`);
-      return {ok: true, restored: true, listingId: hold.listingId};
+      logger.info(`releaseListingHold: restored ${hold.listingId} from ${holdId}`, {photosRebuilt});
+      return {ok: true, restored: true, listingId: hold.listingId, photosRebuilt};
     },
 );
 
@@ -6862,7 +6858,7 @@ exports.updateListing = onCall(USER_CALLABLE, async (request) => {
   // Listing v2 (r257): structured specs. Validate hard — client-supplied.
   const SPEC_CATS = ["driver", "fairway", "hybrid", "iron-set",
     "single-iron", "wedge", "putter", "balls", "bag", "apparel", "shoes",
-    "headcover", "accessories", "other"];
+    "headcover", "accessories", "shaft", "other"];
   let specCategory = null;
   let specs = null;
   if (data.specCategory != null) {
@@ -8225,6 +8221,10 @@ Object.assign(exports, require("./shippoIntegration"));
 Object.assign(exports, require("./metaCapi"));
 // Meta Commerce catalog feed (GET /meta-feed.csv, token-protected). See metaFeed.js.
 Object.assign(exports, require("./metaFeed"));
+// r417: client-reported listing post failures → log + throttled ops alert.
+Object.assign(exports, require("./listingFailures"));
+// 2026-11-17: AI price estimate stamped on new listings (For You overpriced rule).
+exports.stampListingPriceEstimate = require("./priceEstimate").stampListingPriceEstimate;
 
 // Avatar w96/w256 WebP derivatives. Additive only — no moderation, no purge,
 // never rewrites the original. See the header of avatarVariants.js.

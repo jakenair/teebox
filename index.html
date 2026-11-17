@@ -182,6 +182,29 @@ window.__phDeferLoad = function(load) {
   window.getDeviceType = getDeviceType;
   window.getUtmFromUrlOrStorage = getUtmFromUrlOrStorage;
 
+  // 2026-11-14/15 (Meta ads): keep the ad click's fbclid. An ad lands on
+  // /?listing=ID&fbclid=…; the overlay router then rewrites the URL and the
+  // pixel loader boots at idle (~7s in), so it could miss the fbclid and never
+  // write _fbc. Write _fbc ourselves, in Meta's own format (fb.1.<ms>.<fbclid>),
+  // the moment the page parses. Web + production host only; skipped for
+  // Do Not Sell or Share / GPC and in the native shell. (The utm/campaign
+  // attribution half of feat/meta-ads f549d31 is still held.)
+  try {
+    var optedOut = navigator.globalPrivacyControl === true ||
+      (function () { try { return localStorage.getItem('tb_dnsps') === '1'; } catch (_) { return false; } })() ||
+      /(^|;\s*)tb_dnsps=1(;|$)/.test(document.cookie || '');
+    var native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+    if (!optedOut && !native && /^(www\.)?teeboxmarket\.com$/.test(location.hostname)) {
+      var fbclid = new URLSearchParams(window.location.search).get('fbclid');
+      if (fbclid && /^[A-Za-z0-9_-]{8,500}$/.test(fbclid)) {
+        var cur = (document.cookie.match(/(?:^|; )_fbc=([^;]*)/) || [])[1] || '';
+        if (!cur || cur.split('.').slice(3).join('.') !== fbclid) {
+          document.cookie = '_fbc=fb.1.' + Date.now() + '.' + fbclid + '; max-age=7776000; path=/; domain=.teeboxmarket.com; SameSite=Lax; Secure';
+        }
+      }
+    }
+  } catch (_) {}
+
   // ── posthog-js loader (official snippet, trimmed) ─────────────────
   // Buffers posthog.<method>(...) calls until the real library loads,
   // so call sites elsewhere in index.html don't need to wait or
@@ -5898,6 +5921,7 @@ window.tbEvent = function (name, surface) {
       // Phase 4 browse chips (club types) share the club glyph.
       driver: window.ICONS.golfclub, fairway: window.ICONS.golfclub, hybrid: window.ICONS.golfclub,
       irons: window.ICONS.golfclub, wedge: window.ICONS.golfclub, putter: window.ICONS.golfclub,
+      shafts: window.ICONS.golfclub, shaft: window.ICONS.golfclub,
     })[cat] || window.ICONS.accessory;
   };
 
@@ -7591,6 +7615,7 @@ window.tbEvent = function (name, surface) {
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="bags">Bags</a>
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="balls">Balls</a>
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="headcovers">Headcovers</a>
+        <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="shafts">Shafts</a>
       </div>
     </div>
     <!-- r411 — Play menu (founder, 2026-11-12): the three web games one click
@@ -7686,6 +7711,7 @@ window.tbEvent = function (name, surface) {
     <button class="cat-pill" data-action="filter-cat" data-cat="irons" type="button">Irons</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="wedge" type="button">Wedges</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="putter" type="button">Putters</button>
+    <button class="cat-pill" data-action="filter-cat" data-cat="shafts" type="button">Shafts</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="bags" type="button">Bags</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="shoes" type="button">Shoes</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="apparel" type="button">Apparel</button>
@@ -7852,6 +7878,7 @@ window.tbEvent = function (name, surface) {
     <button class="cat-pill" data-action="filter-cat" data-cat="irons" type="button">Irons</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="wedge" type="button">Wedges</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="putter" type="button">Putters</button>
+    <button class="cat-pill" data-action="filter-cat" data-cat="shafts" type="button">Shafts</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="bags" type="button">Bags</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="shoes" type="button">Shoes</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="apparel" type="button">Apparel</button>
@@ -7920,6 +7947,7 @@ window.tbEvent = function (name, surface) {
         <button class="cat-pill cat-side-item" data-action="filter-cat" data-cat="irons" type="button"><span class="cat-side-ico" data-cat-ico="irons" aria-hidden="true"></span>Irons</button>
         <button class="cat-pill cat-side-item" data-action="filter-cat" data-cat="wedge" type="button"><span class="cat-side-ico" data-cat-ico="wedge" aria-hidden="true"></span>Wedges</button>
         <button class="cat-pill cat-side-item" data-action="filter-cat" data-cat="putter" type="button"><span class="cat-side-ico" data-cat-ico="putter" aria-hidden="true"></span>Putters</button>
+        <button class="cat-pill cat-side-item" data-action="filter-cat" data-cat="shafts" type="button"><span class="cat-side-ico" data-cat-ico="shafts" aria-hidden="true"></span>Shafts</button>
         <button class="cat-pill cat-side-item" data-action="filter-cat" data-cat="bags" type="button"><span class="cat-side-ico" data-cat-ico="bags" aria-hidden="true"></span>Bags</button>
         <button class="cat-pill cat-side-item" data-action="filter-cat" data-cat="shoes" type="button"><span class="cat-side-ico" data-cat-ico="shoes" aria-hidden="true"></span>Shoes</button>
         <button class="cat-pill cat-side-item" data-action="filter-cat" data-cat="apparel" type="button"><span class="cat-side-ico" data-cat-ico="apparel" aria-hidden="true"></span>Apparel</button>
@@ -7945,8 +7973,8 @@ window.tbEvent = function (name, surface) {
         <div class="filter-group filter-group-sort">
           <label>Sort</label>
           <select id="sortMode" aria-label="Sort listings">
+            <option value="foryou">For You</option>
             <option value="newest">Newest</option>
-            <option value="discover">Discover</option>
             <option value="price-asc">Price ↑</option>
             <option value="price-desc">Price ↓</option>
             <option value="brand">Brand A–Z</option>
@@ -7987,6 +8015,11 @@ window.tbEvent = function (name, surface) {
            loadListings() replaces this grid with the full cards when it runs;
            the delegated click handler takes over as soon as app-main.js lands.
            The composite index (status ASC, createdAt DESC) already exists. -->
+      <!-- 2026-11-17 For You: ranking config + engine, loaded before the
+           first-paint feed so the boot cards are already in For You order
+           (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
+      <script async src="/js/feed-rank-config.js?v=r418"></script>
+      <script async src="/js/feed-rank.js?v=r418"></script>
       <script>
       (function bootPaintFeed() {
         try {
@@ -7997,26 +8030,66 @@ window.tbEvent = function (name, surface) {
           var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); };
           var safeUrl = function (u) { return (typeof u === 'string' && /^https:\/\/(firebasestorage\.googleapis\.com|teebox-market\.firebasestorage\.app)\//.test(u)) ? u : ''; };
           var hidpi = (window.devicePixelRatio || 1) >= 1.5 && !(window.__slowNet && window.__slowNet());
+          // For You ranks the WHOLE active catalog, so fetch all of it but only
+          // the fields the ranker and the card need.
+          // The ranker scripts load async (never block this fetch); if they
+          // aren't in by the time the rows arrive, wait briefly, else paint
+          // newest-first.
+          // Same bytes as the old newest-14 query (~12 KB gzipped for 77
+          // listings): first photo's 400px thumb only — the full loader swaps in
+          // the sharper srcset a moment later.
+          var fields = ['title', 'brand', 'ask', 'photoVariants.`0`.w400', 'createdAt',
+               'sellerId', 'cat', 'specCategory', 'specs.flex', 'watchlistCount', 'quantity', 'quantitySold', 'priceEstimate.mid'];
+          var rank = null;
+          var ranker = function () { return window.TBFeedRank && window.TB_FEED_CONFIG && window.TBFeedRank.rankForHome; };
+          var whenRanker = function (cb) {
+            var t = 0; (function poll() { if (ranker() || t > 1200) return cb(); t += 30; setTimeout(poll, 30); })();
+          };
           var body = JSON.stringify({structuredQuery: {from: [{collectionId: 'listings'}],
-            select: {fields: ['title', 'brand', 'ask', 'photos', 'photoVariants', 'createdAt'].map(function (f) { return {fieldPath: f}; })},
+            select: {fields: fields.map(function (f) { return {fieldPath: f}; })},
             where: {fieldFilter: {field: {fieldPath: 'status'}, op: 'EQUAL', value: {stringValue: 'active'}}},
-            orderBy: [{field: {fieldPath: 'createdAt'}, direction: 'DESCENDING'}], limit: 14}});
+            orderBy: [{field: {fieldPath: 'createdAt'}, direction: 'DESCENDING'}], limit: 300}});
           fetch('https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents:runQuery', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body})
             .then(function (r) { return r.ok ? r.json() : []; })
+            .then(function (rows) { return new Promise(function (res) { whenRanker(function () { rank = ranker() || null; res(rows); }); }); })
             .then(function (rows) {
               if (window.__listingsLoaded || !grid.isConnected || grid.children.length) return;
               var html = []; var n = 0;
-              (rows || []).forEach(function (row) {
+              rows = (rows || []).filter(function (row) { return row && row.document && row.document.fields; });
+              if (rank) {
+                // Decode just enough of each REST doc for the ranker, rank, and
+                // paint the top 14 in that order. Same seed/profile snapshot as
+                // the full load (frozen per page load in feed-rank.js).
+                var num = function (v) { return v ? Number(v.integerValue != null ? v.integerValue : v.doubleValue) : 0; };
+                var mf = function (v, k) { return v && v.mapValue && v.mapValue.fields && v.mapValue.fields[k]; };
+                var byId = {};
+                var docs = rows.map(function (row) {
+                  var f = row.document.fields; var id = row.document.name.split('/').pop(); byId[id] = row;
+                  var sv = function (k) { return f[k] && f[k].stringValue || ''; };
+                  return {id: id, status: 'active', title: sv('title'), brand: sv('brand'), cat: sv('cat'), specCategory: sv('specCategory'),
+                    sellerId: sv('sellerId'), ask: num(f.ask), watchlistCount: num(f.watchlistCount),
+                    quantity: num(f.quantity) || 1, quantitySold: num(f.quantitySold),
+                    createdAt: f.createdAt && f.createdAt.timestampValue || 0,
+                    specs: {flex: (mf(f.specs, 'flex') || {}).stringValue || ''},
+                    priceEstimate: {mid: num(mf(f.priceEstimate, 'mid'))}};
+                });
+                try { docs = rank(docs, docs); } catch (_e) { /* newest order */ }
+                rows = docs.map(function (x) { return byId[x.id]; });
+              }
+              // Stop at the first card we can't draw (no thumbnail variant) so
+              // the painted prefix is exactly the full loader's order.
+              var stopped = false;
+              rows.forEach(function (row) {
+                if (n >= 14 || stopped) return;
                 var d = row && row.document; if (!d || !d.fields) return;
                 var f = d.fields; var id = d.name.split('/').pop();
                 var str = function (k) { return f[k] && f[k].stringValue || ''; };
                 var photos = (f.photos && f.photos.arrayValue && f.photos.arrayValue.values || []).map(function (v) { return v.stringValue; }).filter(Boolean);
-                if (!photos.length) return;
                 var v0 = f.photoVariants && f.photoVariants.mapValue && f.photoVariants.mapValue.fields && f.photoVariants.mapValue.fields['0'];
                 var vf = v0 && v0.mapValue && v0.mapValue.fields || {};
                 var w4 = safeUrl(vf.w400 && vf.w400.stringValue), w8 = safeUrl(vf.w800 && vf.w800.stringValue);
-                var thumb = w4 || safeUrl(photos[0]);
-                if (!thumb) return;
+                var thumb = w4 || safeUrl(photos[0] || '');
+                if (!thumb) { stopped = true; return; }
                 var srcset = (w4 && w8) ? (esc(w4) + ' 400w, ' + esc(w8) + ' 800w') : '';
                 var sizes = '(max-width: 600px) 46vw, 220px';
                 var ask = f.ask ? Number(f.ask.integerValue != null ? f.ask.integerValue : f.ask.doubleValue) : 0;
@@ -8036,6 +8109,7 @@ window.tbEvent = function (name, surface) {
               if (!n) return;
               grid.innerHTML = html.join('');
               window.__bootPaintedAt = performance.now();
+              window.__bootRanked = !!rank;
               try { performance.mark('tb-boot-paint'); } catch (_e) {}
               // Content is on screen and (r349) the auth gate never auto-opens for
               // guests any more, so there is nothing left for the splash to cover.
@@ -8443,7 +8517,7 @@ window.tbEvent = function (name, surface) {
         <label for="sellDesc">Description</label><!-- parent row gated via JS (legacy markup: no clean anchor on the wrapper) -->
         <textarea id="sellDesc" rows="3" placeholder="Describe the item, any flaws, accessories included…" maxlength="2000"></textarea>
       </div>
-      <div class="form-row" id="sellCatRow" style="display:none"><label for="sellCat">Browse category</label><select id="sellCat"><option value="" disabled selected>Choose a category…</option><option value="clubs">Clubs</option><option value="apparel">Apparel</option><option value="shoes">Shoes</option><option value="accessories">Accessories</option><option value="bags">Bags</option><option value="balls">Balls</option><option value="headcovers">Headcovers</option></select></div>
+      <div class="form-row" id="sellCatRow" style="display:none"><label for="sellCat">Browse category</label><select id="sellCat"><option value="" disabled selected>Choose a category…</option><option value="clubs">Clubs</option><option value="apparel">Apparel</option><option value="shoes">Shoes</option><option value="accessories">Accessories</option><option value="bags">Bags</option><option value="balls">Balls</option><option value="headcovers">Headcovers</option><option value="shafts">Shafts</option></select></div>
       <div class="sell-step-head sell-gated"><span class="sell-step-label">4 · Price</span></div>
       <div class="form-row-2 sell-gated">
         <div class="form-row"><label for="sellPrice">Price ($)</label><input type="number" id="sellPrice" inputmode="decimal" step="0.01" min="0" placeholder="0.00" /></div>
@@ -8589,6 +8663,7 @@ window.tbEvent = function (name, surface) {
         <button class="cat-pill" data-action="search-cat" data-cat="irons" type="button">Irons</button>
         <button class="cat-pill" data-action="search-cat" data-cat="wedge" type="button">Wedges</button>
         <button class="cat-pill" data-action="search-cat" data-cat="putter" type="button">Putters</button>
+        <button class="cat-pill" data-action="search-cat" data-cat="shafts" type="button">Shafts</button>
         <button class="cat-pill" data-action="search-cat" data-cat="bags" type="button">Bags</button>
         <button class="cat-pill" data-action="search-cat" data-cat="shoes" type="button">Shoes</button>
         <button class="cat-pill" data-action="search-cat" data-cat="apparel" type="button">Apparel</button>
@@ -9857,8 +9932,8 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/app-main.js?v=r415"></script>
-<script type="module" src="/js/app-auth.js?v=r415"></script>
+<script defer src="/js/app-main.js?v=r418"></script>
+<script type="module" src="/js/app-auth.js?v=r418"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
@@ -9888,8 +9963,8 @@ window.confirmPayment = async function() {
      CSP: script is `type="module"` and the import target lives at our origin
      (`./bingo-courses.js`), satisfied by `script-src 'self'`.
      ───────────────────────────────────────────────────────────────────── -->
-<script type="module" src="/js/bingo.js?v=r415"></script>
-<script type="module" src="/js/sunday-nine.js?v=r415"></script>
+<script type="module" src="/js/bingo.js?v=r418"></script>
+<script type="module" src="/js/sunday-nine.js?v=r418"></script>
 </div><!-- /#app-scroll (r171) -->
 </body>
 </html>

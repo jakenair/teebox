@@ -446,7 +446,8 @@ function renderSellerInvite() {
 window.renderSellerInvite = renderSellerInvite;
 
 // Active filter state. Updated by filter-bar inputs; persisted across renders.
-window.__filter = window.__filter || { cat: 'all', sort: 'newest', min: null, max: null, conditions: new Set(), brand: null, q: null };
+// 2026-11-17: default sort is "For You" (js/feed-rank.js); Newest stays a choice.
+window.__filter = window.__filter || { cat: 'all', sort: 'foryou', min: null, max: null, conditions: new Set(), brand: null, q: null };
 
 // ── Phase 4 (r370): Vinted-style browse chips ──────────────────────────────
 // One chip key → listing predicate. Club chips read listing.specCategory
@@ -454,7 +455,7 @@ window.__filter = window.__filter || { cat: 'all', sort: 'newest', min: null, ma
 // back to a title keyword match. "accessories" also gathers balls + headcovers.
 // Unknown keys (footer links, saved searches from before r369) still match
 // listing.cat, so nothing that used to work stops working.
-window.FEED_CHIPS = [['all', 'All'], ['driver', 'Drivers'], ['fairway', 'Fairway Woods'], ['hybrid', 'Hybrids'], ['irons', 'Irons'], ['wedge', 'Wedges'], ['putter', 'Putters'], ['bags', 'Bags'], ['shoes', 'Shoes'], ['apparel', 'Apparel'], ['accessories', 'Accessories']];
+window.FEED_CHIPS = [['all', 'All'], ['driver', 'Drivers'], ['fairway', 'Fairway Woods'], ['hybrid', 'Hybrids'], ['irons', 'Irons'], ['wedge', 'Wedges'], ['putter', 'Putters'], ['shafts', 'Shafts'], ['bags', 'Bags'], ['shoes', 'Shoes'], ['apparel', 'Apparel'], ['accessories', 'Accessories']];
 const CLUB_WORDS = {
   driver: /\bdrivers?\b/i,
   fairway: /\b(fairway|[3579]\s*-?wood|woods?)\b/i,
@@ -463,6 +464,9 @@ const CLUB_WORDS = {
   wedge: /\bwedges?\b/i,
   putter: /\bputters?\b/i,
 };
+// A title that names a whole club ("…Driver… Steel Shaft") is a club, not a
+// loose shaft, for the legacy title match below.
+const CLUB_TITLE_RE = /\b(drivers?|fairway|hybrids?|irons?|wedges?|putters?|[3579]\s*-?wood|woods?)\b/i;
 window.chipMatches = function chipMatches(p, key) {
   if (!key || key === 'all') return true;
   const sc = String(p.specCategory || '');
@@ -474,6 +478,10 @@ window.chipMatches = function chipMatches(p, key) {
     case 'irons':
       if (sc && sc !== 'other') return sc === 'iron-set' || sc === 'single-iron';
       return p.cat === 'clubs' && CLUB_WORDS.irons.test(title);
+    // r417: Shafts. New listings carry specCategory 'shaft' + cat 'shafts';
+    // older ones listed as Accessories/Other are caught by the title.
+    case 'shafts': return sc === 'shaft' || p.cat === 'shafts' ||
+      ((!sc || sc === 'other' || sc === 'accessories') && /\bshafts?\b/i.test(title) && !CLUB_TITLE_RE.test(title));
     case 'accessories': return p.cat === 'accessories' || p.cat === 'balls' || p.cat === 'headcovers';
     default: return p.cat === key;
   }
@@ -501,28 +509,24 @@ function applyFilters(list) {
   if (f.min != null) out = out.filter(p => Number(p.ask || 0) >= f.min);
   if (f.max != null) out = out.filter(p => Number(p.ask || 0) <= f.max);
   if (f.conditions && f.conditions.size > 0) out = out.filter(p => f.conditions.has(p.condition));
-  switch (f.sort) {
+  // Legacy "Discover" (daily shuffle) is folded into For You's seeded rotation.
+  const sortMode = (f.sort === 'discover') ? 'foryou' : (f.sort || 'newest');
+  window.__feedSortMode = sortMode;
+  switch (sortMode) {
     case 'price-asc':  out.sort((a, b) => Number(a.ask||0) - Number(b.ask||0)); break;
     case 'price-desc': out.sort((a, b) => Number(b.ask||0) - Number(a.ask||0)); break;
     case 'brand':      out.sort((a, b) => String(a.brand||'').localeCompare(String(b.brand||''))); break;
-    case 'discover': {
-      // "Discover" mode — pseudo-random shuffle that's stable for the
-      // current calendar day, then re-shuffles the next day. Lets the
-      // homepage feel fresh without being chaotic on every refresh.
-      // Hash = djb2(listing.id + YYYY-MM-DD) so each listing gets a
-      // deterministic-per-day sort key.
-      const today = new Date();
-      const ymd = today.getFullYear() + '-' +
-        String(today.getMonth() + 1).padStart(2, '0') + '-' +
-        String(today.getDate()).padStart(2, '0');
-      const hash = (s) => {
-        let h = 5381;
-        for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-        return h >>> 0;
-      };
-      out.sort((a, b) => hash(String(a.id) + ymd) - hash(String(b.id) + ymd));
-      break;
+    case 'foryou': {
+      // For You: weighted score + diversity (js/feed-rank.js, tuned in
+      // js/feed-rank-config.js). Hides own / sold-out / reserved listings.
+      // Falls back to Newest if the ranking script didn't load.
+      if (window.TBFeedRank && window.TB_FEED_CONFIG) {
+        try { out = window.TBFeedRank.rankForHome(out, list); break; } catch (e) { console.warn('feed rank failed', e); }
+      }
+      window.__feedSortMode = 'newest';
+      window.__feedRankMissed = true; // feed-rank.js re-renders once it lands
     }
+    // falls through to Newest
     case 'newest':
     default:
       out.sort((a, b) => {
@@ -597,7 +601,7 @@ window.paintFav = function paintFav(productId, liked, count) {
 
 // Phase 4 (r370): one muted "key spec · condition" line under the brand, like
 // "Stiff · 10.5° · Very good". Picks the two most useful specs per category.
-const FLEX_WORD = { L: 'Ladies', A: 'Senior', R: 'Regular', S: 'Stiff', X: 'X-Stiff' };
+const FLEX_WORD = { L: 'Ladies', A: 'Senior', R: 'Regular', S: 'Stiff', X: 'X-Stiff', TX: 'Tour X' };
 function cardSpecLine(p) {
   const sp = p.specs || {};
   const v = (k) => { const x = sp[k]; return x == null ? '' : String(x).trim(); };
@@ -615,6 +619,7 @@ function cardSpecLine(p) {
     case 'balls': bits = [/^\d+$/.test(v('quantity')) ? v('quantity') + ' balls' : '']; break;
     case 'headcover': bits = [v('hcType') ? 'Fits ' + v('hcType').toLowerCase() : '']; break;
     case 'accessories': bits = [v('itemType')]; break;
+    case 'shaft': bits = [flex, v('weight') ? v('weight').replace(/\s*g$/i, '') + 'g' : '', v('clubType') ? v('clubType') + ' shaft' : '']; break;
     default: bits = [];
   }
   const cm = window.conditionBadgeMeta ? window.conditionBadgeMeta(p.condition) : null;
@@ -912,6 +917,8 @@ function buildProducts(filter) {
 
 const FEED_PAGE = 24;
 window.__feedList = []; window.__feedShown = 0; window.__feedFetching = false;
+// For You: impression + click logging on the home grid (js/feed-rank.js).
+try { window.TBFeedRank && window.TBFeedRank.observeGrid && window.TBFeedRank.observeGrid(document.getElementById('productGrid')); } catch (_e) {}
 function hydrateGridCards(root) {
   // Async hydrate verified-seller + Pro pills inside listing cards (Feature #3).
   hydrateVerifiedSellerPills(root);
@@ -1482,6 +1489,8 @@ async function openDetailModal(id) {
       });
     }
   } catch (_e) { /* never block modal open on analytics */ }
+  // For You: this device remembers what kinds of gear the buyer opens.
+  try { window.TBFeedRank && window.TBFeedRank.logSignal('view', p); } catch (_e) {}
   document.getElementById('detailBrand').textContent = p.brand;
   document.getElementById('detailName').textContent = p.name;
   // Detail condition badge — color-code via conditionBadgeMeta to match
@@ -1528,7 +1537,7 @@ async function openDetailModal(id) {
     const entries = Object.entries(p.specs || {}).filter(([, v]) => v != null && String(v).trim() !== '');
     const ownerNoSpecs = window.CURRENT_USER && p.sellerId === window.CURRENT_USER.uid && !p.specCategory;
     if (entries.length) {
-      const order = ['brand', 'model', 'loft', 'ironNumber', 'setFrom', 'setTo', 'bounce', 'grind', 'length', 'headStyle', 'shaftBrand', 'shaftModel', 'shaftType', 'flex', 'dexterity', 'lieLength', 'grip', 'headcover', 'bagType', 'apparelType', 'hcType', 'itemType', 'size', 'quantity'];
+      const order = ['brand', 'model', 'loft', 'ironNumber', 'setFrom', 'setTo', 'bounce', 'grind', 'length', 'headStyle', 'clubType', 'shaftBrand', 'shaftModel', 'shaftType', 'flex', 'weight', 'tipSize', 'adapter', 'dexterity', 'lieLength', 'grip', 'headcover', 'bagType', 'apparelType', 'hcType', 'itemType', 'size', 'quantity'];
       entries.sort((a, b) => { const ia = order.indexOf(a[0]), ib = order.indexOf(b[0]); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
       specHost.innerHTML = '<div class="spec-table">' + entries.map(([k, v]) =>
         `<div class="spec-row"><span class="spec-k">${window.safeText((window.SPEC_LABELS || {})[k] || k)}</span><span class="spec-v">${window.safeText(String(v))}</span></div>`).join('') + '</div>';
@@ -2127,6 +2136,7 @@ async function openChatForListing(listingId) {
     const listingSnap = await getDoc(doc(firestoreDb, 'listings', listingId));
     if (listingSnap.exists()) {
       listing = { id: listingSnap.id, ...listingSnap.data() };
+      try { window.TBFeedRank && window.TBFeedRank.logSignal('message', listing); } catch (_e) {}
     } else {
       // Fall back to hardcoded product list
       const p = (window.PRODUCTS || []).find(pr => String(pr.id) === String(listingId));
@@ -6056,6 +6066,7 @@ function applySearchQuery(q) {
   const input = document.getElementById('searchInput');
   if (input) { try { input.blur(); } catch (_e) {} }
   if (query) {
+    try { window.TBFeedRank && window.TBFeedRank.logSignal('search', { q: query }); } catch (_e) {}
     filterCat(null, 'all');          // sweeps the pills + buildProducts('all')
     const sec = document.getElementById('homeLatest') || document.getElementById('productGrid');
     if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -6328,6 +6339,12 @@ async function saveCurrentSearch() {
       query: String(q).slice(0, 80),
       createdAt: serverTimestamp(),
     });
+    try {
+      if (window.TBFeedRank) {
+        if (f.cat && f.cat !== 'all') window.TBFeedRank.logSignal('savedSearch', { cat: f.cat, specCategory: f.cat, brand: f.brand || null });
+        if (q) window.TBFeedRank.logSignal('search', { q });
+      }
+    } catch (_e) {}
     showToast('Search saved. New matching listings will appear in your saved searches.');
   } catch (e) {
     console.error('saveCurrentSearch failed:', e);
@@ -9977,6 +9994,7 @@ async function toggleWatch(productId, desired) {
     if (product && typeof r.count === 'number') product.watchlistCount = r.count;
     window.paintFav(id, liked, typeof r.count === 'number' ? r.count : null);
     syncDetail(typeof r.count === 'number' ? r.count : undefined, liked);
+    if (liked) { try { const lp = (window.PRODUCTS || []).find(x => String(x.id) === id); if (lp && window.TBFeedRank) window.TBFeedRank.logSignal('favorite', lp); } catch (_e) {} }
     if (liked && r.changed) {
       const askNow = product ? Number(product.ask || 0) : 0;
       // Meta Pixel: wishlist ADD only (removals deliberately untracked).
@@ -15593,8 +15611,8 @@ document.querySelectorAll('#filterCondition .condition-pill').forEach(btn => {
 });
 const fclear = document.getElementById('filterClear');
 if (fclear) fclear.addEventListener('click', () => {
-  window.__filter = { cat: window.__filter.cat, sort: 'newest', min: null, max: null, conditions: new Set() };
-  if (sortSel) sortSel.value = 'newest';
+  window.__filter = { cat: window.__filter.cat, sort: 'foryou', min: null, max: null, conditions: new Set() };
+  if (sortSel) sortSel.value = 'foryou';
   if (fmin) fmin.value = '';
   if (fmax) fmax.value = '';
   document.querySelectorAll('#filterCondition .condition-pill').forEach(b => b.classList.remove('active'));
@@ -15623,6 +15641,11 @@ async function hydrateWatchlist() {
     const num = Number(id);
     fav.add(Number.isFinite(num) ? num : id);
   });
+  // For You: likes made on another device feed this device's profile too
+  // (logSignal dedupes one favorite per listing).
+  try {
+    if (window.TBFeedRank) ids.forEach(id => { const lp = (window.PRODUCTS || []).find(x => String(x.id) === String(id)); if (lp) window.TBFeedRank.logSignal('favorite', lp); });
+  } catch (_e) {}
   // r383: paint the hearts in place; rebuilding the grid replayed the card
   // entrance animation and flashed every heart from empty to filled.
   if (typeof window.paintFav === 'function' && document.querySelector('.fav-btn[data-product-id]')) ids.forEach(id => window.paintFav(String(id), true, null));
