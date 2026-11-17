@@ -54,6 +54,11 @@ exports.countListingCreate = onDocumentCreated(
       if (!uid) return;
       // Admin re-creates (releaseListingHold) don't count against the seller.
       if (d.moderationCleared === true) return;
+      // Seller Integrations (2026-11-17): CSV / API listings have their own
+      // server-enforced daily cap (lib/listingCreate.js, 25 or 200). Counting
+      // them here too would lock a shop out of the Sell form for 24h after a
+      // bulk upload.
+      if (d.source === "csv" || d.source === "api") return;
       const db = admin.firestore();
       const ref = db.collection("users").doc(uid)
           .collection("rateLimits").doc("listingCreate");
