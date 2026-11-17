@@ -6481,6 +6481,19 @@ window.showOrderOutcomeSheet = function(opts) {
         `<button class="btn-full green" data-action="view-my-orders">View Order</button>`+
         `<button class="btn-full ghost" data-action="close-info">Keep Browsing</button>`+
       `</div>`;
+  } else if (o.unavailable) {
+    // Double-sale guard: paid after the hold expired and the item went to
+    // another buyer — the server already refunded in full.
+    const amt = Number.isFinite(Number(o.amountCents)) ? ' of $' + (Number(o.amountCents) / 100).toFixed(2) : '';
+    if (heading) heading.textContent = 'Item No Longer Available';
+    body.innerHTML =
+      `<div class="order-confirm-icon fail" aria-hidden="true">!</div>`+
+      `<div class="order-confirm-title">Someone else got this one first</div>`+
+      `<div class="order-confirm-sub">Your 10-minute hold expired before your payment went through, and the item sold to another buyer.</div>`+
+      `<div class="order-confirm-note">Your payment${amt} has been refunded in full. It usually reaches your card in 5&ndash;10 business days. We&rsquo;ve emailed you a confirmation.</div>`+
+      `<div class="order-confirm-actions">`+
+        `<button class="btn-full green" data-action="close-info">Keep Browsing</button>`+
+      `</div>`;
   } else {
     body.innerHTML =
       `<div class="order-confirm-icon fail" aria-hidden="true">!</div>`+

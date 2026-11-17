@@ -136,7 +136,10 @@ const {PLATFORM_FEE_PERCENT, PLATFORM_FEE_PERCENT_PRO} = require("./lib/fees");
 // live in shippoIntegration.js next to the live-rate quote engine so the
 // checkout charge and getShippingQuote can never disagree on a price.
 const {FLAT_SHIPPING_CENTS} = require("./shippoIntegration")._internal;
-const PENDING_WINDOW_MS = 15 * 60 * 1000;
+// One hold rule for Buy now and the cart (lib/holds.js): 10 minutes, and an
+// expired hold is released only after its PaymentIntent is cancelled.
+const holds = require("./lib/holds");
+const PENDING_WINDOW_MS = holds.HOLD_MS;
 const ALLOWED_ORIGINS = [
   "https://teeboxmarket.com",
   "https://www.teeboxmarket.com",
@@ -493,6 +496,25 @@ exports.createPaymentIntent = onRequest(
         });
       }
 
+      // Double-sale fix (2026-11-17): an expired hold held by ANOTHER buyer is
+      // released only after their PaymentIntent is cancelled. If Stripe says
+      // it's already paid / processing, that buyer won the race — refuse.
+      const stripeClient = stripe(stripeSecret.value());
+      {
+        const pre = await listingRef.get();
+        const pl = pre.exists ? pre.data() : null;
+        const plUntil = pl && pl.pendingUntil && pl.pendingUntil.toMillis ? pl.pendingUntil.toMillis() : 0;
+        if (pl && pl.status === "pending" && plUntil && plUntil < Date.now() &&
+            pl.pendingBuyer !== buyerId && pl.pendingPaymentIntentId) {
+          const rel = await holds.releaseExpiredHold({db, stripe: stripeClient,
+            FieldValue: admin.firestore.FieldValue, listingRef});
+          if (!rel.released && String(rel.reason || "").startsWith("payment-")) {
+            return res.status(409).json({error: "Someone is checking out with this item right now. " +
+              "Please try again in a few minutes."});
+          }
+        }
+      }
+
       const reservation = await db.runTransaction(async (tx) => {
         const snap = await tx.get(listingRef);
         if (!snap.exists) {
@@ -508,8 +530,11 @@ exports.createPaymentIntent = onRequest(
         const pendingUntilMs = listing.pendingUntil?.toMillis?.() ?? 0;
         const effectiveStatus = listing.status || "active";
         const isActive = effectiveStatus === "active";
+        // Take over an expired hold only once its PaymentIntent has been
+        // cancelled and cleared (holds.releaseExpiredHold, above).
         const isExpiredPending =
-          effectiveStatus === "pending" && pendingUntilMs < now;
+          effectiveStatus === "pending" && pendingUntilMs < now &&
+          !(listing.pendingPaymentIntentId && listing.pendingBuyer !== buyerId);
         const isSameBuyerRetry =
           effectiveStatus === "pending" && listing.pendingBuyer === buyerId;
 
@@ -577,6 +602,7 @@ exports.createPaymentIntent = onRequest(
         });
 
         return {
+          prevPiId: (listing.pendingBuyer === buyerId && listing.pendingPaymentIntentId) || null,
           priceCents,
           unitPriceCents,
           qty,
@@ -703,8 +729,6 @@ exports.createPaymentIntent = onRequest(
       }
       const totalAmountCents = reservation.priceCents + shippingCents;
 
-      const stripeClient = stripe(stripeSecret.value());
-
       // Truncate description to Stripe's 1000-char limit, defensively.
       const description = `teebox — ${reservation.title}`.slice(0, 200);
 
@@ -800,6 +824,11 @@ exports.createPaymentIntent = onRequest(
         icSend, new Promise((r) => setTimeout(() => r("timeout"), 1500)),
       ]);
       if (icStatus !== "sent") logger.info("createPaymentIntent: InitiateCheckout " + icStatus);
+      // Same buyer, new checkout: cancel their previous PI so two open tabs
+      // can't both be paid. (Stripe idempotency may hand back the same PI.)
+      if (reservation.prevPiId && reservation.prevPiId !== paymentIntent.id) {
+        holds.cancelHoldPayment(stripeClient, reservation.prevPiId).catch(() => {});
+      }
 
       // Capture the pre-charge fraud signal (IP only — the card
       // fingerprint isn't available until the charge actually settles).
@@ -1587,6 +1616,39 @@ async function handleIdentitySessionUpdate(event) {
   await db.collection("users").doc(uid).set(update, {merge: true});
 }
 
+// A payment that succeeded for an item no longer this buyer's: full refund
+// (seller transfer + our fee reversed), checkoutConflicts/{pi} record, ops
+// alert, buyer email. Idempotent per PI (refundConflict + email idempotency).
+async function handleHoldConflict(pi, stripeClient, {listingId, buyerId, conflict}) {
+  const db = admin.firestore();
+  const r = await holds.refundConflict({db, stripe: stripeClient, FieldValue: admin.firestore.FieldValue,
+    pi, listingId, buyerId, reason: conflict});
+  if (r.already) return;
+  await opsAlert("warn", `Checkout conflict on ${listingId}: payment ${pi.id} succeeded after the item ` +
+      `was no longer available (${conflict}) — refunded in full, no order created`,
+  {listingId: listingId || null, buyerId: buyerId || null, refundId: r.refundId});
+  try {
+    const {resolveUserEmail} = require("./lib/emailRecipient");
+    const {email: to} = await resolveUserEmail(buyerId, null, (u) => admin.auth().getUser(u));
+    if (!to) return;
+    const {sendEmail} = require("./lib/email");
+    const amt = "$" + (pi.amount / 100).toFixed(2);
+    await sendEmail({to, uid: buyerId, template: "HoldConflictRefund",
+      subject: "Your TeeBox payment was refunded",
+      text: "Sorry, the item you were checking out sold to another buyer after your 10-minute hold " +
+        `expired, so we couldn't complete your order. Your payment of ${amt} has been refunded in full. ` +
+        "Refunds usually reach your card in 5-10 business days.\n\nNo action is needed. " +
+        "Questions? Reply to this email or write to support@teeboxmarket.com.",
+      html: "<p>Sorry, the item you were checking out sold to another buyer after your 10-minute hold " +
+        "expired, so we couldn't complete your order.</p><p><strong>Your payment of " + amt + " has been " +
+        "refunded in full.</strong> Refunds usually reach your card in 5-10 business days.</p>" +
+        "<p>No action is needed. Questions? Reply to this email or write to support@teeboxmarket.com.</p>",
+      idempotencyKey: "hold_conflict_email_" + pi.id});
+  } catch (e) {
+    logger.warn("hold-conflict buyer email failed", {pi: pi.id, error: String(e && e.message || e)});
+  }
+}
+
 async function handlePaymentSucceeded(pi, stripeClient) {
   const db = admin.firestore();
   const {
@@ -1653,11 +1715,14 @@ async function handlePaymentSucceeded(pi, stripeClient) {
   // a webhook redelivery would double-count GMV on the homepage and
   // append a duplicate sale to the model's sparkline.
   let alreadyProcessed = false;
+  let conflict = null;
+  const conflictRef = db.collection("checkoutConflicts").doc(pi.id);
 
   await db.runTransaction(async (tx) => {
-    const [existingOrder, listingSnap] = await Promise.all([
+    const [existingOrder, listingSnap, existingConflict] = await Promise.all([
       tx.get(orderRef),
       listingRef ? tx.get(listingRef) : Promise.resolve(null),
+      tx.get(conflictRef),
     ]);
 
     if (existingOrder.exists) {
@@ -1665,6 +1730,13 @@ async function handlePaymentSucceeded(pi, stripeClient) {
       alreadyProcessed = true;
       return;
     }
+    // Double-sale guard (lib/holds.js): this payment succeeded for an item
+    // that is no longer this buyer's (sold, held by someone else, or out of
+    // units). Never an order — refunded in full below.
+    if (existingConflict.exists) { conflict = existingConflict.data().reason || "conflict"; return; }
+    conflict = holds.saleConflict(listingSnap && listingSnap.exists ? listingSnap.data() : null,
+        pi.id, buyerId, orderQty);
+    if (conflict) return;
 
     tx.set(orderRef, {
       paymentIntentId: pi.id,
@@ -1742,6 +1814,10 @@ async function handlePaymentSucceeded(pi, stripeClient) {
 
   // Early-out on redelivery so we never double-count rollups.
   if (alreadyProcessed) return;
+  if (conflict) {
+    await handleHoldConflict(pi, stripeClient, {listingId, buyerId, conflict});
+    return;
+  }
 
   // Offer-priced checkout: stamp the offer fulfilled so it can't be
   // reused for a second discounted purchase. createPaymentIntent already
@@ -3394,32 +3470,34 @@ async function applySellerSaleStatsIdempotent(db, orderId) {
 // payment_intent.processing handler extends pendingUntil by 10 days, so it
 // never looks expired here; a succeeded payment flips status to sold.
 exports.releaseExpiredReservations = onSchedule(
-  {schedule: "every 30 minutes", ...SCHEDULED_BATCH},
+  // 2026-11-17: every 5 min (was 30) and each release cancels the hold's
+  // PaymentIntent first (lib/holds.js) — a stale checkout can't pay for an
+  // item after its hold is gone. Not cancellable (already paid/processing)
+  // → left alone; the webhook completes that sale.
+  {schedule: "every 5 minutes", ...SCHEDULED_BATCH, secrets: [stripeSecret]},
   async () => {
     const db = admin.firestore();
     const now = Date.now();
     const snap = await db.collection("listings")
         .where("status", "==", "pending").limit(300).get();
     if (snap.empty) return;
-    const batch = db.batch();
-    let released = 0;
-    snap.forEach((d) => {
+    const stripeClient = stripe(stripeSecret.value());
+    let released = 0; const kept = [];
+    for (const d of snap.docs) {
       const pu = d.data().pendingUntil;
       const ms = pu && typeof pu.toMillis === "function" ? pu.toMillis() : 0;
-      if (ms > 0 && ms < now) {
-        batch.update(d.ref, {
-          status: "active",
-          pendingBuyer: admin.firestore.FieldValue.delete(),
-          pendingUntil: admin.firestore.FieldValue.delete(),
-          pendingPaymentIntentId: admin.firestore.FieldValue.delete(),
-          quantityReserved: admin.firestore.FieldValue.delete(),
-        });
-        released++;
+      if (!(ms > 0 && ms < now)) continue;
+      try {
+        const r = await holds.releaseExpiredHold({db, stripe: stripeClient,
+          FieldValue: admin.firestore.FieldValue, listingRef: d.ref, now});
+        if (r.released) released++; else kept.push(`${d.id}:${r.reason}`);
+      } catch (e) {
+        kept.push(`${d.id}:error`);
+        logger.warn("releaseExpiredReservations: release failed", {listingId: d.id, error: String(e && e.message || e)});
       }
-    });
-    if (released) {
-      await batch.commit();
-      logger.info(`releaseExpiredReservations: released ${released} stale reservation(s)`);
+    }
+    if (released || kept.length) {
+      logger.info(`releaseExpiredReservations: released ${released}, kept ${kept.length}`, {kept: kept.slice(0, 20)});
     }
   },
 );

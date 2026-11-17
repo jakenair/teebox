@@ -887,6 +887,15 @@ service cloud.firestore {
     // ORDERS — buyer or seller can read. Client cannot write; orders are
     // created by the Stripe webhook (Admin SDK).
     // ─────────────────────────────────────────────
+    // Double-sale guard (functions/lib/holds.js, 2026-11-17): a payment that
+    // succeeded after its hold was gone is refunded and recorded here instead
+    // of becoming an order. The buyer reads theirs to show "sold out first,
+    // fully refunded". Server-only writes.
+    match /checkoutConflicts/{piId} {
+      allow read: if request.auth != null && resource.data.buyerId == request.auth.uid;
+      allow write: if false;
+    }
+
     match /orders/{orderId} {
       allow read: if request.auth != null
                   && (resource.data.buyerId == request.auth.uid

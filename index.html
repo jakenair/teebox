@@ -5686,7 +5686,7 @@ window.tbEvent = function (name, surface) {
     return String(s == null ? '' : s).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
   };
   // r179: a listing is only REALLY pending while its reservation window is
-  // open. createPaymentIntent mints a 15-min hold (status:'pending' +
+  // open. createPaymentIntent mints a 10-min hold (status:'pending' +
   // pendingUntil) when a checkout opens on the last unit; if that checkout
   // is abandoned, nothing server-side releases it (no webhook fires for an
   // unconfirmed PI, and the server's lazy reclaim only runs inside the next
@@ -9058,6 +9058,9 @@ function friendlyStripeError(err) {
     case 'invalid_cvc':           return 'That security code is invalid. Please re-enter it.';
     case 'postal_code_invalid':
     case 'incorrect_zip':         return "That ZIP code didn't match. Please re-enter it.";
+    // 2026-11-17: the 10-minute hold expired and its payment was cancelled
+    // (another buyer may have it now). Nothing was charged.
+    case 'payment_intent_unexpected_state': return 'Your 10-minute hold on this item expired, so the payment was cancelled. You were not charged. Close checkout and open the listing again to see if it is still available.';
     case 'processing_error':      return "Something went wrong on Stripe's end. Try again in a moment.";
     case 'try_again_later':       return 'Please try again in a moment.';
     case 'card_velocity_exceeded': return 'Your card hit its limit. Try a different card or your bank.';
@@ -9896,6 +9899,26 @@ window.confirmPayment = async function() {
       } else {
         showToast('Payment successful. Your order is confirmed.', 'success');
       }
+      // Double-sale guard: if the item sold to someone else after this hold
+      // expired, the server refunds this payment and records a
+      // checkoutConflicts doc instead of an order. Check for ~12s and replace
+      // the confirmation with an honest message if so.
+      (function watchConflict(piId, prod) {
+        let n = 0;
+        const tick = async () => {
+          n++;
+          try {
+            const { getFirestore, doc, getDoc } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+            const snap = await getDoc(doc(getFirestore(), 'checkoutConflicts', piId));
+            if (snap.exists()) {
+              if (window.showOrderOutcomeSheet) window.showOrderOutcomeSheet({ ok: false, unavailable: true, product: prod, amountCents: snap.data().amountCents });
+              return;
+            }
+          } catch (_e) { /* not created (permission-denied until it exists) */ }
+          if (n < 8) setTimeout(tick, 1500);
+        };
+        setTimeout(tick, 1500);
+      })(paymentIntent.id, checkoutProduct);
       const detailBackdrop = document.getElementById('detailBackdrop');
       if (detailBackdrop) detailBackdrop.classList.remove('open');
       // Re-fetch from Firestore after a short delay so the webhook has a
