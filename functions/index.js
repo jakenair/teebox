@@ -8241,6 +8241,8 @@ Object.assign(exports, require("./listingFailures"));
 exports.stampListingPriceEstimate = require("./priceEstimate").stampListingPriceEstimate;
 // One-shot pre-send recheck for the 2026-11-16 still-available email (see file).
 Object.assign(exports, require("./stillAvailableRecheck"));
+// Seller Integrations Phase 1 (2026-11-17): CSV bulk upload. No payment code.
+Object.assign(exports, require("./bulkListings"));
 
 // Avatar w96/w256 WebP derivatives. Additive only — no moderation, no purge,
 // never rewrites the original. See the header of avatarVariants.js.

@@ -22,6 +22,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = resolve(ROOT, "js", "app-auth.js");
 const HTML = resolve(ROOT, "index.html");
 const OUT = resolve(ROOT, "functions", "data", "listing-specs.json");
+// Same JSON, served to the bulk-upload page (template + category guide).
+const OUT_WEB = resolve(ROOT, "assets", "listing-specs.json");
 
 export function buildSpecs() {
   const src = readFileSync(APP, "utf8");
@@ -65,15 +67,16 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   const json = JSON.stringify(buildSpecs(), null, 2) + "\n";
   if (process.argv.includes("--check")) {
-    let cur = "";
-    try { cur = readFileSync(OUT, "utf8"); } catch (_e) { /* missing */ }
-    if (cur !== json) {
-      console.error("functions/data/listing-specs.json is stale — run: node scripts/gen-listing-specs.mjs");
+    let cur = ""; let curWeb = "";
+    try { cur = readFileSync(OUT, "utf8"); curWeb = readFileSync(OUT_WEB, "utf8"); } catch (_e) { /* missing */ }
+    if (cur !== json || curWeb !== json) {
+      console.error("functions/data/listing-specs.json or assets/listing-specs.json is stale — run: node scripts/gen-listing-specs.mjs");
       process.exit(1);
     }
     console.log("listing-specs.json up to date");
   } else {
     writeFileSync(OUT, json);
-    console.log("wrote", OUT);
+    writeFileSync(OUT_WEB, json);
+    console.log("wrote", OUT, "and", OUT_WEB);
   }
 }
