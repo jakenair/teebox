@@ -679,7 +679,12 @@ function renderProductCardHtml(p, i) {
       `<div class="product-brand">${p.brand ? `<button type="button" class="brand-link" data-action="filter-by-brand" data-brand="${window.safeAttr(p.brand)}">${window.safeText(p.brand)}</button>` : ''}${sellerProSlot}${sellerVerifiedSlot}</div>`+
       `<div class="product-name"><a class="product-name-link" href="/listing/${idAttr}/">${window.safeText(p.name)}</a></div>`+
       `<div class="product-spec">${spec}</div>`+
-      `<div class="product-price"><span class="product-price-val">$${Number(p.ask||0).toLocaleString()}</span></div>`+
+      `<div class="product-price"><span class="product-price-val">$${Number(p.ask||0).toLocaleString()}</span>`+
+        // 2026-11-17 cart: Add to Cart on the card (js/cart.js). Not on sold,
+        // pending or demo cards; your own listings don't get one either.
+        `${(typeof p.id === 'string' && p.status !== 'sold' && !(window.isListingPendingNow && window.isListingPendingNow(p)) && !(window.CURRENT_USER && p.sellerId === window.CURRENT_USER.uid))
+          ? `<button type="button" class="card-cart-btn${window.tbCartHas && window.tbCartHas(p.id) ? ' in-cart' : ''}" data-action="add-to-cart" data-product-id="${idAttr}">${window.tbCartHas && window.tbCartHas(p.id) ? 'In Cart' : 'Add to Cart'}</button>` : ''}`+
+      `</div>`+
     `</div>`+
   `</div>`;
 }

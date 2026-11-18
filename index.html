@@ -1011,7 +1011,7 @@ window.tbEvent = function (name, surface) {
   .bottom-nav { display: none; }
   @media (max-width: 900px) {
     .bottom-nav {
-      display: grid; grid-template-columns: repeat(5, 1fr);
+      display: grid; grid-template-columns: repeat(6, 1fr); /* 2026-11-17: + Cart */
       position: fixed; bottom: 0; left: 0; right: 0;
       /* top:auto + height:auto are LOAD-BEARING (P0 fix, 2026-08-04):
          .bottom-nav is a <nav>, so the desktop `nav { top:0; height:
@@ -3317,6 +3317,70 @@ window.tbEvent = function (name, surface) {
   .detail-trust-strip span { display: inline-flex; align-items: center; font-weight: 500; }
   .btn-buy-now { background: var(--green-600); color: var(--white); border: none; border-radius: var(--radius-md); padding: 16px; font-family: var(--font-body); font-size: 17px; font-weight: 800; cursor: pointer; transition: var(--transition); width: 100%; }
   .btn-buy-now:hover { background: var(--green-500); }
+  /* ── 2026-11-17 cart (js/cart.js) ── gold pill buttons, line icons, no emoji. */
+  .btn-add-to-cart, .cart-pill { background: var(--gold-400); color: var(--green-900); border: 0; border-radius: 999px; font-family: var(--font-body); font-weight: 800; cursor: pointer; transition: var(--transition); }
+  .btn-add-to-cart { width: 100%; padding: 13px; font-size: 15.5px; margin-top: 8px; }
+  .btn-add-to-cart:hover, .cart-pill:hover:not(:disabled) { background: var(--gold-300); }
+  .btn-add-to-cart.in-cart { background: var(--gold-50); color: var(--gold-700); box-shadow: inset 0 0 0 1.5px var(--gold-400); }
+  .cart-pill { display: inline-block; padding: 12px 22px; font-size: 15px; }
+  .cart-pill:disabled { opacity: 0.5; cursor: not-allowed; }
+  .cart-ghost { background: none; border: 1.5px solid var(--gray-300); color: var(--gray-700); border-radius: 999px; padding: 11px 20px; font: 700 14.5px var(--font-body); cursor: pointer; }
+  .product-card .product-price { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .card-cart-btn { flex-shrink: 0; background: var(--gold-400); color: var(--green-900); border: 0; border-radius: 999px; padding: 6px 11px; font: 800 12px/1.1 var(--font-body); cursor: pointer; white-space: nowrap; position: relative; }
+  .card-cart-btn::after { content: ''; position: absolute; inset: -8px -4px; }
+  .card-cart-btn.in-cart { background: var(--gold-50); color: var(--gold-700); box-shadow: inset 0 0 0 1px var(--gold-400); }
+  .cart-count { position: absolute; top: -6px; right: -10px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--gold-400); color: var(--green-900); font: 800 10.5px/17px var(--font-body); text-align: center; font-variant-numeric: tabular-nums; }
+  .cart-count[hidden] { display: none; }
+  .ribbon-cart { position: relative; }
+  .ribbon-cart .cart-count { top: 2px; right: 2px; }
+  .bottom-nav-item .bn-icon { position: relative; display: inline-block; }
+  .bottom-nav-item .bn-icon .ico { width: 22px; height: 22px; }
+  .cart-modal { max-width: 640px; display: flex; flex-direction: column; }
+  .cart-footer { border-top: 1px solid var(--gray-200); padding: 14px 20px calc(14px + env(safe-area-inset-bottom)); background: var(--white); }
+  .cart-empty { text-align: center; padding: 34px 12px; color: var(--gray-600); }
+  .cart-empty-ico .ico { width: 40px; height: 40px; color: var(--gold-500); }
+  .cart-empty-title, .cart-done-title { font-family: var(--font-display); font-size: 1.25rem; font-weight: 800; color: var(--gray-900); margin: 8px 0 4px; }
+  .cart-group { border: 1px solid var(--gray-200); border-radius: var(--radius-md); margin-bottom: 12px; overflow: hidden; background: var(--white); }
+  .cart-group-head { padding: 10px 14px; font-size: 13px; color: var(--gray-600); background: var(--gray-50); border-bottom: 1px solid var(--gray-200); }
+  .cart-group-head strong { color: var(--gray-900); }
+  .cart-group-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 9px 14px; font-size: 12.5px; color: var(--gray-700); background: var(--gray-50); border-top: 1px solid var(--gray-100); }
+  .cart-ship-note, .cart-muted { color: var(--gray-500); }
+  .cart-item { display: flex; gap: 12px; padding: 12px 14px; align-items: flex-start; }
+  .cart-item + .cart-item { border-top: 1px solid var(--gray-100); }
+  .cart-thumb { flex-shrink: 0; width: 64px; height: 64px; border-radius: 8px; overflow: hidden; border: 0; padding: 0; background: var(--gray-100); cursor: pointer; }
+  .cart-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cart-thumb-ph { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; color: var(--gray-400); }
+  .cart-item-main { flex: 1; min-width: 0; }
+  .cart-item-title { display: block; background: none; border: 0; padding: 0; text-align: left; font: 700 14px/1.3 var(--font-body); color: var(--gray-900); cursor: pointer; }
+  .cart-item-meta { font-size: 12.5px; color: var(--gray-600); margin-top: 3px; }
+  .cart-price-was { text-decoration: line-through; color: var(--gray-400); }
+  .cart-item-msg { margin-top: 6px; font-size: 12.5px; color: var(--red-500); line-height: 1.4; }
+  .cart-item.unavailable .cart-thumb, .cart-item.unavailable .cart-item-title, .cart-item.unavailable .cart-item-price { opacity: 0.45; }
+  .cart-item-side { text-align: right; flex-shrink: 0; }
+  .cart-item-price { font-weight: 800; font-size: 14px; color: var(--gray-900); }
+  .cart-remove { margin-top: 6px; background: none; border: 0; color: var(--gray-500); font-size: 12.5px; text-decoration: underline; cursor: pointer; padding: 4px 0; }
+  .cart-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13.5px; color: var(--gray-700); margin-bottom: 6px; }
+  .cart-row.muted { color: var(--gray-500); font-size: 12.5px; }
+  .cart-row.total { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--gray-200); font-weight: 700; color: var(--gray-900); }
+  .cart-row.total span:last-child { font-family: var(--font-display); font-size: 1.35rem; font-weight: 800; }
+  .cart-row small { font-size: 12px; font-weight: 600; color: var(--gray-500); font-family: var(--font-body); }
+  .cart-checkout-btn, .cart-pay-btn { width: 100%; margin-top: 10px; padding: 15px; font-size: 16.5px; }
+  .cart-fine { font-size: 12px; color: var(--gray-500); line-height: 1.45; margin-top: 8px; }
+  .cart-fine a { color: var(--green-700); }
+  .cart-note { font-size: 12.5px; line-height: 1.45; color: var(--gray-700); background: var(--gray-50); border: 1px solid var(--gray-200); border-radius: var(--radius-md); padding: 9px 12px; margin: 8px 0; }
+  .cart-note.warn { background: var(--gold-50); border-color: var(--gold-300); color: var(--gold-700); }
+  .cart-note ul { margin: 4px 0 4px 18px; padding: 0; }
+  .cart-co-summary { margin-bottom: 8px; }
+  .cart-co-group { border-bottom: 1px solid var(--gray-100); padding: 8px 0; }
+  .cart-co-seller { font-size: 12.5px; color: var(--gray-600); margin-bottom: 6px; }
+  .cart-co-totals { background: var(--gray-100); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 12px; }
+  .cart-co-totals:empty, #cartCoNotice:empty { display: none; }
+  .cart-co-label { font-size: 12px; font-weight: 700; color: var(--gray-700); text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 8px; }
+  .cart-co-age { background: var(--gray-50); border: 1px solid var(--gray-200); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 12px; font-size: 14px; }
+  .cart-co-done { text-align: center; padding: 10px 4px; }
+  .cart-co-done .order-confirm-icon .ico { width: 34px; height: 34px; color: var(--green-700); }
+  .cart-co-done .cart-note { text-align: left; }
+  .cart-done-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
   /* Demoted from primary full-width — secondary half-width, lighter weight. */
   /* Make Offer matches Place-Bid weight; both are clearly subordinate. */
   .btn-make-offer { background: var(--gray-100); color: var(--gray-700); border: 1.5px solid var(--gray-200); border-radius: var(--radius-md); padding: 10px; font-family: var(--font-body); font-size: 13px; font-weight: 600; cursor: pointer; transition: var(--transition); width: 100%; opacity: 0.92; }
@@ -5653,6 +5717,9 @@ window.tbEvent = function (name, surface) {
   <button class="bottom-nav-item sell" data-tab="sell" data-action="handle-sell" type="button">
     <span data-ico="plus" aria-hidden="true"></span>Sell
   </button>
+  <button class="bottom-nav-item" data-tab="cart" data-action="open-cart" data-cart-nav type="button" aria-label="Cart">
+    <span class="bn-icon" aria-hidden="true"><span data-ico="cart"></span><span class="cart-count" hidden>0</span></span>Cart
+  </button>
   <button class="bottom-nav-item" data-tab="inbox" data-action="open-inbox" type="button">
     <span data-ico="message" class="bn-icon" aria-hidden="true"><span class="unread-badge" aria-hidden="true"></span></span>Inbox
   </button>
@@ -7642,7 +7709,7 @@ window.tbEvent = function (name, surface) {
       <span class="ribbon-label">Dashboard</span>
     </a>
     <a href="#" class="ribbon-item ribbon-signed-in" data-action="open-orders" data-nav="orders" title="My Orders" aria-label="My Orders">
-      <span class="ribbon-icon" data-ico="cart" aria-hidden="true"></span>
+      <span class="ribbon-icon" data-ico="box" aria-hidden="true"></span>
       <span class="ribbon-label">Orders</span>
     </a>
     <a href="#" class="ribbon-item ribbon-signed-in" data-action="open-inbox" data-nav="inbox" title="Inbox" aria-label="Inbox">
@@ -7673,6 +7740,13 @@ window.tbEvent = function (name, surface) {
         <a href="#" data-action="open-delete-account" class="user-menu-item danger">Delete account</a>
       </div>
     </div>
+    <!-- 2026-11-17 cart: both auth states (a guest can fill a cart; sign-in
+         is asked at checkout). -->
+    <a href="#" class="ribbon-item ribbon-cart" data-action="open-cart" data-cart-nav title="Cart" aria-label="Cart">
+      <span class="ribbon-icon" data-ico="cart" aria-hidden="true"></span>
+      <span class="ribbon-label">Cart</span>
+      <span class="cart-count" hidden>0</span>
+    </a>
     <!-- GUEST cluster -->
     <button id="navSignInBtn" class="nav-signin-btn ribbon-anon" data-action="show-auth" type="button" aria-label="Sign in or create account">Sign In</button>
     <!-- r271: the top-right Sell button is GONE. Selling now lives in the
@@ -8246,6 +8320,9 @@ window.tbEvent = function (name, surface) {
                only when the signed-in user owns this listing. -->
           <button id="detailEditListingBtn" class="btn-link-muted" data-action="edit-listing" style="display:none;background:var(--green-50);border:1px solid var(--green-200);color:var(--green-700);font-size:13px;font-weight:600;padding:9px;border-radius:var(--radius-md);width:100%;cursor:pointer;margin-bottom:6px;">Edit listing</button>
           <button class="btn-buy-now" id="detailBuyNowBtn" data-action="detail-buy-now">Buy Now</button>
+          <!-- 2026-11-17 cart (js/cart.js): shown only when Buy Now is
+               available; follows Buy Now's state, never changes it. -->
+          <button type="button" class="btn-add-to-cart" id="detailAddToCartBtn" data-action="add-to-cart" style="display:none">Add to Cart</button>
           <!-- Make Offer — buyer pitches a price; seller accepts/counters/
                declines. openDetailModal hides this on the viewer's own
                listing and on sold/pending items (like Buy Now). -->
@@ -8679,6 +8756,57 @@ window.tbEvent = function (name, surface) {
 </div>
 
 <!-- STRIPE CHECKOUT MODAL — Payment Element (Apple Pay / Google Pay / Link / Card) -->
+<!-- 2026-11-17 CART PAGE (js/cart.js) -->
+<div class="modal-backdrop info-backdrop" id="cartBackdrop" data-close-on-backdrop="close-cart">
+  <div class="info-modal cart-modal" role="dialog" aria-modal="true" aria-labelledby="cartTitle">
+    <div class="modal-header">
+      <span class="modal-title" id="cartTitle">Your Cart</span>
+      <button class="modal-close" data-action="close-cart" aria-label="Close" data-ico="close"></button>
+    </div>
+    <div class="info-body" id="cartBody"></div>
+    <div class="cart-footer" id="cartFooter"></div>
+  </div>
+</div>
+
+<!-- 2026-11-17 CART CHECKOUT (js/cart.js): one payment for the whole cart,
+     one order per seller. Separate from the Buy Now checkout below. -->
+<div class="modal-backdrop" id="cartCheckoutBackdrop" data-close-on-backdrop="close-cart-checkout">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Cart checkout" style="max-width:520px">
+    <div class="modal-header">
+      <span class="modal-title">Checkout</span>
+      <button class="modal-close" data-action="close-cart-checkout" aria-label="Close" data-ico="close"></button>
+    </div>
+    <div class="modal-body">
+      <div id="cartCoBody">
+        <div id="cartCoNotice"></div>
+        <div id="cartCoSummary" class="cart-co-summary"></div>
+        <div id="cartCoTotals" class="cart-co-totals"></div>
+        <div class="cart-fine" style="margin:0 0 12px;">Each seller ships within 5 business days · tracked &amp; insured · 7-day dispute window. <a href="/refunds.html" target="_blank" rel="noopener">How disputes work</a></div>
+        <div id="cartCoAgeRow" class="cart-co-age" style="display:none">
+          <label><input type="checkbox" id="cartCoAge18" /> I'm 18 or older.</label>
+          <div class="cart-fine">TeeBox buyers must be 18+. We ask once per account.</div>
+        </div>
+        <div class="modal-input-row" id="cartCoShipRow" style="display:none;margin-bottom:14px;">
+          <div class="cart-co-label">Ship to</div>
+          <div id="cart-address-element" style="min-height:48px;"></div>
+        </div>
+        <div class="modal-input-row" style="margin-bottom:10px;">
+          <div id="cart-payment-skeleton" class="pay-skeleton" aria-hidden="true">
+            <div class="pay-skel-bar"></div>
+            <div class="pay-skel-bar short"></div>
+            <div class="pay-skel-note">Loading secure payment…</div>
+          </div>
+          <div id="cart-payment-element" style="min-height:0;"></div>
+          <div id="cartCoErrors" role="alert" aria-live="polite" style="color:var(--red-500);font-size:13px;margin-top:8px;min-height:18px;"></div>
+        </div>
+        <div id="cartCoHold" class="cart-fine" aria-live="polite" style="text-align:center;margin-bottom:8px;"></div>
+        <button type="button" class="cart-pill cart-pay-btn" id="cartPayBtn" data-action="cart-pay" disabled>Loading…</button>
+      </div>
+      <div id="cartCoDone" class="cart-co-done" style="display:none" role="status" aria-live="polite"></div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="checkoutBackdrop" data-close-on-backdrop="close-checkout-direct">
   <div class="modal" role="dialog" aria-modal="true" aria-label="Checkout" style="max-width:480px">
     <div class="modal-header">
@@ -9957,6 +10085,7 @@ window.confirmPayment = async function() {
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
 <script defer src="/js/app-main.js?v=r418"></script>
+<script defer src="/js/cart.js?v=r418"></script>
 <script type="module" src="/js/app-auth.js?v=r418"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->

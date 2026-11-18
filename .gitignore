@@ -132,3 +132,7 @@ reel-blind-ranking/
 perf/results/boot-profile.json
 perf/results/fs-debug.log
 smoke-out/
+
+# cart e2e: rules copied in by run-cart-e2e.sh, emulator logs
+functions/test/e2e/firestore.rules
+functions/test/e2e/*-debug.log

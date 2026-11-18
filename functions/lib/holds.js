@@ -70,6 +70,7 @@ async function releaseExpiredHold(p) {
       pendingBuyer: FieldValue.delete(),
       pendingUntil: FieldValue.delete(),
       pendingPaymentIntentId: FieldValue.delete(),
+      pendingCheckoutId: FieldValue.delete(),
       quantityReserved: FieldValue.delete(),
     });
     return true;

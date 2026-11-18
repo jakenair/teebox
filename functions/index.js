@@ -943,14 +943,28 @@ exports.stripeWebhook = onRequest(
     try {
       switch (event.type) {
         case "payment_intent.succeeded":
-          await handlePaymentSucceeded(event.data.object, stripeClient);
+          // Cart checkouts (one PI, many sellers) have their own path;
+          // Buy now is unchanged.
+          if (isCartIntent(event.data.object)) await handleCartPaymentSucceeded(event.data.object, stripeClient);
+          else await handlePaymentSucceeded(event.data.object, stripeClient);
           break;
         case "payment_intent.payment_failed":
         case "payment_intent.canceled":
-          await releaseListingOnFailure(event.data.object);
+          if (isCartIntent(event.data.object)) {
+            // A declined card keeps the holds (the buyer can retry with
+            // another card until the 10-minute hold runs out). A cancelled
+            // PI releases every item in the checkout.
+            if (event.type === "payment_intent.canceled") await handleCartPaymentCanceled(event.data.object, stripeClient);
+          } else {
+            await releaseListingOnFailure(event.data.object);
+          }
           break;
         case "payment_intent.processing":
-          await handlePaymentProcessing(event.data.object);
+          if (isCartIntent(event.data.object)) {
+            await cartApi.extendCartHolds({db: admin.firestore(), Timestamp: admin.firestore.Timestamp, pi: event.data.object});
+          } else {
+            await handlePaymentProcessing(event.data.object);
+          }
           break;
         case "account.updated":
           // Seller's Connect status changed (finished onboarding,
@@ -1267,6 +1281,7 @@ async function syncConnectAccountStatus(account) {
 
 async function handleDisputeOpened(dispute) {
   if (!dispute || !dispute.payment_intent) return;
+  if (await isCartPaymentIntentId(dispute.payment_intent)) return handleCartDispute("opened", dispute);
   const db = admin.firestore();
   const orderRef = db.collection("orders").doc(dispute.payment_intent);
 
@@ -1419,6 +1434,7 @@ async function handleDisputeOpened(dispute) {
 // ─────────────────────────────────────────────────────────────
 async function handleDisputeFundsWithdrawn(dispute, stripeClient) {
   if (!dispute || !dispute.payment_intent) return;
+  if (await isCartPaymentIntentId(dispute.payment_intent)) return handleCartDispute("funds_withdrawn", dispute, stripeClient);
   const db = admin.firestore();
   const orderRef = db.collection("orders").doc(dispute.payment_intent);
   const orderSnap = await orderRef.get();
@@ -1448,6 +1464,7 @@ async function handleDisputeFundsWithdrawn(dispute, stripeClient) {
 // ─────────────────────────────────────────────────────────────
 async function handleDisputeFundsReinstated(dispute) {
   if (!dispute || !dispute.payment_intent) return;
+  if (await isCartPaymentIntentId(dispute.payment_intent)) return handleCartDispute("funds_reinstated", dispute);
   const db = admin.firestore();
   await db.collection("orders").doc(dispute.payment_intent).set({
     disputeFundsReinstated: true,
@@ -3509,6 +3526,216 @@ exports.releaseExpiredReservations = onSchedule(
 // the unread-badge count. Unblocking clears the key; if BOTH users blocked
 // each other, each key is independent so one unblock doesn't unhide the
 // other's block.
+// ─────────────────────────────────────────────────────────────
+// CART (2026-11-17, not deployed): multi-seller checkout. One PaymentIntent
+// on the platform account (card / Apple Pay / Google Pay), one order and one
+// transfer per seller after payment (lib/cartCheckout.finalizeCart). Holds
+// use the same 10-minute rule as Buy now (lib/holds.js). Buy now is untouched.
+// ─────────────────────────────────────────────────────────────
+const cartApi = require("./lib/cartApi");
+const cartCheckout = require("./lib/cartCheckout");
+const SHIPPO_KEY_FOR_CART = defineSecret("SHIPPO_API_KEY");
+
+function isCartIntent(pi) {
+  return !!(pi && pi.metadata && pi.metadata.kind === "cart" && pi.metadata.checkoutId);
+}
+async function isCartPaymentIntentId(piId) {
+  const q = await admin.firestore().collection("orders").where("paymentIntentId", "==", String(piId)).limit(5).get();
+  return q.docs.some((d) => d.data().kind === "cart");
+}
+function cartHttpsError(e) {
+  if (e instanceof HttpsError) return e;
+  if (e instanceof cartApi.CartError) {
+    const code = {400: "invalid-argument", 403: "permission-denied", 404: "not-found", 409: "failed-precondition",
+      412: "failed-precondition", 503: "unavailable"}[e.status] || "internal";
+    return new HttpsError(code, e.message, e.extra);
+  }
+  logger.error("cart callable error", e);
+  return new HttpsError("internal", "Something went wrong. Please try again.");
+}
+
+async function handleCartPaymentSucceeded(pi, stripeClient) {
+  const db = admin.firestore();
+  if (pi.metadata.shippingPending === "1") {
+    await opsAlert("error", `Cart payment ${pi.id} PAID with shippingPending — live-rate shipping was never collected. ` +
+      "Investigate the cart Pay gate.", {checkoutId: pi.metadata.checkoutId});
+  }
+  const r = await cartCheckout.finalizeCart({db, stripe: stripeClient, FieldValue: admin.firestore.FieldValue, pi});
+  if (r.already) return;
+  try {
+    const u = db.collection("users").doc(String(pi.metadata.buyerId || ""));
+    const ud = (await u.get()).data() || {};
+    if (ud.openCartCheckoutId === pi.metadata.checkoutId) await u.update({openCartCheckoutId: admin.firestore.FieldValue.delete()});
+  } catch (_e) { /* cosmetic */ }
+  logger.info(`cart ${pi.metadata.checkoutId}: ${r.ok.length} item(s) sold in ${r.orders.length} order(s), ` +
+    `${r.failed.length} refunded ($${(r.refundCents / 100).toFixed(2)})`);
+  if (r.failed.length) {
+    await opsAlert("warn", `Cart ${pi.metadata.checkoutId}: ${r.failed.length} item(s) were no longer available after payment ` +
+      `and were refunded ($${(r.refundCents / 100).toFixed(2)}). No order for those items.`,
+    {paymentIntentId: pi.id, failed: r.failed});
+  }
+}
+
+async function handleCartPaymentCanceled(pi, stripeClient) {
+  const r = await cartCheckout.releaseCart({db: admin.firestore(), stripe: stripeClient,
+    FieldValue: admin.firestore.FieldValue, checkoutId: pi.metadata.checkoutId});
+  logger.info(`cart ${pi.metadata.checkoutId}: payment cancelled, released ${r.released}${r.reason ? " (" + r.reason + ")" : ""}`);
+}
+
+// Disputes on a cart charge (founder rule): amount = one seller's order →
+// that seller only; amount = the whole charge → every seller, each their own
+// payout; any other amount → nobody automatically, ops alert, Jake decides.
+async function handleCartDispute(stage, dispute, stripeClient) {
+  const db = admin.firestore();
+  const FieldValue = admin.firestore.FieldValue;
+  const q = await db.collection("orders").where("paymentIntentId", "==", dispute.payment_intent).get();
+  const orders = q.docs.map((d) => ({id: d.id, ...d.data()})).filter((o) => o.kind === "cart");
+  if (stage === "opened") {
+    await Promise.all(orders.map((o) => db.collection("orders").doc(o.id).set({disputed: true, disputeId: dispute.id,
+      disputeReason: dispute.reason || "", disputeAmountCents: dispute.amount || 0, disputeStatus: dispute.status || "needs_response",
+      disputeCreatedAt: o.disputeCreatedAt || FieldValue.serverTimestamp()}, {merge: true})));
+    await opsAlert("warn", `Dispute ${dispute.id} opened on cart payment ${dispute.payment_intent} ` +
+      `($${((dispute.amount || 0) / 100).toFixed(2)}, ${orders.length} seller order(s)).`, {disputeId: dispute.id});
+    return;
+  }
+  if (stage === "funds_reinstated") {
+    await Promise.all(orders.filter((o) => o.disputeId === dispute.id).map((o) => db.collection("orders").doc(o.id).set({
+      disputeFundsReinstated: true, disputeFundsReinstatedAt: FieldValue.serverTimestamp(), disputeStatus: dispute.status || "won"}, {merge: true})));
+    return;
+  }
+  const pi = await stripeClient.paymentIntents.retrieve(dispute.payment_intent);
+  const r = await cartCheckout.applyDisputeDebits({db, stripe: stripeClient, FieldValue, dispute, piAmountCents: pi.amount});
+  if (r.mode === "manual") {
+    await opsAlert("error", `Dispute ${dispute.id} on cart payment ${dispute.payment_intent}: amount ` +
+      `$${(dispute.amount / 100).toFixed(2)} matches neither one seller's order nor the whole charge. ` +
+      "No seller was debited automatically — decide the split manually.", {disputeId: dispute.id});
+  } else {
+    logger.info(`cart dispute ${dispute.id}: ${r.mode}, debited ${r.debits.map((d) => d.sellerId + " " + d.amountCents).join(", ")}`);
+  }
+}
+
+async function refundCartOrder({orderId, order, listingId, amount}) {
+  if (amount != null) {
+    throw new HttpsError("invalid-argument", "Cart orders are refunded per item. Pass listingId, or nothing to refund every item.");
+  }
+  const db = admin.firestore();
+  const stripeClient = stripe(stripeSecret.value());
+  const todo = (order.items || []).filter((i) => !(i.refundedCents > 0) && (!listingId || i.listingId === listingId));
+  if (!todo.length) throw new HttpsError("failed-precondition", listingId ? "That item is already refunded." : "Order is already refunded.");
+  const out = [];
+  for (const it of todo) {
+    // The order's shipping goes back with the last item refunded.
+    const fresh = (await db.collection("orders").doc(orderId).get()).data();
+    const left = (fresh.items || []).filter((i) => !(i.refundedCents > 0));
+    const ship = left.length === 1 ? Math.max(0, (fresh.shippingCents || 0) - (fresh.shippingRefundedCents || 0)) : 0;
+    out.push(await cartCheckout.refundCartItem({db, stripe: stripeClient, FieldValue: admin.firestore.FieldValue,
+      orderId, listingId: it.listingId, includeShippingCents: ship}));
+  }
+  const refundedCents = out.reduce((s, r) => s + r.refundCents, 0);
+  logger.info(`refundOrder (cart) ${orderId}: ${out.length} item(s), $${(refundedCents / 100).toFixed(2)}`);
+  return {ok: true, refundedCents, items: out.length};
+}
+
+// Cart page: availability + pricing for what's in the cart. Read-only, no
+// holds, works signed out (only public listing fields are returned).
+exports.cartQuote = onCall(USER_CALLABLE, async (request) => {
+  const items = (request.data || {}).items;
+  if (!Array.isArray(items) || items.length > 40) throw new HttpsError("invalid-argument", "items required (max 40).");
+  try {
+    return await cartApi.quoteCart({db: admin.firestore(), buyerId: request.auth ? request.auth.uid : "", items});
+  } catch (e) { throw cartHttpsError(e); }
+});
+
+// Cart checkout start. Same gates as createPaymentIntent (ban, IP ban
+// evasion, verified email, 18+, rate limit), then hold + price + one PI.
+exports.createCartCheckout = onRequest(
+  {secrets: [stripeSecret, OPS_ALERT_WEBHOOK], cors: ALLOWED_ORIGINS, region: "us-central1",
+    memory: "512MiB", timeoutSeconds: 30, concurrency: 80, maxInstances: 20},
+  async (req, res) => {
+    if (req.method !== "POST") return res.status(405).json({error: "Method not allowed"});
+    const authUser = await getAuthedUser(req);
+    if (!authUser) return res.status(401).json({error: "Not authenticated"});
+    const db = admin.firestore();
+    try {
+      const u = await db.doc(`users/${authUser.uid}`).get();
+      if (u.exists && u.data().banned === true) return res.status(403).json({error: "Account suspended"});
+    } catch (e) {
+      logger.error("createCartCheckout: ban-status read failed — failing closed", e);
+      return res.status(503).json({error: "Couldn't verify your account right now. Please try again."});
+    }
+    const callerIp = extractClientIp(req);
+    if (callerIp) {
+      const ipCheck = await checkFingerprintAgainstBanned({ip: callerIp});
+      if (ipCheck.banned) {
+        await flagUserBanned({uid: authUser.uid, reason: "ip-match-ban-evasion", matchedUid: ipCheck.matchedUid, matchedField: ipCheck.matchedField});
+        return res.status(403).json({error: "Account not eligible for purchases"});
+      }
+    }
+    if (!authUser.email_verified) return res.status(412).json({error: "Please verify your email before continuing."});
+    const body = req.body || {};
+    try {
+      const ageRef = db.doc(`users/${authUser.uid}`);
+      const ageSnap = await ageRef.get();
+      if (!(ageSnap.exists && ageSnap.data().buyerAge18At)) {
+        if (body.age18 === true) await ageRef.set({buyerAge18At: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
+        else return res.status(412).json({error: "age-required"});
+      }
+    } catch (e) {
+      logger.error("createCartCheckout: age check failed — failing closed", e);
+      return res.status(503).json({error: "Couldn't verify your account right now. Please try again."});
+    }
+    const rl = await checkRateLimit(authUser.uid, "createCartCheckout", 20);
+    if (!rl.ok) return res.status(429).json({error: "Too many checkout attempts. Please wait a moment and try again."});
+    try {
+      const out = await cartApi.startCartCheckout({db, stripe: stripe(stripeSecret.value()),
+        FieldValue: admin.firestore.FieldValue, Timestamp: admin.firestore.Timestamp,
+        buyer: {uid: authUser.uid, email: authUser.email}, items: body.items});
+      if (callerIp) captureFraudSignal({uid: authUser.uid, ip: callerIp});
+      return res.json(out);
+    } catch (e) {
+      if (e instanceof cartApi.CartError) return res.status(e.status).json({error: e.message, ...e.extra});
+      logger.error("createCartCheckout error", e);
+      return res.status(500).json({error: "Internal error"});
+    }
+  },
+);
+
+// Address entered in the cart checkout: carrier-rate the boxes and update
+// the PI amount. The client never supplies a price.
+exports.updateCartShipping = onCall(
+  {...USER_CALLABLE, timeoutSeconds: 60, secrets: [stripeSecret, SHIPPO_KEY_FOR_CART]},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+    const sh = require("./shippoIntegration")._internal;
+    const {checkoutId, toAddress} = request.data || {};
+    const toAddr = sh.normalizeAddress(toAddress);
+    if (!toAddr || !sh.addressIsComplete(toAddr)) throw new HttpsError("invalid-argument", "A complete shipping address is required.");
+    let apiKey = "";
+    try { apiKey = SHIPPO_KEY_FOR_CART.value() || ""; } catch (_e) { apiKey = ""; }
+    const quote = {
+      parcel: async (from, to, parcel) => (apiKey ? sh.quoteParcelCents(apiKey, parcel, from, to) : null),
+      category: async (from, to, cat) => {
+        if (!apiKey) return null;
+        const q = await sh.quoteShippingCents(apiKey, cat, from, to);
+        return q && !q.error ? q.cents : null;
+      },
+    };
+    try {
+      return await cartApi.repriceCartShipping({db: admin.firestore(), stripe: stripe(stripeSecret.value()), uid: request.auth.uid,
+        checkoutId, toAddr, quote, normalizeAddress: sh.normalizeAddress, addressIsComplete: sh.addressIsComplete});
+    } catch (e) { throw cartHttpsError(e); }
+  },
+);
+
+// Buyer closed the cart checkout: cancel its payment, release every hold.
+exports.releaseCartCheckout = onCall({...USER_CALLABLE, secrets: [stripeSecret]}, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+  try {
+    return await cartApi.releaseCartCheckout({db: admin.firestore(), stripe: stripe(stripeSecret.value()),
+      FieldValue: admin.firestore.FieldValue, uid: request.auth.uid, checkoutId: (request.data || {}).checkoutId});
+  } catch (e) { throw cartHttpsError(e); }
+});
+
 exports.syncBlockedThreads = onDocumentUpdated(
   {document: "users/{uid}", ...LIGHT_TRIGGER},
   async (event) => {
@@ -5946,6 +6173,13 @@ exports.refundOrder = onCall(
     if (pre.refunded && !Number.isFinite(Number(amount))) {
       throw new HttpsError(
         "failed-precondition", "Order is already refunded.");
+    }
+    // Cart orders (one seller's part of a multi-seller cart): refund one
+    // item ({listingId}) or every remaining item, reversing ONLY this
+    // seller's transfer. Partial-amount refunds aren't offered for carts.
+    if (pre.kind === "cart") {
+      return refundCartOrder({orderId, order: pre, listingId: (request.data || {}).listingId,
+        amount, callerUid: request.auth.uid});
     }
 
     // Optional partial-refund amount in cents. Must be > 0, must not

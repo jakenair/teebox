@@ -130,6 +130,20 @@ async function quoteShippingCents(apiKey, category, fromAddress, toAddress) {
   };
 }
 
+// Cart (2026-11-17): carrier rate for an explicit parcel (the combined
+// small-item box). Same rate pick as quoteShippingCents. Cents, or null.
+async function quoteParcelCents(apiKey, parcel, fromAddress, toAddress) {
+  const r = await shippoFetch(apiKey, "/shipments/", {
+    address_from: shippoAddress(fromAddress),
+    address_to: shippoAddress(toAddress),
+    parcels: [parcel],
+    async: false,
+  });
+  if (r.networkErr || !r.ok || !r.body || !Array.isArray(r.body.rates)) return null;
+  const rate = pickRate(r.body.rates, Number(parcel.weight));
+  return rate ? Math.round(Number(rate.amount) * 100) : null;
+}
+
 const USER_CALLABLE = {
   region: "us-central1",
   memory: "256MiB",
@@ -1056,4 +1070,7 @@ module.exports._internal = {
   // Shared with createPaymentIntent (index.js) so the checkout charge and
   // the quote engine can never disagree on a flat tier.
   FLAT_SHIPPING_CENTS,
+  // Cart: carrier quotes for each seller's boxes (updateCartShipping).
+  quoteShippingCents,
+  quoteParcelCents,
 };

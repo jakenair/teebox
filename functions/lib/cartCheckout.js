@@ -31,6 +31,34 @@ const UNAVAILABLE_COPY = {
 };
 
 /**
+ * Can this buyer check out qty of this listing right now? Pure; shared by
+ * reserveCart (inside its transaction) and the read-only cart quote, so the
+ * cart page and checkout can never disagree about what is available.
+ * @return {{ok: true, unitCents, reservedNow, isLastUnit}|{ok: false, reason: string}}
+ */
+function checkItem(l, seller, buyerId, qty, now) {
+  if (!l) return {ok: false, reason: "missing"};
+  if (l.sellerId === buyerId) return {ok: false, reason: "own"};
+  const st = l.status || "active";
+  const pendingUntil = tsMs(l.pendingUntil);
+  const expired = pendingUntil > 0 && pendingUntil < now;
+  if (st === "sold") return {ok: false, reason: "sold"};
+  if (st === "pending" && !(expired && !l.pendingPaymentIntentId) && l.pendingBuyer !== buyerId) return {ok: false, reason: "reserved"};
+  if (st !== "active" && st !== "pending") return {ok: false, reason: "not-active"};
+  const s = seller || {};
+  if (!s.stripeAccountId || !s.stripeChargesEnabled) return {ok: false, reason: "seller-setup"};
+  const unitCents = Math.round(Number(l.ask) * 100);
+  if (!Number.isFinite(unitCents) || unitCents <= 0) return {ok: false, reason: "price"};
+  const total = Math.max(1, Number(l.quantity || 1));
+  const sold = Math.max(0, Number(l.quantitySold || 0));
+  // Units held by live checkouts (a buyer's previous cart checkout is
+  // released before a new one reserves, so it never counts against them).
+  const reservedNow = expired ? 0 : Math.max(0, Number(l.quantityReserved || 0));
+  if (qty + reservedNow > total - sold) return {ok: false, reason: total - sold - reservedNow <= 0 ? "sold" : "qty"};
+  return {ok: true, unitCents, reservedNow, isLastUnit: qty + reservedNow === total - sold};
+}
+
+/**
  * Reserve every available cart item in ONE transaction.
  * @param {{db, FieldValue, Timestamp, buyerId, checkoutId, items: Array<{listingId, qty}>, now?: number}} p
  * @return {Promise<{reserved: Array, unavailable: Array<{listingId, reason, message}>}>}
@@ -55,25 +83,11 @@ async function reserveCart(p) {
     const reserved = [], unavailable = [], writes = [];
     snaps.forEach((snap, i) => {
       const listingId = ids[i], qty = want.get(listingId);
-      const bad = (reason) => unavailable.push({listingId, reason, message: UNAVAILABLE_COPY[reason]});
-      if (!snap.exists) return bad("missing");
-      const l = snap.data();
-      if (l.sellerId === buyerId) return bad("own");
-      const st = l.status || "active";
-      const pendingUntil = tsMs(l.pendingUntil);
-      const expired = pendingUntil > 0 && pendingUntil < now;
-      if (st === "sold") return bad("sold");
-      if (st === "pending" && !(expired && !l.pendingPaymentIntentId) && l.pendingBuyer !== buyerId) return bad("reserved");
-      if (st !== "active" && st !== "pending") return bad("not-active");
+      const l = snap.exists ? snap.data() : null;
+      const c = checkItem(l, l ? sellers.get(String(l.sellerId)) : null, buyerId, qty, now);
+      if (!c.ok) return unavailable.push({listingId, reason: c.reason, message: UNAVAILABLE_COPY[c.reason]});
+      const {unitCents, reservedNow, isLastUnit} = c;
       const seller = sellers.get(String(l.sellerId)) || {};
-      if (!seller.stripeAccountId || !seller.stripeChargesEnabled) return bad("seller-setup");
-      const unitCents = Math.round(Number(l.ask) * 100);
-      if (!Number.isFinite(unitCents) || unitCents <= 0) return bad("price");
-      const total = Math.max(1, Number(l.quantity || 1));
-      const sold = Math.max(0, Number(l.quantitySold || 0));
-      const reservedNow = expired ? 0 : Math.max(0, Number(l.quantityReserved || 0));
-      if (qty + reservedNow > total - sold) return bad(total - sold - reservedNow <= 0 ? "sold" : "qty");
-      const isLastUnit = qty + reservedNow === total - sold;
       writes.push([refs[i], {
         ...(isLastUnit ? {status: "pending"} : {}),
         pendingBuyer: buyerId, pendingUntil: until, quantityReserved: reservedNow + qty,
@@ -113,6 +127,8 @@ async function releaseCart(p) {
       if (!s.exists) return;
       const l = s.data();
       if (l.pendingCheckoutId !== checkoutId) return; // someone else's hold now
+      // Same buyer took this item into a Buy now checkout since: leave it.
+      if (l.pendingPaymentIntentId && co.paymentIntentId && l.pendingPaymentIntentId !== co.paymentIntentId) return;
       const item = co.items[i];
       const nextReserved = Math.max(0, Number(l.quantityReserved || 0) - Number(item.qty || 1));
       tx.update(refs[i], {
@@ -292,4 +308,4 @@ async function applyDisputeDebits(p) {
   return {mode: plan.mode, debits: done};
 }
 
-module.exports = {reserveCart, releaseCart, finalizeCart, refundCartItem, disputeDebits, applyDisputeDebits, UNAVAILABLE_COPY};
+module.exports = {checkItem, reserveCart, releaseCart, finalizeCart, refundCartItem, disputeDebits, applyDisputeDebits, UNAVAILABLE_COPY};

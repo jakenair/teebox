@@ -896,6 +896,14 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Cart checkouts (functions/lib/cartApi.js, 2026-11-17): the buyer reads
+    // their own to show the result after paying (which items went through,
+    // which were refunded). Server-only writes.
+    match /checkouts/{checkoutId} {
+      allow read: if request.auth != null && resource.data.buyerId == request.auth.uid;
+      allow write: if false;
+    }
+
     match /orders/{orderId} {
       allow read: if request.auth != null
                   && (resource.data.buyerId == request.auth.uid
