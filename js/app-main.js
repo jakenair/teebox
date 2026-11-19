@@ -628,6 +628,21 @@ function cardSpecLine(p) {
 }
 window.cardSpecLine = cardSpecLine;
 
+// r421 (Part C): "N available" chip for multi-quantity listings. Hidden at
+// 1 or fewer remaining, on sold/pending listings, and for single-unit items.
+function qtyChipHtml(p, surface) {
+  const total = Math.max(1, Number(p && p.quantity || 1));
+  const sold = Math.max(0, Number(p && p.quantitySold || 0));
+  const remaining = Math.max(0, total - sold);
+  if (total <= 1 || remaining <= 1 || !p || p.status === 'sold' || p.status === 'pending') return '';
+  return `<span class="qty-chip${surface === 'detail' ? ' detail' : ''}">${remaining.toLocaleString()} available</span>`;
+}
+window.qtyChipHtml = qtyChipHtml;
+window.renderDetailSignals = function renderDetailSignals(p) {
+  const el = document.getElementById('detailSignals');
+  if (el) el.innerHTML = window.popularityChipsHtml ? window.popularityChipsHtml(p, 'detail') : '';
+};
+
 function renderProductCardHtml(p, i) {
   const id = window.safeId(p.id);
   // Stagger fade-in (cap at 12 cards so a long list doesn't drag).
@@ -660,19 +675,20 @@ function renderProductCardHtml(p, i) {
   const sellerProSlot = p.sellerId
     ? `<span class="seller-pro-slot" data-seller-id="${window.safeAttr(window.safeId(p.sellerId))}"></span>`
     : '';
-  const totalQty = Math.max(1, Number(p.quantity || 1));
-  const soldQty = Math.max(0, Number(p.quantitySold || 0));
-  const remaining = Math.max(0, totalQty - soldQty);
-  const stockBadge = totalQty > 1 && p.status !== 'sold'
-    ? `<span class="stock-badge">${remaining} in stock</span>`
-    : '';
+  // r421 (Part C): quiet "N available" chip, only while 2+ remain. Driven by
+  // remaining (quantity − quantitySold), so it drops after each sale and
+  // disappears at the last unit; the live listings listener re-renders it.
+  const stockBadge = qtyChipHtml(p, 'card');
   const spec = cardSpecLine(p);
   return `<div class="product-card ${p.status === 'sold' ? 'sold' : ''}" style="animation-delay:${delay}ms" data-action="open-detail" data-product-id="${idAttr}" aria-label="${window.safeAttr(p.name || '')}">`+
     `<div class="product-img-wrap">${soldBadge}`+
       `${mainImg}`+
-      `${badge}`+
-      `${stockBadge}`+
-      `${photoCount}`+
+      // r421: one top-left stack (seller badge + quantity) — they used to be
+      // two absolutely-positioned pills on the same corner, overlapping.
+      `${(badge || stockBadge) ? `<div class="card-tags">${badge}${stockBadge}</div>` : ''}`+
+      // r421 (Part D): bottom-left signal slot — Trending / views when the
+      // listing has earned it, otherwise the photo count, never both.
+      `${(() => { const pop = window.popularityChipsHtml ? window.popularityChipsHtml(p, 'card') : ''; return pop ? `<span class="card-signal">${pop}</span>` : photoCount; })()}`+
       `${window.favButtonHtml ? window.favButtonHtml(p, 'card-fav') : ''}`+
     `</div>`+
     `<div class="product-body">`+
@@ -1425,6 +1441,10 @@ window.__fetchListingForDetail = async function(id) {
     if (!snap.exists()) return null;
     const d = snap.data();
     if (['removed', 'flagged', 'expired'].includes(String(d.status || ''))) return null;
+    // r422: hidden (saved before payouts / 7-day pause) — a shared or deep
+    // link opens it only for its own seller.
+    if (String(d.status || '') === 'hidden' &&
+        !(window.CURRENT_USER && d.sellerId === window.CURRENT_USER.uid)) return null;
     if (!Array.isArray(d.photos) || !d.photos.length) return null;
     return { id: snap.id, name: d.title, ...d };
   } catch (_e) { return null; }
@@ -1459,17 +1479,17 @@ async function openDetailModal(id) {
   // answered every guest open with a 401. Guests skip the call; signed-in
   // non-owners still count. (Counting guest views needs an unauthenticated,
   // IP-rate-limited variant of the callable — a functions change, not done here.)
-  if (typeof p.id === 'string' && p.sellerId
-      && window.CURRENT_USER && window.CURRENT_USER.uid !== p.sellerId) {
-    (async () => {
-      try {
-        const { getFunctions, httpsCallable } =
-          await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
-        const fns = getFunctions();
-        const inc = httpsCallable(fns, 'incrementListingView');
-        await inc({ listingId: String(p.id) });
-      } catch (_e) { /* swallow — view counter is best-effort */ }
-    })();
+  // r421: recordListingView counts guests too (anonymous session id; the
+  // server dedupes per viewer per 24h and rate-limits per IP). Fired 1.2 s
+  // after open, only if the same listing is still open — a quick swipe
+  // through isn't a view. Once per listing per page load. Falls back to the
+  // signed-in-only incrementListingView until the new callable is deployed.
+  if (typeof p.id === 'string' && p.sellerId && window.tbShouldRecordView && window.tbShouldRecordView(p)) {
+    const _vid = String(p.id);
+    setTimeout(() => {
+      if (String(currentDetailId) !== _vid) return;
+      window.tbRecordView(p);
+    }, 1200);
   }
   // Analytics: priority event #3 — `listing_viewed`. Fires EVERY open
   // (not subject to the 24h dedupe that gates the view-counter
@@ -1513,6 +1533,9 @@ async function openDetailModal(id) {
     detailCondEl.style.display = 'none';
   }
   document.getElementById('detailAsk').textContent = '$'+(p.ask||0).toLocaleString();
+  // r421: quantity chip (Part C) + popularity chips (Part D).
+  { const qc = document.getElementById('detailQtyChip'); if (qc) qc.innerHTML = qtyChipHtml(p, 'detail'); }
+  window.renderDetailSignals(p);
   // Structure 2: buyer-paid shipping line under the price. Flat tiers are
   // mirrored from the server map (display only — the charge always comes
   // from the server); clubs/bags get a live carrier quote at checkout.
@@ -1614,9 +1637,36 @@ async function openDetailModal(id) {
     qtyRow.style.display = '';
     qtyInput.max = String(remaining);
     qtyInput.value = '1';
-    qtyRemaining.textContent = `${remaining} in stock`;
+    qtyRemaining.textContent = `${remaining} available`;
   } else {
     qtyRow.style.display = 'none';
+  }
+  // r421 (Part C): the feed is a one-time fetch, so a multi-quantity listing
+  // opened from it can show a stale count after someone else buys a unit.
+  // One fresh read (multi-quantity listings only) re-syncs the chip, the
+  // stepper max and the grid card. The server still enforces stock.
+  if (totalQty > 1 && typeof p.id === 'string') {
+    const _qid = String(p.id);
+    window.__fetchListingForDetail(_qid).then((fresh) => {
+      if (!fresh || String(currentDetailId) !== _qid) return;
+      const before = `${p.quantity}|${p.quantitySold}|${p.status}`;
+      p.quantity = fresh.quantity; p.quantitySold = fresh.quantitySold; p.status = fresh.status;
+      if (fresh.viewDays) p.viewDays = fresh.viewDays;
+      window.renderDetailSignals(p);
+      if (`${p.quantity}|${p.quantitySold}|${p.status}` === before) return;
+      const qc = document.getElementById('detailQtyChip'); if (qc) qc.innerHTML = qtyChipHtml(p, 'detail');
+      const rem = Math.max(0, Math.max(1, Number(p.quantity || 1)) - Math.max(0, Number(p.quantitySold || 0)));
+      if (rem > 0 && p.status !== 'sold') {
+        qtyInput.max = String(rem);
+        if (Number(qtyInput.value) > rem) qtyInput.value = String(rem);
+        qtyRemaining.textContent = `${rem} available`;
+        if (rem <= 1) qtyRow.style.display = 'none';
+      }
+      document.querySelectorAll(`.product-card[data-product-id="${CSS.escape(_qid)}"] .qty-chip`).forEach((el) => {
+        const html = qtyChipHtml(p, 'card');
+        if (html) el.outerHTML = html; else el.remove();
+      });
+    }).catch(() => {});
   }
   // Render seller link if this is a real (Firestore) listing
   const sellerEl = document.getElementById('detailSeller');
@@ -4176,6 +4226,126 @@ function getListingViews(listing) {
 // Exposed for renderProductCard, which builds the stats line via window.*
 window.getListingViews = getListingViews;
 
+// ── Popularity badges (r421) ─────────────────────────────────────────────
+// Source of truth: listings/{id}.viewDays, a server-owned map of UTC-day
+// buckets {"20261119": 5, ...} written only by recordListingView (deduped
+// per viewer per 24h, seller self-views excluded, IP-limited). We sum the
+// last 7 days here, so counts decay with no scheduler. Never invent or pad
+// a number: no viewDays → no badge.
+// Thresholds (tune here). Set 2026-11-19 from prod: distinct SIGNED-IN
+// viewers per active listing over the last 7 days were p50 3, p75 6, p90 9,
+// max 15 (78 listings). Guests start counting with r421, so real 7-day
+// views will run higher than that signed-in floor.
+//   VIEW_BADGE_MIN 10 — about the signed-in p90: "10 views" reads as real
+//     interest; "3 views" would advertise that nobody is looking.
+//   TRENDING_TOP_FRACTION 0.10 + TRENDING_MIN 20 — top ~10% of active
+//     listings by 7-day views, and never under 20 (about 2x today's p90), so
+//     Trending can't fire on tiny numbers in a quiet week.
+window.VIEW_BADGE_MIN = 10;
+window.TRENDING_TOP_FRACTION = 0.10;
+window.TRENDING_MIN = 20;
+function _utcDayKey(ms) {
+  const d = new Date(ms);
+  return String(d.getUTCFullYear()) + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0');
+}
+function listingViews7d(p, nowMs) {
+  const vd = p && p.viewDays;
+  if (!vd || typeof vd !== 'object') return 0;
+  const now = nowMs || Date.now();
+  let n = 0;
+  for (let i = 0; i < 7; i++) n += Math.max(0, Number(vd[_utcDayKey(now - i * 864e5)]) || 0);
+  return n;
+}
+window.listingViews7d = listingViews7d;
+// Cutoff for Trending over the loaded ACTIVE real listings. Cached per
+// PRODUCTS array + minute so a grid render doesn't re-sort per card.
+let _trendCache = { arr: null, at: 0, cutoff: Infinity };
+function trendingCutoff() {
+  const arr = window.PRODUCTS || [];
+  const now = Date.now();
+  if (_trendCache.arr === arr && now - _trendCache.at < 60000) return _trendCache.cutoff;
+  const vals = arr.filter((p) => p && typeof p.id === 'string' && (p.status || 'active') === 'active')
+    .map((p) => listingViews7d(p, now)).filter((n) => n > 0).sort((a, b) => b - a);
+  const active = arr.filter((p) => p && typeof p.id === 'string' && (p.status || 'active') === 'active').length;
+  const k = Math.max(1, Math.floor(active * window.TRENDING_TOP_FRACTION));
+  const kth = vals.length >= k ? vals[k - 1] : (vals.length ? vals[vals.length - 1] : Infinity);
+  _trendCache = { arr, at: now, cutoff: Math.max(window.TRENDING_MIN, kth) };
+  return _trendCache.cutoff;
+}
+window.trendingCutoff = trendingCutoff;
+// {trending, views} for a listing; views is null below the badge floor.
+function popularityState(p) {
+  if (!p || typeof p.id !== 'string' || p.status === 'sold') return { trending: false, views: null };
+  const v = listingViews7d(p);
+  return { trending: v > 0 && v >= trendingCutoff(), views: v >= window.VIEW_BADGE_MIN ? v : null };
+}
+window.popularityState = popularityState;
+// Chip markup. surface 'card' shows ONE chip (Trending wins); 'detail' shows
+// both with fuller wording.
+window.popularityChipsHtml = function popularityChipsHtml(p, surface) {
+  const st = popularityState(p);
+  const I = window.ICONS || {};
+  const trend = st.trending ? `<span class="pop-chip trending" aria-label="Trending this week">${I.flame || ''}<span>Trending</span></span>` : '';
+  const views = st.views ? `<span class="pop-chip views" aria-label="${st.views} views in the last 7 days">${I.eye || ''}<span>${st.views.toLocaleString()} views${surface === 'detail' ? ' this week' : ''}</span></span>` : '';
+  if (surface === 'card') return trend || views;
+  return trend + views;
+};
+
+// recordListingView client (r421). Guests carry a random per-browser id in
+// localStorage (tb_anon_v1) so the server can dedupe them; it is not tied to
+// any personal data. Skips bots, headless renders, owners and demo listings.
+const _viewedThisLoad = new Set();
+window.tbShouldRecordView = function tbShouldRecordView(p) {
+  if (!p || typeof p.id !== 'string' || !p.sellerId) return false;
+  if (window.CURRENT_USER && window.CURRENT_USER.uid === p.sellerId) return false;
+  if (_viewedThisLoad.has(p.id)) return false;
+  try {
+    if (navigator.webdriver) return false;
+    if (/bot|crawl|spider|slurp|bingpreview|facebookexternalhit|headless|lighthouse|prerender/i.test(navigator.userAgent || '')) return false;
+    if (document.visibilityState === 'prerender') return false;
+  } catch (_e) {}
+  return true;
+};
+function _anonViewId() {
+  try {
+    let a = localStorage.getItem('tb_anon_v1');
+    if (!a || !/^[A-Za-z0-9_-]{16,64}$/.test(a)) {
+      const b = new Uint8Array(16); crypto.getRandomValues(b);
+      a = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('tb_anon_v1', a);
+    }
+    return a;
+  } catch (_e) { return null; }
+}
+window.tbRecordView = async function tbRecordView(p) {
+  if (!window.tbShouldRecordView(p)) return;
+  _viewedThisLoad.add(p.id);
+  try {
+    const { getFunctions, httpsCallable } =
+      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
+    const fns = getFunctions();
+    const payload = { listingId: String(p.id) };
+    if (!window.CURRENT_USER) { const a = _anonViewId(); if (!a) return; payload.anonId = a; }
+    let res;
+    try {
+      res = await httpsCallable(fns, 'recordListingView')(payload);
+    } catch (e) {
+      // Pre-deploy fallback: the old signed-in-only counter.
+      if (window.CURRENT_USER && /not-found|internal|unavailable/i.test(String((e && e.code) || ''))) {
+        await httpsCallable(fns, 'incrementListingView')({ listingId: String(p.id) });
+      }
+      return;
+    }
+    // Mirror a counted view into the in-memory listing so the detail badge
+    // reflects it without a refetch. Server is still the only writer.
+    if (res && res.data && res.data.counted) {
+      const k = _utcDayKey(Date.now());
+      p.viewDays = Object.assign({}, p.viewDays || {}, { [k]: (Number((p.viewDays || {})[k]) || 0) + 1 });
+      if (typeof window.renderDetailSignals === 'function' && String(currentDetailId) === String(p.id)) window.renderDetailSignals(p);
+    }
+  } catch (_e) { /* best-effort analytics; never surfaces to the user */ }
+};
+
 // ── Popularity scoring (r300) ────────────────────────────────────────────
 // Ranks a listing by engagement, decayed by age, for the Trending widget.
 //
@@ -4303,6 +4473,12 @@ function renderShopStats() {
   _countUpStat('statRevenue', totalRevenue, { prefix: '$' });
   _countUpStat('statSold', itemsSold);
   _countUpStat('statActive', activeListings);
+  // r422: listings saved before payouts aren't for sale yet — say so.
+  try {
+    const waiting = listings.filter(l => l.status === 'hidden' && l.hiddenReason === 'awaiting_payouts').length;
+    const subA = document.querySelector('#statActive + .stat-sub');
+    if (subA) subA.textContent = waiting > 0 ? `${waiting} waiting on payout setup` : 'Currently for sale';
+  } catch (_e) {}
   // r345: the Featured Sellers bar as a progress line in the seller's own
   // numbers. Counted the way the feed counts (live + photographed), not the
   // dashboard's "not sold", so it never promises a card the feed won't show.
@@ -4543,7 +4719,20 @@ function renderShopTables() {
            <button class="renew-btn" style="background:var(--red-500);color:#fff;border:none" data-action="purge-empty-listings">Delete all empty</button>
          </div>`
       : '';
+    // r422: listings saved before payouts. One banner with the button
+    // straight into Stripe onboarding (A['stripe-connect']).
+    const awaitingN = active.filter(l => l.status === 'hidden' && l.hiddenReason === 'awaiting_payouts').length;
+    const awaitingBar = awaitingN > 0
+      ? `<div class="stripe-connect-banner cta awaiting-payouts-banner" style="margin-bottom:12px">
+           <div>
+             <strong>Almost live: finish payout setup to publish</strong>
+             <span>${awaitingN === 1 ? 'Your listing is saved' : `${awaitingN} listings are saved`} but buyers can’t see ${awaitingN === 1 ? 'it' : 'them'} yet. About 3 minutes; ${awaitingN === 1 ? 'it publishes' : 'they publish'} automatically when you’re done.</span>
+           </div>
+           <button class="btn-stripe-connect" data-action="stripe-connect" data-surface="awaiting_banner" type="button">Finish payout setup</button>
+         </div>`
+      : '';
     activeEl.innerHTML = `
+      ${awaitingBar}
       ${purgeBar}
       <table class="dash-table">
         <thead>
@@ -4588,6 +4777,14 @@ function renderShopTables() {
                   label: 'Removed',
                   color: 'var(--gray-500)',
                   title: 'This listing was taken down and isn’t visible to buyers.',
+                };
+              }
+              if (l.status === 'hidden' && l.hiddenReason === 'awaiting_payouts') {
+                return {
+                  label: 'Almost live',
+                  color: 'var(--gold-600)',
+                  title: 'Saved, but buyers can’t see it yet. Finish payout setup ' +
+                    'and it publishes automatically.',
                 };
               }
               if (l.status === 'hidden') {
@@ -5620,6 +5817,9 @@ function openSellModal() {
       const snap = await getDoc(doc(getFirestore(), 'users', window.CURRENT_USER.uid));
       const ready = snap.exists() && snap.data().stripeChargesEnabled === true;
       el.style.display = ready ? 'none' : '';
+      // r422: "go live instantly" isn't true until payouts are set up.
+      const vbar = document.querySelector('#sellModalBackdrop .seller-verified-bar');
+      if (vbar && !ready) vbar.style.display = 'none';
     } catch (_e) { /* leave hidden on any read error */ }
   })();
   // Force create-flow chrome unless we're in edit mode. openEditListing()
@@ -6204,16 +6404,32 @@ function filterSearchRender(query) {
 async function renewListing(listingId) {
   if (!listingId || !window.CURRENT_USER) return;
   try {
-    const { getFirestore, doc, updateDoc, serverTimestamp } =
+    const { getFirestore, doc, getDoc, updateDoc, serverTimestamp } =
       await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
     const db = getFirestore();
     const expiresAt = new Date(Date.now() + 182 * 24 * 60 * 60 * 1000);
+    // r422: an expired listing renews to active only for a payment-ready
+    // seller (the rules enforce it); otherwise it goes back to "Almost live"
+    // and publishes when payout setup is done.
+    let ready = window.STRIPE_CHARGES_ENABLED === true;
+    let prevStatus = '';
+    try {
+      const [us, ls] = await Promise.all([
+        getDoc(doc(db, 'users', window.CURRENT_USER.uid)),
+        getDoc(doc(db, 'listings', listingId)),
+      ]);
+      ready = !!(us.exists() && us.data().stripeChargesEnabled === true);
+      prevStatus = ls.exists() ? String(ls.data().status || '') : '';
+    } catch (_e) { /* fall back to the cached flag */ }
+    const toAwaiting = !ready && prevStatus === 'expired';
     await updateDoc(doc(db, 'listings', listingId), {
-      status: 'active',
+      ...(toAwaiting ? { status: 'hidden', hiddenReason: 'awaiting_payouts' } : { status: 'active' }),
       expiresAt,
       updatedAt: serverTimestamp(),
     });
-    showToast('Listing renewed for 6 months.');
+    showToast(toAwaiting
+      ? 'Renewed. Finish payout setup to publish it.'
+      : 'Listing renewed for 6 months.');
     loadShopData();
   } catch (e) {
     console.error('renewListing failed:', e);
@@ -10663,7 +10879,8 @@ function renderProfileView(profile, listings, reviews, recentSold) {
     ? `<div class="stripe-connect-banner warn" style="margin-bottom:16px;" role="status">`+
         `<div>`+
           `<strong>Finish payout setup to become a Verified Seller</strong>`+
-          `<span>Your listings are visible, but buyers can't complete a purchase until you connect Stripe — and the gold <strong>Verified Seller</strong> badge buyers look for on a listing is exactly this step, nothing more. About 2 minutes.</span>`+
+          // r422: new listings stay "Almost live" (only you see them) until this is done.
+          `<span>New listings stay private until payouts are set up, then publish automatically. It also earns the gold <strong>Verified Seller</strong> badge buyers look for. About 3 minutes.</span>`+
         `</div>`+
         `<button class="btn-stripe-connect" data-action="stripe-connect" type="button">Get verified</button>`+
       `</div>`
@@ -10741,7 +10958,10 @@ function renderProfileView(profile, listings, reviews, recentSold) {
         const pinIndicator = isPinned ? `<span class="pin-indicator" title="Featured">Featured</span>` : '';
         const expiredBadge = expired ? `<span class="expired-badge">Expired</span>` : '';
         const hiddenCard = l.status === 'hidden';
-        const hiddenBadge = hiddenCard ? `<span class="hidden-badge" title="Paused until payouts are set up">Paused — set up payouts</span>` : '';
+        const awaitingCard = hiddenCard && l.hiddenReason === 'awaiting_payouts';
+        const hiddenBadge = !hiddenCard ? '' : awaitingCard
+          ? `<span class="hidden-badge" title="Saved. Finish payout setup to publish">Almost live</span>`
+          : `<span class="hidden-badge" title="Paused until payouts are set up">Paused — set up payouts</span>`;
         // An expired listing can't be pinned — it isn't purchasable, so
         // featuring it on the profile would advertise a dead link.
         const pinBtn = (isMe && !expired)
@@ -10962,6 +11182,15 @@ function renderProfileView(profile, listings, reviews, recentSold) {
 
     <div class="profile-section">
       <h4>Listings</h4>
+      ${(isMe && active.some(l => l.status === 'hidden' && l.hiddenReason === 'awaiting_payouts'))
+        ? `<div class="stripe-connect-banner cta awaiting-payouts-banner" style="margin-bottom:12px">
+             <div>
+               <strong>Almost live: finish payout setup to publish</strong>
+               <span>Only you can see listings marked Almost live. They publish automatically when payout setup is done.</span>
+             </div>
+             <button class="btn-stripe-connect" data-action="stripe-connect" data-surface="awaiting_storefront" type="button">Finish payout setup</button>
+           </div>`
+        : ''}
       <div class="profile-listings">${listingsHtml}</div>
     </div>
 
@@ -13570,6 +13799,17 @@ function showStripeConnecting(on) {
   el.setAttribute('aria-hidden', on ? 'false' : 'true');
 }
 window.showStripeConnecting = showStripeConnecting;
+// r422: back from Stripe via the browser Back button restores this page from
+// the back/forward cache with the overlay still up and the button disabled.
+window.addEventListener('pageshow', (ev) => {
+  if (!ev.persisted) return;
+  window.__stripeConnectBusy = false;
+  showStripeConnecting(false);
+  document.querySelectorAll('[data-action="stripe-connect"][disabled]').forEach((b) => {
+    b.disabled = false;
+    if (/Connecting to Stripe/.test(b.textContent)) b.textContent = 'Finish payout setup';
+  });
+});
 A['close-seller-age']        = () => {
   const b = document.getElementById('sellerAgeBackdrop');
   if (b) b.classList.remove('open');
@@ -13583,6 +13823,14 @@ A['seller-age-confirm']      = () => {
 document.addEventListener('change', (e) => {
   if (e.target && e.target.id === 'checkoutAge18Checkbox') {
     window.__buyerAge18 = !!e.target.checked;
+    // r421: guest checkout owns its own Pay-button state (checkout-guest.js).
+    if (document.body.classList.contains('guest-checkout')) return;
+    // r421: box shown up front → ticking it loads payment immediately.
+    if (e.target.checked && typeof window.__ageThenMount === 'function') {
+      const go = window.__ageThenMount; window.__ageThenMount = null;
+      go();
+      return;
+    }
     const pb = document.getElementById('payBtn') || document.querySelector('#checkoutBackdrop [data-action="retry-checkout"]');
     if (pb) pb.disabled = !e.target.checked;
   }
@@ -13610,10 +13858,59 @@ A['stripe-connect']          = async (_el, _ev, opts) => {
   // If the Stripe-required gate modal is open, close it so the seller's
   // listing draft is visible underneath when they return from onboarding.
   try { closeStripeRequiredDirect(); } catch (_e) {}
+  // r422: double-tap guard — one link mint at a time.
+  if (window.__stripeConnectBusy) return;
+  // r422: a seller who hasn't confirmed 18+ used to wait out a full
+  // createStripeOnboardingLink round trip (cold preflight ~2 s + ~4 s) just to
+  // be told age-required, then wait again — the "12 s frozen button". Check
+  // the user doc first (one cached read) and show the age dialog straight away.
+  if (!age18) {
+    try {
+      const { getFirestore, doc, getDoc } =
+        await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+      const us = await getDoc(doc(getFirestore(), 'users', window.CURRENT_USER.uid));
+      if (us.exists() && !us.data().sellerAge18At && us.data().isTestAccount !== true) {
+        showSellerAgeDialog();
+        return;
+      }
+    } catch (_e) { /* fall through: the server still enforces it */ }
+  }
+  window.__stripeConnectBusy = true;
+  // r422: the tapped button says what's happening too (overlay aside), and
+  // comes back if anything fails.
+  const _btn = _el && _el.tagName === 'BUTTON' ? _el : null;
+  const _btnLabel = _btn ? _btn.textContent : '';
+  if (_btn) { _btn.disabled = true; _btn.textContent = 'Connecting to Stripe…'; }
+  const _restoreBtn = () => {
+    window.__stripeConnectBusy = false;
+    if (_btn) { _btn.disabled = false; _btn.textContent = _btnLabel; }
+  };
   // r348: visible interstitial instead of a toast — link minting takes 1–3 s
   // and the tap used to look dead. Cleared on any failure; on success the
   // page navigates away under it.
   showStripeConnecting(true);
+  // r422: honest progress if it runs long, and a way out at 15 s so the
+  // screen is never stuck. Cancel stops the redirect when the link arrives.
+  let _cancelled = false;
+  const _slowEl = document.getElementById('stripeConnectingSlow');
+  const _cancelEl = document.getElementById('stripeConnectingCancel');
+  if (_slowEl) _slowEl.textContent = 'Secure payout setup · about 3 minutes';
+  if (_cancelEl) _cancelEl.hidden = true;
+  const _t1 = setTimeout(() => { if (_slowEl) _slowEl.textContent = 'Still connecting. Stripe can take a few seconds.'; }, 6000);
+  const _t2 = setTimeout(() => {
+    if (_slowEl) _slowEl.textContent = 'This is taking longer than usual.';
+    if (_cancelEl) {
+      _cancelEl.hidden = false;
+      _cancelEl.onclick = () => {
+        _cancelled = true;
+        clearTimeout(_t1); clearTimeout(_t2);
+        showStripeConnecting(false);
+        _restoreBtn();
+        showToast('Payout setup cancelled. Tap it again any time.');
+      };
+    }
+  }, 15000);
+  const _stopTimers = () => { clearTimeout(_t1); clearTimeout(_t2); };
   // If the user already has a payouts-enabled Connect account, this
   // click is a CHANGE (not an initial setup) — fire the payout-method-
   // changed security alert so a hijacker rerouting funds gets caught.
@@ -13641,6 +13938,8 @@ A['stripe-connect']          = async (_el, _ev, opts) => {
       url = 'https://teeboxmarket.com/support.html?qa=payouts-standin';
     }
     if (!url) throw new Error('No onboarding URL returned');
+    _stopTimers();
+    if (_cancelled) return;
     window.tbEvent && window.tbEvent('stripe_link_opened', 'payouts');
     if (wasAlreadyEnabled) {
       // Fire-and-forget. Producer lives in
@@ -13675,6 +13974,7 @@ A['stripe-connect']          = async (_el, _ev, opts) => {
         cleared = true;
         document.removeEventListener('visibilitychange', onVis);
         showStripeConnecting(false);
+        _restoreBtn();
         try { renderStripeConnectBanner(); } catch (_e) {}
       };
       const onVis = () => { if (!document.hidden) clear(); };
@@ -13683,7 +13983,10 @@ A['stripe-connect']          = async (_el, _ev, opts) => {
     }
     window.location.href = url;
   } catch (e) {
+    _stopTimers();
     showStripeConnecting(false);
+    _restoreBtn();
+    if (_cancelled) return;
     console.error('stripe-connect failed:', e);
     // Surface the SPECIFIC reason, never a dead end (mirrors the
     // become-a-seller handler). The common rejection is email-not-verified.
@@ -15284,7 +15587,9 @@ A['detail-buy-now']          = () => {
   const pid = currentDetailId;
   // Guest gate. We pass the replay intent so a guest who completes
   // sign-in lands directly back in checkout.
-  if (!window.requireAuth('to buy this listing', () => { closeDetailModalDirect(); openCheckout(pid, qty); })) return;
+  // r421: web guests go straight to guest checkout (openCheckout decides).
+  const guestOk = typeof window.tbGuestCheckoutEligible === 'function' && window.tbGuestCheckoutEligible();
+  if (!guestOk && !window.requireAuth('to buy this listing', () => { closeDetailModalDirect(); openCheckout(pid, qty); })) return;
   closeDetailModalDirect();
   openCheckout(pid, qty);
 };

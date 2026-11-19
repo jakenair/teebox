@@ -136,6 +136,33 @@ const {PLATFORM_FEE_PERCENT, PLATFORM_FEE_PERCENT_PRO} = require("./lib/fees");
 // live in shippoIntegration.js next to the live-rate quote engine so the
 // checkout charge and getShippingQuote can never disagree on a price.
 const {FLAT_SHIPPING_CENTS} = require("./shippoIntegration")._internal;
+// r421 guest checkout: same secret name the shippo callables declare; a
+// second defineSecret of one name is the documented way to share it.
+const SHIPPO_KEY_FOR_GUEST = defineSecret("SHIPPO_API_KEY");
+
+/**
+ * r421 guest shipping price. Flat categories need no address. Live-rate
+ * categories (clubs, bags) are quoted from the guest's complete address with
+ * the same engine updateCheckoutShipping uses; without one → pending.
+ * Errors from the quote engine (HttpsError) become HttpError for onRequest.
+ * @return {Promise<{shippingCents:number, method:string, pending:boolean, carrier?:string}>}
+ */
+async function guestShippingQuote(db, listing, shipTo) {
+  const SI = require("./shippoIntegration")._internal;
+  const cat = String((listing && listing.cat) || "").toLowerCase();
+  const flat = FLAT_SHIPPING_CENTS[cat];
+  if (Number.isFinite(flat)) return {shippingCents: flat, method: "flat", pending: false};
+  const toAddr = SI.normalizeAddress(shipTo);
+  if (!toAddr || !SI.addressIsComplete(toAddr)) return {shippingCents: 0, method: "live", pending: true};
+  try {
+    const q = await SI.quoteForListing(db, listing, toAddr);
+    return {shippingCents: q.shippingCents, method: q.method, pending: false, carrier: q.carrier || ""};
+  } catch (e) {
+    const code = e && e.code;
+    const status = code === "unavailable" ? 503 : 412;
+    throw new HttpError(status, (e && e.message) || "Couldn't get a shipping rate right now.");
+  }
+}
 const PENDING_WINDOW_MS = 15 * 60 * 1000;
 const ALLOWED_ORIGINS = [
   "https://teeboxmarket.com",
@@ -287,7 +314,13 @@ async function checkRateLimit(uid, key, maxPerMinute) {
 // ─────────────────────────────────────────────────────────────
 exports.createPaymentIntent = onRequest(
   {
-    secrets: [stripeSecret, OPS_ALERT_WEBHOOK],
+    // META_CAPI_TOKEN (2026-11-14): server-side InitiateCheckout for web AND
+    // the iOS app — see sendServerInitiateCheckout in metaCapi.js.
+    secrets: [stripeSecret, OPS_ALERT_WEBHOOK,
+      require("./metaCapi")._internal.META_CAPI_TOKEN,
+      // r421 guest checkout: live-rate (clubs/bags) guests are quoted from
+      // the address at create time, so this function needs the Shippo key.
+      SHIPPO_KEY_FOR_GUEST],
     cors: ALLOWED_ORIGINS,
     // Sizing — this is the critical hot path for revenue. Keep one warm
     // instance to eliminate cold-start checkout drop-off at peak.
@@ -304,10 +337,29 @@ exports.createPaymentIntent = onRequest(
     }
 
     const authUser = await getAuthedUser(req);
-    if (!authUser) {
+    // ── r421 guest checkout (web only) ──
+    // No ID token + body.guest === true → a guest buyer identified only by
+    // the email they typed. Every listing/seller money gate below still runs.
+    // A request WITH a valid token is always the signed-in path (unchanged).
+    const guestBody = req.body || {};
+    const isGuest = !authUser && guestBody.guest === true;
+    if (!authUser && !isGuest) {
       return res.status(401).json({error: "Not authenticated"});
     }
+    const G = require("./lib/guestCheckout");
+    let guestEmail = null;
+    if (isGuest) {
+      guestEmail = G.normalizeEmail(guestBody.email);
+      // A price-only quote (sheet open, before the email is typed) needs no
+      // email; a real checkout always does.
+      if (!guestEmail && guestBody.quoteOnly !== true) {
+        return res.status(400).json({error: "Enter a valid email address."});
+      }
+    }
     // ── Ban-evasion: layer 1 (direct ban check) ──
+    // Account bans don't apply to guests (no account); the IP layer below
+    // and the post-charge card-fingerprint check still do.
+    if (!isGuest) {
     // Bare-minimum block: deny a checkout from a user the admin queue
     // has banned (users/{uid}.banned == true). Failing open on a
     // Firestore hiccup here would let a banned user back in, but the
@@ -336,6 +388,7 @@ exports.createPaymentIntent = onRequest(
       return res.status(503).json(
           {error: "Couldn't verify your account right now. Please try again."});
     }
+    } // end signed-in ban check
 
     // ── Ban-evasion: layer 2 (IP cross-reference, pre-charge) ──
     // Capture the caller's IP and ask banEvasion.js whether any prior
@@ -347,6 +400,10 @@ exports.createPaymentIntent = onRequest(
     const callerIp = extractClientIp(req);
     if (callerIp) {
       const ipCheck = await checkFingerprintAgainstBanned({ip: callerIp});
+      if (ipCheck.banned && isGuest) {
+        logger.warn("createPaymentIntent: IP-match ban — guest checkout refused", {matchedUid: ipCheck.matchedUid});
+        return res.status(403).json({error: "Account not eligible for purchases"});
+      }
       if (ipCheck.banned) {
         logger.warn(
             "createPaymentIntent: IP-match ban — " +
@@ -364,12 +421,16 @@ exports.createPaymentIntent = onRequest(
         });
       }
     }
-    if (!authUser.email_verified) {
+    if (!isGuest && !authUser.email_verified) {
       return res.status(412).json({
         error: "Please verify your email before continuing.",
       });
     }
-    const buyerId = authUser.uid;
+    const buyerId = isGuest ? (guestEmail ? G.guestBuyerId(guestEmail) : "guest_quote") : authUser.uid;
+    // Meta/TikTok server events: guests get NO email (founder ruling) — the
+    // synthetic id only. Signed-in buyers are unchanged.
+    const capiUser = isGuest ? {uid: buyerId} : authUser;
+    const quoteOnly = isGuest && guestBody.quoteOnly === true;
 
     // `shippingAware: true` marks a Structure-2 client that renders the
     // shipping line in its order summary. Absent (stale/legacy client) the
@@ -399,7 +460,10 @@ exports.createPaymentIntent = onRequest(
     // Clients from r396 on send ageGate:1. A request WITHOUT it is a shipped
     // iOS build that has no checkbox; while BUYER_AGE_LEGACY_ALLOW is true those
     // pass (logged) so iOS checkout keeps working until the next app build.
-    try {
+    if (isGuest && !quoteOnly && guestBody.age18 !== true) {
+      return res.status(412).json({error: "age-required"});
+    }
+    if (!isGuest) try {
       const ageRef = db.doc(`users/${buyerId}`);
       const ageSnap = await ageRef.get();
       if (!(ageSnap.exists && ageSnap.data().buyerAge18At)) {
@@ -435,6 +499,9 @@ exports.createPaymentIntent = onRequest(
     // pre-transaction read is safe. Offers are always single-unit.
     let offerPriceCents = null;
     let validatedOfferId = null;
+    if (isGuest && offerId != null) {
+      return res.status(400).json({error: "Sign in to pay an accepted offer."});
+    }
     if (offerId != null) {
       if (typeof offerId !== "string" || offerId.length > 128) {
         return res.status(400).json({error: "Invalid offerId"});
@@ -479,7 +546,66 @@ exports.createPaymentIntent = onRequest(
       // many listingIds (scraping pricing, locking inventory in pending,
       // burning Stripe API quota). Fail-open inside checkRateLimit so a
       // Firestore blip doesn't break checkout.
-      const rl = await checkRateLimit(buyerId, "createPaymentIntent", 60);
+      // ── r421 guest gates: rate limits, self-purchase, quote-only ──
+      if (isGuest) {
+        const FV = admin.firestore.FieldValue;
+        const ipKey = "ip:" + (callerIp || "unknown");
+        const checks = quoteOnly ?
+          [[ipKey + ":quote", G.GUEST_LIMITS.ipQuote10m]] :
+          [[ipKey + ":create10m", G.GUEST_LIMITS.ipCreate10m],
+            [ipKey + ":createDay", G.GUEST_LIMITS.ipCreateDay],
+            ["email:" + guestEmail + ":createHour", G.GUEST_LIMITS.emailCreateHour]];
+        for (const [k, rule] of checks) {
+          const r = await G.guestRateLimit(db, FV, k, rule);
+          if (!r.ok) {
+            if (r.retryAfterSec) res.set("Retry-After", String(r.retryAfterSec));
+            logger.warn("createPaymentIntent: guest rate limit", {rule: k.replace(/^(ip|email):[^:]+/, "$1:*")});
+            return res.status(429).json({error: "Too many checkout attempts. Please wait a few minutes and try again."});
+          }
+        }
+        const lPre = await listingRef.get();
+        if (!lPre.exists) return res.status(404).json({error: "Listing not found"});
+        const lp = lPre.data() || {};
+        // Self-purchase: the seller's own sign-in email (any +tag / Gmail dot
+        // variant) can't buy their own listing as a guest.
+        let sellerEmail = null;
+        try {
+          sellerEmail = lp.sellerId ? (await admin.auth().getUser(lp.sellerId)).email : null;
+        } catch (_e) {
+          sellerEmail = null;
+        }
+        if (guestEmail && sellerEmail && G.sameIdentity(sellerEmail, guestEmail)) {
+          return res.status(400).json({error: "You cannot buy your own listing"});
+        }
+        if (quoteOnly) {
+          // Price check for the guest sheet. No hold, no PaymentIntent.
+          // Same availability + seller money gate as a real checkout.
+          const st = lp.status || "active";
+          const pu = lp.pendingUntil && lp.pendingUntil.toMillis ? lp.pendingUntil.toMillis() : 0;
+          const avail = Math.max(1, Number(lp.quantity || 1)) - Math.max(0, Number(lp.quantitySold || 0)) -
+            ((pu > 0 && pu < Date.now()) ? 0 : Math.max(0, Number(lp.quantityReserved || 0)));
+          if (!(st === "active" || (st === "pending" && pu < Date.now()))) {
+            return res.status(409).json({error: `Listing is not available (status: ${st})`});
+          }
+          if (qty > avail) {
+            return res.status(409).json({error: `Only ${Math.max(0, avail)} available right now — please try a smaller quantity.`});
+          }
+          const sSnap = await db.collection("users").doc(String(lp.sellerId || "_")).get();
+          const sd = sSnap.exists ? sSnap.data() : {};
+          if (!sd.stripeAccountId || !sd.stripeChargesEnabled) {
+            return res.status(409).json({error: "This seller hasn't finished setting up payouts yet. " +
+              "Please come back in a bit, or message them via the listing."});
+          }
+          const itemCentsQ = Math.round(Number(lp.ask) * 100) * qty;
+          if (!Number.isFinite(itemCentsQ) || itemCentsQ <= 0) return res.status(500).json({error: "Listing has invalid price"});
+          const ship = await guestShippingQuote(db, lp, guestBody.shipTo);
+          return res.json({quoteOnly: true, itemCents: itemCentsQ, shippingCents: ship.shippingCents,
+            shippingPending: ship.pending, shippingMethod: ship.method,
+            amountCents: itemCentsQ + (ship.pending ? 0 : ship.shippingCents)});
+        }
+      }
+
+      const rl = isGuest ? {ok: true} : await checkRateLimit(buyerId, "createPaymentIntent", 60);
       if (!rl.ok) {
         if (rl.retryAfterSec) {
           res.set("Retry-After", String(rl.retryAfterSec));
@@ -654,7 +780,7 @@ exports.createPaymentIntent = onRequest(
         await opsAlert("warn",
             "createPaymentIntent: checkout on a non-charges-ready seller (list-first)",
             {listingId, sellerId: reservation.sellerId || null,
-              buyerUid: authUser.uid});
+              buyerUid: buyerId, guest: isGuest});
         return res.status(409).json({
           error: "This seller hasn't finished setting up payouts yet. " +
             "Please come back in a bit, or message them via the listing.",
@@ -679,7 +805,26 @@ exports.createPaymentIntent = onRequest(
       let shippingCents = 0;
       let shippingMethod = "legacy";
       let shippingPending = false;
-      if (shippingAware === true) {
+      let guestShip = null;
+      if (isGuest) {
+        // Guests are quoted from their address now (no re-price step): the
+        // PaymentIntent is only created when they tap Pay, after the address
+        // is complete. A live-rate item without a quotable address is refused
+        // before any charge exists (and the hold is rolled back).
+        try {
+          guestShip = await guestShippingQuote(db,
+              {cat: reservation.cat, sellerId: reservation.sellerId}, guestBody.shipTo);
+        } catch (qErr) {
+          await rollbackReservation();
+          throw qErr;
+        }
+        if (guestShip.pending) {
+          await rollbackReservation();
+          return res.status(400).json({error: "Enter your full shipping address to get the shipping price."});
+        }
+        shippingCents = guestShip.shippingCents;
+        shippingMethod = guestShip.method;
+      } else if (shippingAware === true) {
         const flatCents = FLAT_SHIPPING_CENTS[listingCat];
         if (Number.isFinite(flatCents)) {
           shippingCents = flatCents;
@@ -696,7 +841,7 @@ exports.createPaymentIntent = onRequest(
         await opsAlert("warn",
             "createPaymentIntent: legacy shipping-unaware checkout — " +
             "item-only charge, platform absorbs this order's label",
-            {listingId, buyerUid: authUser.uid});
+            {listingId, buyerUid: buyerId});
       }
       const totalAmountCents = reservation.priceCents + shippingCents;
 
@@ -727,7 +872,12 @@ exports.createPaymentIntent = onRequest(
           {
             amount: totalAmountCents,
             currency: "usd",
-            automatic_payment_methods: {enabled: true},
+            // Guests pay through a deferred-intent Payment Element created
+            // with paymentMethodTypes card+link (wallets ride on card), so
+            // the PI must list the same types. Signed-in: unchanged.
+            ...(isGuest ?
+              {payment_method_types: ["card", "link"]} :
+              {automatic_payment_methods: {enabled: true}}),
             payment_method_options: {
               card: {request_three_d_secure: "automatic"},
             },
@@ -737,7 +887,7 @@ exports.createPaymentIntent = onRequest(
             // payment record even if the Resend "order confirmed" email
             // fails. authUser is email-verified by this point (see the
             // email_verified gate above), so .email is present + trusted.
-            receipt_email: authUser.email,
+            receipt_email: isGuest ? guestEmail : authUser.email,
             // ── Connect bits ──
             // Fee + shipping both stay with the platform: the destination
             // transfer to the seller = amount − application_fee =
@@ -770,6 +920,11 @@ exports.createPaymentIntent = onRequest(
               // Offer-priced checkout: carry the offer id so the webhook
               // can stamp it fulfilled and block a second use.
               ...(validatedOfferId ? {offerId: validatedOfferId} : {}),
+              // r421 guest checkout: the webhook stores buyerEmail on the
+              // order (guest emails + claim link). Never sent to Meta.
+              ...(isGuest ? {guest: "1", buyerEmail: guestEmail, age18: "1",
+                ...(guestShip && guestShip.carrier ? {shippingCarrier: guestShip.carrier} : {}),
+              } : {}),
               // r294: Meta CAPI match keys (see above).
               ...require("./lib/capiCarry").capiMetadata(capi),
             },
@@ -785,7 +940,18 @@ exports.createPaymentIntent = onRequest(
         throw stripeErr;
       }
 
+      // Meta InitiateCheckout, server leg (metaCapi.sendServerInitiateCheckout).
+      // Runs alongside the listing update and is capped at 1.5s so a slow
+      // Meta never delays checkout; it never throws.
+      const icSend = require("./metaCapi")._internal.sendServerInitiateCheckout({
+        authUser: capiUser, capi, paymentIntent, listingId,
+        itemCents: reservation.priceCents, quantity: reservation.qty,
+      });
       await listingRef.update({pendingPaymentIntentId: paymentIntent.id});
+      const icStatus = await Promise.race([
+        icSend, new Promise((r) => setTimeout(() => r("timeout"), 1500)),
+      ]);
+      if (icStatus !== "sent") logger.info("createPaymentIntent: InitiateCheckout " + icStatus);
 
       // Capture the pre-charge fraud signal (IP only — the card
       // fingerprint isn't available until the charge actually settles).
@@ -1217,9 +1383,24 @@ async function syncConnectAccountStatus(account) {
     stripeRequirementsCount: ((account.requirements || {}).currently_due || []).length,
     stripeAccountUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
+  const wasChargesEnabled = (userDoc.data() || {}).stripeChargesEnabled === true;
   await userDoc.ref.update(update);
   logger.info(`Synced Connect status for ${userDoc.id}: ` +
     `charges=${update.stripeChargesEnabled}, payouts=${update.stripePayoutsEnabled}`);
+  // r422 "list now, publish after payouts": the webhook is the path that
+  // fires even when the seller never comes back to the app, so publish their
+  // waiting listings (and relist 7-day-paused ones), stop payout reminders,
+  // tell them it's live, and notify waiting buyers. Same helper the
+  // getStripeAccountStatus callable uses; idempotent. Never fails the
+  // webhook ack. No onUpdate trigger (#34).
+  if (update.stripeChargesEnabled && !wasChargesEnabled) {
+    try {
+      const r = await require("./lib/listFirstCore").onSellerChargesReady(userDoc.id);
+      logger.info(`account.updated → onSellerChargesReady ${userDoc.id}`, r);
+    } catch (e) {
+      logger.warn(`onSellerChargesReady (webhook) failed for ${userDoc.id}`, e && e.message);
+    }
+  }
 }
 
 async function handleDisputeOpened(dispute) {
@@ -1588,7 +1769,12 @@ async function handlePaymentSucceeded(pi, stripeClient) {
     shippingMethod,
     shippingPending,
     offerId,
+    guest,
+    buyerEmail: guestBuyerEmail,
   } = pi.metadata || {};
+  // r421 guest checkout: buyer has no account yet; buyerId is guest_<hash>.
+  const isGuestOrder = guest === "1" &&
+    require("./lib/guestCheckout").isGuestBuyerId(buyerId || "");
   const orderQty = Math.max(1, parseInt(quantity || "1", 10));
   // Structure 2: pi.amount = item + shipping. Item-only value drives the
   // sale rollups (priceHistory, GMV) so shipping never inflates them.
@@ -1677,6 +1863,13 @@ async function handlePaymentSucceeded(pi, stripeClient) {
       // column always rendered "—". (Launch blocker fix.)
       shipping: pi.shipping || null,
       receiptEmail: pi.receipt_email || null,
+      // r421: guests — the address every order email goes to until the
+      // claim link moves the order onto a real account.
+      ...(isGuestOrder ? {
+        guestCheckout: true,
+        buyerEmail: String(guestBuyerEmail || pi.receipt_email || "").toLowerCase() || null,
+        buyerAge18: true,
+      } : {}),
       // Meta CAPI (2026-10-29): Stripe mode of the PaymentIntent. The live
       // webhook secret already rejects test-mode events, but the Purchase
       // trigger refuses anything not explicitly live as a second lock.
@@ -2482,6 +2675,120 @@ async function _verifyAppleIdToken(idToken, rawNonce) {
 // _findOrCreateUser REMOVED 2026-10-26 — replaced by lib/accountLinking.resolveFederatedSignIn
 // (one person = one account: needs-link / relay-choice / link intents; see the lib header).
 
+// ─────────────────────────────────────────────────────────────
+// claimGuestOrder (r421 guest checkout)
+//   The one-time link in a guest's order-confirmation email lands on
+//   /?claim=<token>. Tapping it is the proof that the guest controls the
+//   inbox, so ONLY here do we attach guest orders to an account:
+//     - no account for that email → create one (email verified: the link
+//       just proved it), attach, sign in.
+//     - account exists → attach to it and sign in as it. Never before the
+//       tap, never on the strength of a matching email alone.
+//   Single-use (transaction). Expired/used links still attach when the
+//   caller is ALREADY signed in with a verified account on that same email.
+//   Returns a custom token so the web client can signInWithCustomToken.
+// ─────────────────────────────────────────────────────────────
+exports.claimGuestOrder = onCall(
+    {...USER_CALLABLE},
+    async (request) => {
+      const G = require("./lib/guestCheckout");
+      const db = admin.firestore();
+      const ip = extractClientIp(request.rawRequest || {}) || "unknown";
+      const rl = await G.guestRateLimit(db, admin.firestore.FieldValue,
+          "ip:" + ip + ":claim", G.GUEST_LIMITS.ipClaim10m);
+      if (!rl.ok) throw new HttpsError("resource-exhausted", "Too many attempts. Try again in a few minutes.");
+      const docId = G.claimDocId(request.data && request.data.token);
+      if (!docId) throw new HttpsError("invalid-argument", "This link isn't valid.");
+      const ref = db.collection("guestClaims").doc(docId);
+
+      // Single-use: mark used inside a transaction before doing anything.
+      const claim = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const d = snap.exists ? snap.data() : null;
+        const dec = G.claimDecision(d);
+        if (dec.ok) tx.update(ref, {usedAt: admin.firestore.FieldValue.serverTimestamp()});
+        return {d, dec};
+      });
+      const d = claim.d;
+      if (!claim.dec.ok) {
+        // Used/expired link: still fine for someone already signed in with a
+        // VERIFIED account on that exact email (idempotent re-attach).
+        const au = request.auth && request.auth.token;
+        const sameSignedIn = d && au && au.email_verified === true &&
+          G.normalizeEmail(au.email) === G.normalizeEmail(d.email);
+        if (!sameSignedIn) {
+          const msg = claim.dec.code === "not-found" || claim.dec.code === "invalid" ?
+            "This link isn't valid." :
+            "This link has already been used or has expired. Sign in with the email you checked out with to see your order.";
+          throw new HttpsError("failed-precondition", msg, {code: claim.dec.code});
+        }
+      }
+      const email = G.normalizeEmail(d.email);
+      const guestId = d.guestBuyerId;
+
+      // Find or create the account for this (now proven) email.
+      let user = null;
+      let isNewAccount = false;
+      try {
+        user = await admin.auth().getUserByEmail(email);
+      } catch (e) {
+        if (!(e && e.code === "auth/user-not-found")) throw e;
+      }
+      const firstOrder = d.orderId ? await db.collection("orders").doc(String(d.orderId)).get() : null;
+      const shipName = firstOrder && firstOrder.exists && firstOrder.data().shipping && firstOrder.data().shipping.name;
+      if (!user) {
+        user = await admin.auth().createUser({
+          email, emailVerified: true,
+          ...(shipName ? {displayName: String(shipName).slice(0, 60)} : {}),
+        });
+        isNewAccount = true;
+      } else {
+        if (user.disabled) {
+          throw new HttpsError("failed-precondition", "This account is disabled. Contact support@teeboxmarket.com.");
+        }
+        if (!user.emailVerified) await admin.auth().updateUser(user.uid, {emailVerified: true});
+      }
+      const uid = user.uid;
+
+      // Attach every guest order placed with this email (the link proves the
+      // inbox, and every one of them was confirmed to that inbox).
+      const os = await db.collection("orders").where("buyerId", "==", guestId).get();
+      const orderIds = [];
+      let age18 = false;
+      const batch = db.batch();
+      os.docs.forEach((o) => {
+        orderIds.push(o.id);
+        if (o.data().buyerAge18) age18 = true;
+        batch.update(o.ref, {
+          buyerId: uid,
+          claimedAt: admin.firestore.FieldValue.serverTimestamp(),
+          claimedFromGuestId: guestId,
+        });
+      });
+      batch.set(db.doc(`users/${uid}`), {
+        ...(age18 ? {buyerAge18At: admin.firestore.FieldValue.serverTimestamp()} : {}),
+        guestClaimedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, {merge: true});
+      batch.set(ref, {claimedUid: uid, claimedOrderIds: orderIds}, {merge: true});
+      await batch.commit();
+
+      // A ban the card-fingerprint check put on the guest id follows the person.
+      try {
+        const gSnap = await db.doc(`users/${guestId}`).get();
+        if (gSnap.exists && gSnap.data().banned === true) {
+          await flagUserBanned({uid, reason: "guest-claim-inherits-ban", matchedUid: guestId, matchedField: "guestBuyerId"});
+        }
+      } catch (e) {
+        logger.warn("claimGuestOrder: ban carry-over check failed", e.message || e);
+      }
+
+      logger.info("claimGuestOrder: attached", {orders: orderIds.length, isNewAccount});
+      const already = request.auth && request.auth.uid === uid;
+      const customToken = already ? null : await admin.auth().createCustomToken(uid);
+      return {ok: true, orderIds, isNewAccount, customToken};
+    },
+);
+
 exports.exchangeIdTokenForCustomToken = onCall(
     {...USER_CALLABLE},
     async (request) => {
@@ -2791,6 +3098,37 @@ exports.incrementListingView = onCall(
     throw new HttpsError("internal", "Could not record listing view");
   }
 });
+
+// ─────────────────────────────────────────────────────────────
+// recordListingView (callable, r421) — supersedes incrementListingView
+//   for the web client. Guests count (anonymous session id), sellers'
+//   own views don't, 24h dedupe per viewer per listing, per-IP limits.
+//   Also keeps the rolling viewDays map behind the eye / Trending
+//   badges. App Check is NOT required (token minting is failing).
+//   Logic + limits: functions/lib/listingViews.js. Never throws to the
+//   client for an uncounted view; it is best-effort analytics.
+// ─────────────────────────────────────────────────────────────
+exports.recordListingView = onCall(
+    {...USER_CALLABLE, concurrency: 200, timeoutSeconds: 15},
+    async (request) => {
+      const data = request.data || {};
+      const uid = request.auth ? request.auth.uid : null;
+      let ip = null;
+      try { ip = extractClientIp(request.rawRequest); } catch (_e) { ip = null; }
+      try {
+        return await require("./lib/listingViews").recordView({
+          db: admin.firestore(),
+          FieldValue: admin.firestore.FieldValue,
+          listingId: data.listingId,
+          uid,
+          anonId: uid ? null : data.anonId,
+          ip,
+        });
+      } catch (err) {
+        logger.error("recordListingView error", err);
+        return {counted: false, reason: "error"};
+      }
+    });
 
 // ─────────────────────────────────────────────────────────────
 // incrementListingMessage (Firestore trigger)
@@ -5486,7 +5824,11 @@ function toE164US(raw) {
 }
 
 exports.getStripeAccountStatus = onCall(
-  {secrets: [stripeSecret], ...USER_CALLABLE},
+  // r422: RESEND_KEY so the publish path below (onSellerChargesReady) can
+  // email "your listing is live" + waiting buyers when this callable wins the
+  // race with the account.updated webhook. deploy-fn.sh keeps existing
+  // secrets: add it on the Run service with --update-secrets at deploy.
+  {secrets: [stripeSecret, RESEND_KEY], ...USER_CALLABLE},
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign in required.");
@@ -6392,7 +6734,10 @@ async function deleteRemovedListingPhotos(beforeUrls, afterUrls, expectedListing
       .map((u) => String(u))
       .filter((u) => !after.has(u));
   if (removed.length === 0) return;
-  const bucket = admin.storage().bucket();
+  // Named explicitly: callables deployed via the gcloud lane have no default
+  // storageBucket in FIREBASE_CONFIG, so bucket() with no name throws.
+  // Same bucket optimizeListingPhoto writes listing photos into.
+  const bucket = admin.storage().bucket("teebox-market.firebasestorage.app");
   await Promise.allSettled(removed.map(async (url) => {
     const path = storagePathFromDownloadUrl(url);
     if (!path) return;
@@ -6401,21 +6746,39 @@ async function deleteRemovedListingPhotos(beforeUrls, afterUrls, expectedListing
     // crafted URL can't GC another listing's photos.
     const seg = path.split("/");
     if (seg.length < 4 || seg[2] !== String(expectedListingId)) return;
-    try {
-      await bucket.file(path).delete({ignoreNotFound: true});
-    } catch (e) {
-      logger.warn("moderation: removed-photo delete failed", {path, err: e && e.message});
+    // The original plus its WebP derivatives (lib/listingPhotoVariants.js
+    // writes `${objName}_${size}.webp`).
+    for (const p of [path, `${path}_w400.webp`, `${path}_w800.webp`, `${path}_w1200.webp`]) {
+      try {
+        await bucket.file(p).delete({ignoreNotFound: true});
+      } catch (e) {
+        logger.warn("listing photo GC: delete failed", {path: p, err: e && e.message});
+      }
     }
   }));
+  logger.info("listing photo GC: removed photos deleted", {listingId: expectedListingId, count: removed.length});
 }
 
-// Editable fields a seller-side listing edit may persist. Mirrors the
-// `updateListing` callable write set and the firestore.rules
-// isValidListingUpdate whitelist — keep all three in sync.
-const LISTING_EDITABLE_FIELDS = [
-  "title", "brand", "cat", "ask", "bid", "condition", "desc",
-  "photos", "quantity", "requiresAuth", "authReviewState",
-];
+// photoVariants is keyed by photo INDEX. When an edit removes or reorders
+// photos, re-key each surviving photo's variants to its new index (matched by
+// storage object path, not position) so cards never show a removed photo or a
+// deleted variant. Variants for a photo that has none yet are left for
+// optimizeListingPhoto to fill.
+function rekeyPhotoVariants(prevVariants, nextPhotos) {
+  const byPath = new Map();
+  for (const v of Object.values(prevVariants || {})) {
+    const any = v && (v.w400 || v.w800 || v.w1200);
+    const vp = any ? storagePathFromDownloadUrl(String(any)) : null;
+    if (vp) byPath.set(vp.replace(/_w(400|800|1200)\.webp$/, ""), v);
+  }
+  const out = {};
+  (nextPhotos || []).forEach((u, j) => {
+    const p = storagePathFromDownloadUrl(String(u));
+    if (p && byPath.has(p)) out[String(j)] = byPath.get(p);
+  });
+  return out;
+}
+
 
 // Listing statuses where a seller edit is FORBIDDEN. A listing that is
 // reserved by a buyer (`pending`) or sold/in-fulfillment must not have
@@ -6444,231 +6807,16 @@ function lockedReasonForStatus(status) {
   }
 }
 
-// ── moderateListingOnUpdate ─────────────────────────────────────────
-// Fires on listings/{id} UPDATE. Two responsibilities:
-//
-//   1. Content moderation. Scans the same freeform fields as
-//      moderateListingOnCreate. If a CHANGED field now violates, we
-//      REVERT every editable field to its change.before value (rather
-//      than deleting the doc, as the create path does). Rationale: an
-//      edit has a known-good prior state — the listing already passed
-//      create-moderation — so destroying it would punish the seller
-//      for a bad edit by nuking a previously-clean listing plus any
-//      buyer bids/conversations bound to it. This mirrors how
-//      moderateProfileOnWrite reverts/clears the offending field
-//      instead of deleting the profile doc. We revert the WHOLE
-//      editable set (not just the offending field) so a multi-field
-//      edit can't half-apply. A `moderationLog` row with
-//      action:"edit_blocked" is written (schema-compatible with
-//      scanContent's own audit rows + the create path).
-//
-//   2. Storage GC. Diffs change.before.photos vs the FINAL committed
-//      photos (post-revert if we reverted, else change.after) and
-//      deletes any orphaned objects from Storage so removed photos
-//      don't leak storage cost.
-exports.moderateListingOnUpdate = onDocumentUpdated(
-    {document: "listings/{listingId}", ...LIGHT_TRIGGER},
-    async (event) => {
-      const beforeSnap = event && event.data && event.data.before;
-      const afterSnap = event && event.data && event.data.after;
-
-      // Fail CLOSED on malformed events. The May 2026 regression was
-      // discovered because a gen2 runtime change started delivering
-      // CloudEvents to the onChangedOperation wrapper as raw Buffers
-      // (event.data falsy), making this handler early-exit silently
-      // on every edit. A silent early-exit looks identical to "no
-      // moderation needed" — that's how content-safety holes hide.
-      // Now: log loudly + write a trigger_malfunction audit row so a
-      // human notices BEFORE buyers see prohibited content. Without
-      // before/after we can't revert (no listingId), but we can ALERT.
-      if (!beforeSnap || !afterSnap) {
-        logger.error(
-            "moderateListingOnUpdate: malformed event — cannot extract before/after",
-            {
-              hasEvent: !!event,
-              hasEventData: !!(event && event.data),
-              hasBefore: !!beforeSnap,
-              hasAfter: !!afterSnap,
-              eventKeys: event ? Object.keys(event).slice(0, 30) : null,
-              eventParams: event && event.params,
-            });
-        try {
-          await admin.firestore().collection("moderationLog").add({
-            uid: null,
-            contentType: "listing",
-            category: null,
-            redactedExcerpt: null,
-            originatingIp: null,
-            action: "trigger_malfunction",
-            listingId: null,
-            timestamp: admin.firestore.FieldValue.serverTimestamp(),
-            notes: "moderateListingOnUpdate received an event with no " +
-              "before/after snapshots. Runtime/framework regression " +
-              "suspected. Edit-time moderation is currently bypassed for " +
-              "any direct-write that slips past firestore.rules. " +
-              "Investigate immediately.",
-          });
-        } catch (e) {
-          logger.error(
-              "moderateListingOnUpdate: also failed to write " +
-              "trigger_malfunction audit row", e);
-        }
-        return;
-      }
-      const before = beforeSnap.data() || {};
-      const after = afterSnap.data() || {};
-      const listingId = event.params.listingId;
-      const sellerId = after.sellerId || before.sellerId || null;
-
-      // Final photo set as it stands after this write. Updated to the
-      // reverted set below if we revert, so Storage GC always diffs
-      // against what actually persists.
-      let finalPhotos = after.photos;
-      let reverted = false;
-      let revertFailed = false;
-
-      try {
-        // Only scan fields that actually CHANGED — an unchanged field
-        // already passed its create-time (or a prior edit's) scan, and
-        // re-scanning it on an unrelated counter bump (views/watchers)
-        // would be wasted work. Mirrors moderateProfileOnWrite's
-        // "skip fields that didn't change" optimization.
-        const SCAN_FIELDS = ["title", "brand", "desc", "cat", "condition"];
-        const changed = {};
-        for (const f of SCAN_FIELDS) {
-          if (after[f] !== before[f]) changed[f] = after[f];
-        }
-        if (Object.keys(changed).length > 0) {
-          const result = await scanFields(
-              changed, "listing", sellerId, null);
-          if (!result.clean) {
-            logger.warn(
-                "moderation: reverting listing edit (content violation)",
-                {listingId, sellerId, category: result.category});
-            // Revert every editable field to its before value. Use
-            // delete() sentinel for fields that didn't exist before so
-            // we don't leave a stray empty value behind.
-            const revert = {};
-            for (const f of LISTING_EDITABLE_FIELDS) {
-              if (Object.prototype.hasOwnProperty.call(before, f)) {
-                revert[f] = before[f];
-              } else if (Object.prototype.hasOwnProperty.call(after, f)) {
-                revert[f] = admin.firestore.FieldValue.delete();
-              }
-            }
-            revert.updatedAt =
-              admin.firestore.FieldValue.serverTimestamp();
-            // 3-attempt retry with exponential backoff (500ms, 1000ms,
-            // skipped on final attempt). Worst-case unguarded backoff
-            // would be ~3s (500+1000+1500); the if (attempt < 2) guard
-            // drops the trailing 1500ms so we return faster on terminal
-            // failure. retry: true is NOT set on the trigger config —
-            // we don't want Cloud Functions auto-retrying scan/GC
-            // failures, only the revert write.
-            let revertErr = null;
-            for (let attempt = 0; attempt < 3; attempt++) {
-              try {
-                await afterSnap.ref.update(revert);
-                reverted = true;
-                finalPhotos = before.photos;
-                revertErr = null;
-                break;
-              } catch (e) {
-                revertErr = e;
-                if (attempt < 2) {
-                  await new Promise((r) =>
-                    setTimeout(r, 500 * (attempt + 1)));
-                }
-              }
-            }
-
-            if (reverted) {
-              // Audit row. scanContent already wrote a redacted-excerpt
-              // row for the matched field; this second row is the
-              // edit-path action marker the spec requires. Schema
-              // mirrors contentFilter.writeAuditLog (uid/contentType/
-              // category/redactedExcerpt/originatingIp/timestamp) plus
-              // `action`.
-              try {
-                await admin.firestore().collection("moderationLog").add({
-                  uid: sellerId || null,
-                  contentType: "listing",
-                  category: result.category,
-                  redactedExcerpt: result.redactedExcerpt || null,
-                  originatingIp: null,
-                  action: "edit_blocked",
-                  listingId,
-                  timestamp:
-                    admin.firestore.FieldValue.serverTimestamp(),
-                });
-              } catch (e) {
-                logger.warn(
-                    "moderation: edit_blocked audit write failed");
-              }
-              // Storage GC for orphaned uploads from the failed edit:
-              // the revert restored before.photos, so any photo the
-              // seller had just uploaded (in after.photos but not
-              // before.photos) is now orphaned. Diff after.photos vs
-              // the persisted before.photos to delete them.
-              try {
-                await deleteRemovedListingPhotos(
-                    after.photos, finalPhotos, listingId);
-              } catch (e) {
-                logger.warn(
-                    "moderation: listing photo GC failed");
-              }
-            } else {
-              // Revert exhausted retries. Listing currently holds the
-              // violating content. Write a truthful audit row
-              // (action: "revert_failed") so the listing surfaces in
-              // the moderation queue for manual handling rather than
-              // existing only in logger.error. Skip Storage GC — we
-              // don't know which photos are now orphaned vs valid.
-              revertFailed = true;
-              logger.error(
-                  "moderation: listing revert failed after 3 attempts",
-                  {listingId, sellerId,
-                    err: revertErr && revertErr.message});
-              try {
-                await admin.firestore().collection("moderationLog").add({
-                  uid: sellerId || null,
-                  contentType: "listing",
-                  category: result.category,
-                  redactedExcerpt: result.redactedExcerpt || null,
-                  originatingIp: null,
-                  action: "revert_failed",
-                  listingId,
-                  timestamp:
-                    admin.firestore.FieldValue.serverTimestamp(),
-                });
-              } catch (e) {
-                logger.warn(
-                    "moderation: revert_failed audit write failed");
-              }
-            }
-          }
-        }
-      } catch (e) {
-        logger.error("moderateListingOnUpdate moderation error", e);
-      }
-
-      // Clean-edit Storage GC: delete objects the seller removed
-      // (in before.photos but not in after.photos == finalPhotos).
-      // Skipped on both violation paths — revert-success branch
-      // already GC'd orphans; revert-failure branch intentionally
-      // leaves Storage alone since Firestore state is unreliable.
-      // The revert write itself re-triggers this function, but on that
-      // pass before==after for photos so the diff is empty — no loop.
-      if (!reverted && !revertFailed) {
-        try {
-          await deleteRemovedListingPhotos(
-              before.photos, finalPhotos, listingId);
-        } catch (e) {
-          logger.warn("moderation: listing photo GC failed");
-        }
-      }
-    },
-);
+// ── moderateListingOnUpdate: DELETED 2026-11-19 (founder OK) ─────────
+// The gen2 onUpdate trigger had received malformed events (no before/after)
+// since the May 2026 runtime change, so it never moderated anything; it only
+// logged errors and wrote "trigger_malfunction" rows (2,980, exported to
+// ~/Desktop/teebox-private before removal). Its two duties now live in:
+//   • content moderation: updateListing's synchronous scanFields pre-write
+//     gate + firestore.rules limiting direct writes to operational fields;
+//   • removed-photo Storage GC: updateListing (deleteRemovedListingPhotos,
+//     with photoVariants re-keyed by rekeyPhotoVariants).
+// No onUpdate triggers (#34).
 
 // ─────────────────────────────────────────────────────────────
 // updateListing (callable) — the canonical seller listing-EDIT path.
@@ -6680,7 +6828,7 @@ exports.moderateListingOnUpdate = onDocumentUpdated(
 //     authoritative doc inside the function.
 //   • Server-side content pre-scan rejects a profane edit
 //     synchronously (HttpsError) so the seller gets immediate
-//     feedback; the moderateListingOnUpdate trigger is the async
+//     feedback (the old moderateListingOnUpdate async backstop was deleted 2026-11-19)
 //     backstop for anything that slips the pre-check.
 //   • createdAt / sellerId / id / status / server-owned counters are
 //     never accepted from the client here.
@@ -6904,6 +7052,14 @@ exports.updateListing = onCall(USER_CALLABLE, async (request) => {
     requiresAuth: isHighValue,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
+  // 2026-11-19: photo bookkeeping moved here from the (deleted)
+  // moderateListingOnUpdate trigger. Only when the photo list changed.
+  const prevPhotos = Array.isArray(cur.photos) ? cur.photos.map(String) : [];
+  const photosChanged = prevPhotos.length !== photos.length ||
+    prevPhotos.some((u, i) => u !== String(photos[i]));
+  if (photosChanged && cur.photoVariants && typeof cur.photoVariants === "object") {
+    update.photoVariants = rekeyPhotoVariants(cur.photoVariants, photos);
+  }
   // Edit-scan degraded (a moderation layer failed open): allow the edit
   // but flag it for human review rather than silently trusting it.
   if (scanDegraded) {
@@ -6927,6 +7083,15 @@ exports.updateListing = onCall(USER_CALLABLE, async (request) => {
   } catch (e) {
     logger.error("updateListing write failed", e);
     throw new HttpsError("internal", "Could not save your changes.");
+  }
+  // Storage GC for photos the seller removed (after the write, best-effort;
+  // never fails the edit).
+  if (photosChanged) {
+    try {
+      await deleteRemovedListingPhotos(prevPhotos, photos, listingId);
+    } catch (e) {
+      logger.warn("updateListing: photo GC failed", {listingId, err: e && e.message});
+    }
   }
   if (scanDegraded) {
     logger.error(
@@ -8225,6 +8390,8 @@ Object.assign(exports, require("./metaFeed"));
 Object.assign(exports, require("./listingFailures"));
 // 2026-11-17: AI price estimate stamped on new listings (For You overpriced rule).
 exports.stampListingPriceEstimate = require("./priceEstimate").stampListingPriceEstimate;
+// One-shot pre-send recheck for the 2026-11-16 still-available email (see file).
+Object.assign(exports, require("./stillAvailableRecheck"));
 
 // Avatar w96/w256 WebP derivatives. Additive only — no moderation, no purge,
 // never rewrites the original. See the header of avatarVariants.js.
