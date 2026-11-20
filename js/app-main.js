@@ -535,6 +535,13 @@ function applyFilters(list) {
         return bt - at;
       });
   }
+  // r425: listings that arrived on the last pull-to-refresh go first (they
+  // carry the existing "New" badge). Stable: everything else keeps its order.
+  const pins = window.__feedPinTop;
+  if (pins && pins.size) {
+    const top = out.filter(p => pins.has(String(p.id)));
+    if (top.length) out = top.concat(out.filter(p => !pins.has(String(p.id))));
+  }
   return out;
 }
 
@@ -1806,6 +1813,7 @@ async function openDetailModal(id) {
   // "More like this" row — same category, current listing excluded, max 6.
   renderMoreLikeThis(p);
   document.getElementById('detailBackdrop').classList.add('open');
+  if (window.tbDetailStickyBar) window.tbDetailStickyBar.attach();
   // r156: single choke point for detail-overlay history — every entry route
   // (card tap, search, deep link, chat listing card) lands here. The URL
   // reflects the open listing so copy-address-bar IS a share link; Back
@@ -1865,6 +1873,53 @@ function renderMoreLikeThis(currentListing) {
     row.appendChild(btn);
   });
 }
+
+// r424: compact sticky buy bar on the listing sheet (phones; CSS hides it
+// above 720px). One bar, fixed height, never grows. It mirrors the inline
+// Buy Now (label, disabled, hidden) and tapping it taps that button, so the
+// auth / 18+ / payout-ready / sold-pending logic lives in one place. Shown
+// only while the inline Buy Now is scrolled out of view AND buyable.
+window.tbDetailStickyBar = (function () {
+  let io = null, mo = null, inlineVisible = true;
+  const $ = (id) => document.getElementById(id);
+  function buyable(btn) {
+    return !!btn && !btn.disabled && btn.style.display !== 'none' && btn.offsetParent !== null;
+  }
+  function sync() {
+    const bar = $('detailStickyBar'), btn = $('detailBuyNowBtn'), sb = $('detailStickyBuyBtn'), pr = $('detailStickyPrice');
+    if (!bar || !btn || !sb) return;
+    sb.textContent = btn.textContent;
+    if (pr) { const a = $('detailAsk'); pr.textContent = a ? a.textContent : ''; }
+    const on = !inlineVisible && buyable(btn) && $('detailBackdrop').classList.contains('open');
+    bar.classList.toggle('is-on', on);
+    bar.setAttribute('aria-hidden', on ? 'false' : 'true');
+    sb.tabIndex = on ? 0 : -1;
+  }
+  function attach() {
+    const btn = $('detailBuyNowBtn'), root = document.querySelector('#detailBackdrop .detail-modal');
+    if (!btn || !root) return;
+    inlineVisible = true; // fresh open starts at the top; IO corrects on its first callback
+    if (!io && 'IntersectionObserver' in window) {
+      io = new IntersectionObserver((ents) => {
+        ents.forEach((e) => { inlineVisible = e.isIntersecting; });
+        sync();
+      }, { root, threshold: 0 });
+      io.observe(btn);
+    }
+    if (!mo) {
+      mo = new MutationObserver(sync);
+      mo.observe(btn, { attributes: true, attributeFilter: ['disabled', 'style', 'class'], childList: true, characterData: true, subtree: true });
+      const a = $('detailAsk'); if (a) mo.observe(a, { childList: true, characterData: true, subtree: true });
+    }
+    sync();
+  }
+  return { attach, sync };
+})();
+window.__actions = window.__actions || {};
+window.__actions['detail-sticky-buy'] = function () {
+  const btn = document.getElementById('detailBuyNowBtn');
+  if (btn && !btn.disabled) btn.click();
+};
 
 // Legacy no-op kept for backwards compatibility — old gallery exposed
 // setMainPhoto on window; the new IG-style swiper handles its own state.
@@ -1961,8 +2016,16 @@ window.buildIgSwiper = function(container, urls, alt) {
     currentIdx = Math.max(0, Math.min(urls.length - 1, i));
     thumbs.forEach((t, ti) => t.classList.toggle('active', ti === currentIdx));
     // Keep the active thumb in view when the strip scrolls (10-photo case).
+    // r424: scroll ONLY the thumb strip, horizontally. scrollIntoView also
+    // scrolled every ancestor, so a photo swipe followed by a quick vertical
+    // scroll yanked the listing sheet back up to the photos ("snapped to top").
     const at = thumbs[currentIdx];
-    if (at && at.scrollIntoView) { try { at.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); } catch (_e) {} }
+    if (at && thumbsWrap.scrollWidth > thumbsWrap.clientWidth) {
+      const left = thumbsWrap.scrollLeft, w = thumbsWrap.clientWidth;
+      const a = at.offsetLeft - thumbsWrap.offsetLeft, b = a + at.offsetWidth;
+      const to = a < left ? a : (b > left + w ? b - w : null);
+      if (to != null) { try { thumbsWrap.scrollTo({ left: to, behavior: 'smooth' }); } catch (_e) { thumbsWrap.scrollLeft = to; } }
+    }
     if (prevBtn) prevBtn.disabled = currentIdx === 0;
     if (nextBtn) nextBtn.disabled = currentIdx === urls.length - 1;
     container._igIdx = currentIdx;
@@ -8584,96 +8647,11 @@ window.__ambient = (function () {
   };
 })();
 
-// 3. Install banner: capture beforeinstallprompt and surface our own
-//    button. Hide if already installed (display-mode: standalone) OR
-//    the user already dismissed in this session.
-let __deferredPrompt = null;
-const __installBanner  = document.getElementById('installBanner');
-const __installBtn     = document.getElementById('installBtn');
-const __installDismiss = document.getElementById('installDismiss');
-
-function isStandalone() {
-  return window.matchMedia('(display-mode: standalone)').matches
-      || window.navigator.standalone === true; // iOS
-}
-
-// Use localStorage so dismissal persists across sessions (sessionStorage cleared
-// on tab close, so the banner came back every visit — annoying when user already
-// said no). Re-prompt only if user hasn't seen it for 30 days.
-function __installDismissedRecently() {
-  try {
-    const t = parseInt(localStorage.getItem('install-dismissed-at') || '0', 10);
-    if (!t) return false;
-    return (Date.now() - t) < 30 * 24 * 60 * 60 * 1000;
-  } catch { return false; }
-}
-function __markInstallDismissed() {
-  try { localStorage.setItem('install-dismissed-at', String(Date.now())); } catch {}
-}
-
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  __deferredPrompt = e;
-  if (isStandalone() || __installDismissedRecently()) return;
-  // r194 (audit W1+W2): through the ambient queue — idle browse only —
-  // and CONTAINED: it leaves for the session once the user starts
-  // scrolling the feed (no 30-day mark; it may try again next visit).
-  window.__ambient.request('install', {
-    show: () => {
-      if (!__installBanner) return;
-      __installBanner.hidden = false;
-      const sc = document.getElementById('app-scroll') || window;
-      const onScroll = () => {
-        const y = (sc === window) ? window.scrollY : sc.scrollTop;
-        if (y > 500) {
-          sc.removeEventListener('scroll', onScroll);
-          __installBanner.hidden = true;
-          window.__ambient.done('install');
-        }
-      };
-      sc.addEventListener('scroll', onScroll, { passive: true });
-    },
-    hide: () => { if (__installBanner) __installBanner.hidden = true; },
-  });
-});
-
-if (__installBtn) __installBtn.addEventListener('click', async () => {
-  if (!__deferredPrompt) return;
-  __installBanner.hidden = true;
-  __deferredPrompt.prompt();
-  const choice = await __deferredPrompt.userChoice;
-  __deferredPrompt = null;
-  if (choice.outcome !== 'accepted') __markInstallDismissed();
-});
-
-// Install banner X — bulletproof close. Some users reported the X not
-// dismissing on certain browsers; this handler now removes the element
-// outright (not just hidden) so nothing can re-show it within the session.
-function __closeInstallBanner() {
-  if (__installBanner) {
-    __installBanner.hidden = true;
-    __installBanner.style.display = 'none';
-    try { __installBanner.remove(); } catch {}
-  }
-  __markInstallDismissed();
-  try { window.__ambient.done('install'); } catch {}
-}
-if (__installDismiss) {
-  __installDismiss.addEventListener('click', (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    __closeInstallBanner();
-  });
-  // Also handle pointerdown for trackpads/touch where click can be
-  // swallowed by parent listeners on iOS in standalone mode.
-  __installDismiss.addEventListener('pointerdown', (ev) => {
-    ev.stopPropagation();
-  });
-}
-
-window.addEventListener('appinstalled', () => {
-  if (__installBanner) __installBanner.hidden = true;
-});
+// 3. r427: the "Install TeeBox / Add to your home screen" banner is
+//    removed everywhere (Jake 2026-11-20). preventDefault keeps Chrome's own
+//    install mini-infobar from appearing in its place; nothing else listens.
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); });
+try { localStorage.removeItem('install-dismissed-at'); } catch {}
 
 // 4. Online / offline banner
 const __offlineBanner = document.getElementById('offlineBanner');
