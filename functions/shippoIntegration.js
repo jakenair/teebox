@@ -1073,4 +1073,6 @@ module.exports._internal = {
   // Cart: carrier quotes for each seller's boxes (updateCartShipping).
   quoteShippingCents,
   quoteParcelCents,
+  // r421: guest checkout quotes live-rate items at PaymentIntent create.
+  quoteForListing,
 };
