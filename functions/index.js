@@ -3861,6 +3861,19 @@ const cartApi = require("./lib/cartApi");
 const cartCheckout = require("./lib/cartCheckout");
 const SHIPPO_KEY_FOR_CART = defineSecret("SHIPPO_API_KEY");
 
+/** Cart off switch: config/features.cart === true, or a QA test account. Fails closed. */
+async function cartOpenTo(db, uid) {
+  try {
+    const f = await db.doc("config/features").get();
+    if (f.exists && f.data().cart === true) return true;
+    const tl = require("./lib/testAccounts");
+    return await tl.isTestUid(uid, tl.adminCtx());
+  } catch (e) {
+    logger.warn("cartOpenTo: flag check failed - closed", e && e.message);
+    return false;
+  }
+}
+
 function isCartIntent(pi) {
   return !!(pi && pi.metadata && pi.metadata.kind === "cart" && pi.metadata.checkoutId);
 }
@@ -3981,6 +3994,12 @@ exports.createCartCheckout = onRequest(
     const authUser = await getAuthedUser(req);
     if (!authUser) return res.status(401).json({error: "Not authenticated"});
     const db = admin.firestore();
+    // Off switch (cart step 2): no cart payment can start unless the public
+    // flag config/features.cart is true, except for QA test accounts (the
+    // emulator e2e and the Stripe test-mode run). Fails closed.
+    if (!(await cartOpenTo(db, authUser.uid))) {
+      return res.status(403).json({error: "Cart checkout isn't available yet."});
+    }
     try {
       const u = await db.doc(`users/${authUser.uid}`).get();
       if (u.exists && u.data().banned === true) return res.status(403).json({error: "Account suspended"});
@@ -4014,7 +4033,10 @@ exports.createCartCheckout = onRequest(
     try {
       const out = await cartApi.startCartCheckout({db, stripe: stripe(stripeSecret.value()),
         FieldValue: admin.firestore.FieldValue, Timestamp: admin.firestore.Timestamp,
-        buyer: {uid: authUser.uid, email: authUser.email}, items: body.items});
+        buyer: {uid: authUser.uid, email: authUser.email}, items: body.items,
+        // Step 2: the same Meta match keys / opt-out Buy now carries (PI
+        // metadata only), so the one cart Purchase event can be matched.
+        metadata: require("./lib/capiCarry").capiMetadata(require("./lib/capiCarry").capiFromRequest(body, req.headers))});
       if (callerIp) captureFraudSignal({uid: authUser.uid, ip: callerIp});
       return res.json(out);
     } catch (e) {

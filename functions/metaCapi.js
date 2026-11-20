@@ -235,6 +235,9 @@ function purchaseSkipReason(order) {
   if (order.livemode === false) return "test-mode";
   // Buyer used Do Not Sell or Share / GPC at checkout (carried via PI metadata).
   if (order.capiOptOut === true) return "opted-out";
+  // Cart (step 2): one Purchase per cart. Only the primary seller order
+  // sends; it carries the whole cart. Non-cart orders are unaffected.
+  if (order.kind === "cart" && order.cartPrimary !== true) return "cart-secondary";
   return "";
 }
 
@@ -248,6 +251,7 @@ function purchaseSkipReason(order) {
  */
 function purchaseValueDollars(order) {
   const o = order || {};
+  if (o.kind === "cart" && Number(o.cartItemCents) > 0) return Math.round(Number(o.cartItemCents)) / 100;
   let cents = Number(o.itemCents);
   if (!Number.isFinite(cents) || cents <= 0) {
     const unit = Number(o.unitPriceCents);
@@ -274,6 +278,10 @@ function purchaseValueDollars(order) {
  */
 function buildPurchaseEvent({order, orderId, userData, cfg, now}) {
   const o = order || {};
+  // Cart (step 2): the event is the whole cart payment, keyed by its
+  // PaymentIntent (one charge), not by one seller's order doc.
+  const cart = o.kind === "cart" && o.paymentIntentId;
+  if (cart) orderId = String(o.paymentIntentId);
   const ev = {
     event_name: "Purchase",
     event_time: now || Math.floor(Date.now() / 1000),
@@ -287,9 +295,10 @@ function buildPurchaseEvent({order, orderId, userData, cfg, now}) {
       currency: String(o.currency || "usd").toUpperCase(),
       value: purchaseValueDollars(o),
       content_type: "product",
-      content_ids: o.listingId ? [String(o.listingId)] : [],
+      content_ids: cart && Array.isArray(o.cartListingIds) ? o.cartListingIds.map(String) :
+        (o.listingId ? [String(o.listingId)] : []),
       order_id: String(orderId),
-      num_items: Math.max(1, Number(o.quantity || 1)),
+      num_items: Math.max(1, Number((cart && o.cartItemCount) || o.quantity || 1)),
     },
   };
   // Which client checked out ("ios" | "web"), so app sales are visible in
@@ -370,10 +379,11 @@ exports.capiPurchaseOnOrderCreated = onDocumentCreated(
       // set (the order is a test). Hashed email + external_id, never phone.
       if (!gate.testEventCode) {
         await tiktok.sendTikTokEvent({
-          tag: "capiPurchase", name: "Purchase", eventId: "purchase_" + orderId,
+          tag: "capiPurchase", name: "Purchase",
+          eventId: "purchase_" + (order.kind === "cart" && order.paymentIntentId ? String(order.paymentIntentId) : orderId),
           contentId: order.listingId, value: purchaseValueDollars(order),
-          price: Number(order.unitPriceCents) > 0 ? Number(order.unitPriceCents) / 100 : undefined,
-          quantity: order.quantity,
+          price: order.kind !== "cart" && Number(order.unitPriceCents) > 0 ? Number(order.unitPriceCents) / 100 : undefined,
+          quantity: order.kind === "cart" ? order.cartItemCount : order.quantity,
           email: order.guestCheckout === true ? "" : (order.receiptEmail || extra.email),
           url: order.listingId ? "https://teeboxmarket.com/?listing=" + encodeURIComponent(String(order.listingId)) : "",
         });

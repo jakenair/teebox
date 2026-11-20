@@ -1,50 +1,44 @@
 "use strict";
-// Cart pricing (founder-approved plan, 2026-11-17). Pure: no Stripe, no
-// Firestore, no network — every number a cart checkout charges or transfers
-// comes from here, so it is unit-tested in one place.
+// Cart pricing (founder-approved plan, 2026-11-17; step 2 "match today's
+// money rules", 2026-11-20). Every number a cart checkout charges or
+// transfers comes from here, so it is unit-tested in one place.
 //
-//   fee        8.5% of each ITEM, rounded per item (same rate as Buy now)
-//   seller     receives sum(item - fee) for their items, nothing else
-//   shipping   per seller:
-//     - small (flat-tier) items share ONE box: the lower of
+// Same rules as Buy now (createPaymentIntent), nothing cart-only:
+//   fee        lib/fees.computeFees on each LINE (unit x qty), rounded once
+//              per line - exactly how Buy now rounds one order
+//   seller     receives sum(line - fee) for their lines, nothing else
+//   shipping   the ONE flat table and parcel table in shippoIntegration.js
+//              (no copy here), carrier rates passed through with NO buffer
+//              (Buy now charges the raw rate), one parcel per LINE whatever
+//              the quantity (Buy now: one parcel per order)
+//     - small (flat-tier) lines from one seller share ONE box: the lower of
 //         (a) the sum of their flat tiers, or
-//         (b) the carrier rate for the combined box + buffer
-//       a single small item is just its flat tier (today's Buy now price)
-//     - clubs / bags / shafts (live-rate categories) ship one per box at the
-//       carrier rate + buffer
-//   buffer     max($0.50, 3%) on every carrier-rated parcel (covers Stripe's
-//              2.9% on the shipping and small carrier adjustments)
+//         (b) the carrier rate for the combined box
+//       a single small line is just its flat tier (today's Buy now price)
+//     - clubs / bags (live-rate categories) ship one box per line at the
+//       carrier rate
 //   TeeBox     keeps fees + shipping, pays labels + one Stripe fee per cart
 
-const FEE_RATE = 0.085;
+const {computeFees} = require("./fees");
+const SI = require("../shippoIntegration")._internal;
+
+const FEE_RATE = computeFees(10000, "free").feeRate;
 const MAX_ITEMS = 20;
 const MAX_SELLERS = 5;
+const FLAT_SHIPPING_CENTS = SI.FLAT_SHIPPING_CENTS;
 
-const FLAT_SHIPPING_CENTS = {
-  apparel: 1000, headcovers: 1000, accessories: 1200, balls: 1200, shoes: 1400,
-};
-// Parcels for the combined small-item box (inches / lb), from
-// shippoIntegration CATEGORY_PARCELS.
-const SMALL_PARCELS = {
-  apparel: {length: 12, width: 10, height: 1, weight: 1},
-  accessories: {length: 12, width: 10, height: 4, weight: 2},
-  headcovers: {length: 12, width: 10, height: 4, weight: 1},
-  shoes: {length: 14, width: 10, height: 5, weight: 3},
-  balls: {length: 12, width: 8, height: 4, weight: 3},
-};
-
-const feeCents = (itemCents) => Math.round(itemCents * FEE_RATE);
-const bufferedCents = (rateCents) => rateCents + Math.max(50, Math.round(rateCents * 0.03));
+/** Buy now's fee for one line (unit price x qty), same rounding. */
+const lineFeeCents = (lineCents, tier) => computeFees(lineCents, tier).platformFeeCents;
 const isSmall = (cat) => Number.isFinite(FLAT_SHIPPING_CENTS[String(cat || "").toLowerCase()]);
 
 /** One box for several small items: stack heights, keep the biggest footprint, sum weights. */
 function combinedSmallParcel(cats) {
   let length = 0, width = 0, height = 0, weight = 0;
   for (const c of cats) {
-    const p = SMALL_PARCELS[String(c).toLowerCase()];
-    if (!p) continue;
-    length = Math.max(length, p.length); width = Math.max(width, p.width);
-    height += p.height; weight += p.weight;
+    const p = SI.parcelForCategory(c);
+    if (!p || !isSmall(c)) continue;
+    length = Math.max(length, Number(p.length)); width = Math.max(width, Number(p.width));
+    height += Number(p.height); weight += Number(p.weight);
   }
   return {length: String(length), width: String(width), height: String(Math.min(height, 24)),
     weight: String(weight), distance_unit: "in", mass_unit: "lb"};
@@ -64,7 +58,7 @@ function checkLimits(items) {
 
 /**
  * Group priced items by seller and work out what each seller group needs
- * for shipping. items: [{listingId, sellerId, cat, unitCents, qty}]
+ * for shipping. items: [{listingId, sellerId, cat, unitCents, qty, tier?}]
  * @return {Array<{sellerId, items, itemCents, feeCents, payoutCents,
  *   small: string[], large: string[], flatSumCents: number}>}
  */
@@ -75,10 +69,11 @@ function groupBySeller(items) {
     const g = by.get(it.sellerId);
     const qty = Math.max(1, Number(it.qty || 1));
     const lineCents = it.unitCents * qty;
-    const lineFee = feeCents(it.unitCents) * qty;
+    const lineFee = lineFeeCents(lineCents, it.tier);
     g.items.push({...it, qty, lineCents, feeCents: lineFee, payoutCents: lineCents - lineFee});
     g.itemCents += lineCents; g.feeCents += lineFee;
-    for (let k = 0; k < qty; k++) (isSmall(it.cat) ? g.small : g.large).push({listingId: it.listingId, cat: String(it.cat || "").toLowerCase()});
+    // One parcel per line, like Buy now's one parcel per order.
+    (isSmall(it.cat) ? g.small : g.large).push({listingId: it.listingId, cat: String(it.cat || "").toLowerCase()});
   }
   return [...by.values()].map((g) => ({...g, payoutCents: g.itemCents - g.feeCents,
     flatSumCents: g.small.reduce((s, x) => s + FLAT_SHIPPING_CENTS[x.cat], 0)}));
@@ -99,7 +94,7 @@ function groupShipping(group, quotes) {
     parts.push({kind: "flat", cents: group.flatSumCents, items: group.small.map((x) => x.listingId)});
     cents += group.flatSumCents; parcels++;
   } else if (group.small.length > 1) {
-    const live = Number.isFinite(q.combinedRateCents) ? bufferedCents(q.combinedRateCents) : null;
+    const live = Number.isFinite(q.combinedRateCents) && q.combinedRateCents > 0 ? q.combinedRateCents : null;
     const pick = live != null && live < group.flatSumCents ? live : group.flatSumCents;
     parts.push({kind: live != null && live < group.flatSumCents ? "combined-live" : "combined-flat-sum",
       cents: pick, flatSumCents: group.flatSumCents, liveCents: live, items: group.small.map((x) => x.listingId)});
@@ -107,9 +102,8 @@ function groupShipping(group, quotes) {
   }
   group.large.forEach((x, i) => {
     const r = q.largeRateCents && q.largeRateCents[i];
-    if (Number.isFinite(r)) {
-      const c = bufferedCents(r);
-      parts.push({kind: "live", cents: c, rateCents: r, items: [x.listingId]}); cents += c;
+    if (Number.isFinite(r) && r > 0) {
+      parts.push({kind: "live", cents: r, rateCents: r, items: [x.listingId]}); cents += r;
     } else {
       parts.push({kind: "live-pending", cents: null, items: [x.listingId]}); pending = true;
     }
@@ -159,5 +153,5 @@ function failureRefund(groupsWithShipping, failedIds) {
   return {refundCents: refund, perSeller};
 }
 
-module.exports = {FEE_RATE, MAX_ITEMS, MAX_SELLERS, FLAT_SHIPPING_CENTS, feeCents, bufferedCents, isSmall,
+module.exports = {FEE_RATE, MAX_ITEMS, MAX_SELLERS, FLAT_SHIPPING_CENTS, lineFeeCents, isSmall,
   combinedSmallParcel, checkLimits, groupBySeller, groupShipping, cartTotals, failureRefund};

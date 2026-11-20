@@ -1017,7 +1017,7 @@ window.tbEvent = function (name, surface) {
   .bottom-nav { display: none; }
   @media (max-width: 900px) {
     .bottom-nav {
-      display: grid; grid-template-columns: repeat(6, 1fr); /* 2026-11-17: + Cart */
+      display: grid; grid-template-columns: repeat(5, 1fr);
       position: fixed; bottom: 0; left: 0; right: 0;
       /* top:auto + height:auto are LOAD-BEARING (P0 fix, 2026-08-04):
          .bottom-nav is a <nav>, so the desktop `nav { top:0; height:
@@ -3370,7 +3370,14 @@ window.tbEvent = function (name, surface) {
   .cart-pill { display: inline-block; padding: 12px 22px; font-size: 15px; }
   .cart-pill:disabled { opacity: 0.5; cursor: not-allowed; }
   .cart-ghost { background: none; border: 1.5px solid var(--gray-300); color: var(--gray-700); border-radius: 999px; padding: 11px 20px; font: 700 14.5px var(--font-body); cursor: pointer; }
-  .product-card .product-price { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  /* Cart off switch (step 2, Jake 2026-11-20): every cart surface is hidden
+     unless js/cart.js sets body.tb-cart-on (flag config/features.cart, or a
+     ?cartco=1 test session, web only). Off = the page looks exactly as today. */
+  body:not(.tb-cart-on) [data-cart-nav], body:not(.tb-cart-on) .card-cart-btn,
+  body:not(.tb-cart-on) #detailAddToCartBtn, body:not(.tb-cart-on) #cartBackdrop,
+  body:not(.tb-cart-on) #cartCheckoutBackdrop { display: none !important; }
+  @media (max-width: 900px) { body.tb-cart-on .bottom-nav { grid-template-columns: repeat(6, 1fr); } }
+  body.tb-cart-on .product-card .product-price { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .card-cart-btn { flex-shrink: 0; background: var(--gold-400); color: var(--green-900); border: 0; border-radius: 999px; padding: 6px 11px; font: 800 12px/1.1 var(--font-body); cursor: pointer; white-space: nowrap; position: relative; }
   .card-cart-btn::after { content: ''; position: absolute; inset: -8px -4px; }
   .card-cart-btn.in-cart { background: var(--gold-50); color: var(--gold-700); box-shadow: inset 0 0 0 1px var(--gold-400); }
@@ -7778,7 +7785,7 @@ window.tbEvent = function (name, surface) {
       <span class="ribbon-label">Dashboard</span>
     </a>
     <a href="#" class="ribbon-item ribbon-signed-in" data-action="open-orders" data-nav="orders" title="My Orders" aria-label="My Orders">
-      <span class="ribbon-icon" data-ico="box" aria-hidden="true"></span>
+      <span class="ribbon-icon" data-ico="cart" aria-hidden="true"></span>
       <span class="ribbon-label">Orders</span>
     </a>
     <a href="#" class="ribbon-item ribbon-signed-in" data-action="open-inbox" data-nav="inbox" title="Inbox" aria-label="Inbox">

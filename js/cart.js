@@ -3,8 +3,8 @@
 //
 // Add to Cart on listing cards and the listing sheet, a cart icon with the
 // item count (desktop nav + mobile/app tab bar), a cart page grouped by
-// seller, and ONE checkout for the whole cart: one payment (card, Apple Pay,
-// Google Pay), one order per seller (server: createCartCheckout →
+// seller, and ONE checkout for the whole cart: one payment (card, Link,
+// Apple Pay, Google Pay), one order per seller (server: createCartCheckout →
 // stripeWebhook → lib/cartCheckout.finalizeCart).
 //
 // Buy Now is untouched: none of this code runs on the Buy Now path, and
@@ -30,6 +30,38 @@
   const toast = (m, v) => { try { window.showToast && window.showToast(m, v); } catch (_e) {} };
   const ph = (ev, props) => { try { window.posthog && window.posthog.capture(ev, props || {}); } catch (_e) {} };
   const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+
+  // ── Off switch (cart step 2, Jake 2026-11-20) ─────────────────────────
+  // Same pattern as guest checkout: on for everyone only when the public
+  // flag config/features.cart is true (one Firestore write, no deploy);
+  // before that, only in a browser session opened with ?cartco=1. Never in
+  // the app (iOS is step 7). CART_ON is the hard kill switch. While off,
+  // index.html hides every cart surface (body:not(.tb-cart-on)) and the
+  // Add to Cart action does nothing, so the page is exactly today's.
+  const CART_ON = true;
+  try {
+    const q = new URLSearchParams(location.search).get('cartco');
+    if (q === '1') sessionStorage.setItem('tb_cartco', '1');
+    else if (q === '0') sessionStorage.removeItem('tb_cartco');
+  } catch (_e) {}
+  const nativeNow = () => isNative || document.body.classList.contains('is-native');
+  const cartFlagOn = () => !!(window.FEATURE_FLAGS && window.FEATURE_FLAGS.cart === true);
+  const cartTester = () => { try { return sessionStorage.getItem('tb_cartco') === '1'; } catch (_e) { return false; } };
+  const cartEligible = () => CART_ON && (cartFlagOn() || cartTester()) && !nativeNow();
+  window.tbCartEligible = cartEligible;
+  function applyCartGate() {
+    const on = cartEligible();
+    document.body.classList.toggle('tb-cart-on', on);
+    return on;
+  }
+  applyCartGate();
+  (function waitFlags(n) {
+    if (window.firebaseAuth && typeof window.loadFeatureFlags === 'function') {
+      try { Promise.resolve(window.loadFeatureFlags()).then(applyCartGate, applyCartGate); } catch (_e) {}
+      return;
+    }
+    if (n > 0) setTimeout(() => waitFlags(n - 1), 500);
+  })(40);
   const fnUrl = (name) => String(typeof CLOUD_FUNCTION_URL === 'string' ? CLOUD_FUNCTION_URL
     : 'https://us-central1-teebox-market.cloudfunctions.net/createPaymentIntent').replace(/createPaymentIntent$/, name);
   async function callable(name, data) {
@@ -113,6 +145,7 @@
   // ── Add to Cart ─────────────────────────────────────────────────────
   A['add-to-cart'] = function (el, ev) {
     if (ev && ev.stopPropagation) ev.stopPropagation();
+    if (!applyCartGate()) return;
     const fromDetail = el && el.id === 'detailAddToCartBtn';
     const id = String((el && el.dataset.productId) || (typeof currentDetailId !== 'undefined' ? currentDetailId : '') || '');
     if (!id) return;
@@ -136,7 +169,7 @@
     ph('cart_item_added', { listingId: id, sellerId: p.sellerId || null, cartSize: list.length });
     toast('Added to your cart.', 'success');
   };
-  A['open-cart'] = () => openCart();
+  A['open-cart'] = () => { if (applyCartGate()) openCart(); };
   A['close-cart'] = () => closeCart();
   A['cart-remove'] = (el) => {
     const id = el && el.dataset.productId;
@@ -304,6 +337,7 @@
 
   let starting = false;
   async function openCartCheckout(opts) {
+    if (!applyCartGate()) return;
     const o = opts || {};
     // One start at a time (a sign-in replay and a second tap can't race).
     if (starting) return;
@@ -339,7 +373,10 @@
       const token = await window.CURRENT_USER.getIdToken();
       const res = await fetch(fnUrl('createCartCheckout'), {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ items: want, ageGate: 1, ...(o.age18 ? { age18: true } : {}) }),
+        body: JSON.stringify({ items: want, ageGate: 1, ...(o.age18 ? { age18: true } : {}),
+          // Step 2: the same Meta match ids + opt-out Buy now sends (no PII).
+          ...(window.metaMatchIds ? window.metaMatchIds() : {}),
+          ...((window.tbMetaOptedOut && window.tbMetaOptedOut()) ? { metaOptOut: true } : {}) }),
       });
       data = await res.json().catch(() => ({}));
       if (co !== mine) { if (data && data.checkoutId) callable('releaseCartCheckout', { checkoutId: data.checkoutId }).catch(() => {}); return; }

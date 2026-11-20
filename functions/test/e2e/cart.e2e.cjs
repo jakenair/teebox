@@ -257,6 +257,26 @@ async function mkListing(id, o) {
     console.log("BOOT FAIL", OUT, JSON.stringify({errors, consoleErr: consoleErr.slice(0, 15), aborted: [...aborted]}));
     throw e;
   }
+  // 0. Off switch (step 2): no flag, no ?cartco=1 → no cart surface on the
+  // page and the server refuses a cart payment for a normal account.
+  const off = await page.evaluate(() => {
+    const vis = (sel) => [...document.querySelectorAll(sel)].some((e) => getComputedStyle(e).display !== "none" && e.getClientRects().length);
+    return {on: document.body.classList.contains("tb-cart-on"), cardBtn: vis(".card-cart-btn"), nav: vis("[data-cart-nav]"),
+      cols: getComputedStyle(document.querySelector(".bottom-nav")).gridTemplateColumns.split(" ").length};
+  });
+  check("0a switch off: no Add to Cart, no cart icon, no tb-cart-on", !off.on && !off.cardBtn && !off.nav, off);
+  const idTok = async (email) => (await (await realFetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`,
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({email, password: "qa-pass-123456", returnSecureToken: true})})).json()).idToken;
+  const offRes = await realFetch(`http://127.0.0.1:${PORT}/demo-teebox-cart/us-central1/createCartCheckout`, {method: "POST",
+    headers: {"Content-Type": "application/json", "Authorization": "Bearer " + await idTok(buyer.email)}, body: JSON.stringify({items: [{listingId: "cartPolo", qty: 1}], age18: true})});
+  const offPolo = (await db.doc("listings/cartPolo").get()).data();
+  check("0b switch off: server refuses a cart checkout (403) and holds nothing", offRes.status === 403 && !offPolo.pendingCheckoutId && offPolo.status === "active", {status: offRes.status});
+  await db.doc("config/features").set({cart: true}, {merge: true});
+  await page.reload();
+  await page.waitForSelector('.product-card[data-product-id="cartPolo"]', {timeout: 30000});
+  await page.waitForFunction(() => document.body.classList.contains("tb-cart-on"), null, {timeout: 20000});
+  check("0c flag config/features.cart = true turns the cart on", true);
+
   const shot = (n) => page.screenshot({path: path.join(OUT, n + ".png")});
   // Buttons inside sheets that re-render: click the live element directly.
   const tap = async (sel) => { await page.waitForSelector(sel, {state: "attached"}); await page.waitForFunction((s) => { const b = document.querySelector(s); return b && !b.disabled; }, sel, {timeout: 20000}); await page.$eval(sel, (b) => b.click()); };

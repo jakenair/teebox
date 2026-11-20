@@ -94,6 +94,7 @@ async function reserveCart(p) {
         pendingCheckoutId: checkoutId,
       }]);
       reserved.push({listingId, qty, sellerId: l.sellerId, stripeAccountId: seller.stripeAccountId,
+        tier: seller.tier === "pro" ? "pro" : "free",
         cat: String(l.cat || "").toLowerCase(), unitCents, title: l.title || "Listing", isLastUnit});
     });
     writes.forEach(([r, u]) => tx.update(r, u));
@@ -185,6 +186,14 @@ async function finalizeCart(p) {
     });
     const fr = P.failureRefund(co.groups, failed.map((f) => f.listingId));
     const orders = [];
+    // Step 2: ONE Meta/TikTok Purchase per cart, not one per seller. The
+    // first seller order carries the whole cart (items still sold, their
+    // value and ids); the others are marked secondary and skipped by
+    // metaCapi.purchaseSkipReason. Match keys ride on every order.
+    const capiFields = require("./capiCarry").orderCapiFields(pi.metadata);
+    const soldLines = co.groups.flatMap((g) => g.items.filter((i) => ok.includes(i.listingId)));
+    const cartMeta = {cartItemCents: soldLines.reduce((s, i) => s + i.lineCents, 0),
+      cartItemCount: soldLines.reduce((s, i) => s + i.qty, 0), cartListingIds: soldLines.map((i) => i.listingId)};
     for (const g of co.groups) {
       const keep = g.items.filter((i) => ok.includes(i.listingId));
       if (!keep.length) continue;
@@ -206,6 +215,8 @@ async function finalizeCart(p) {
         platformFeeCents: feeCents, sellerPayoutCents: itemCents - feeCents,
         transferId: null, chargeId: null, shipping: pi.shipping || null, receiptEmail: pi.receipt_email || null,
         livemode: pi.livemode === true, status: "paid", fulfillmentStatus: "awaiting_seller_shipment",
+        ...capiFields,
+        ...(orders.length === 1 ? {cartPrimary: true, ...cartMeta} : {cartPrimary: false}),
         createdAt: FieldValue.serverTimestamp(),
       });
     }

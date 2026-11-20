@@ -73,13 +73,13 @@ test("quoteCart: availability with reasons, grouped by seller, flat shipping kno
   assert.strictEqual(f.docs.get("listings/a1").status, "active", "quote holds nothing");
 });
 
-test("startCartCheckout: holds, ONE card-only platform PI, checkout doc, PI id on every hold", async () => {
+test("startCartCheckout: holds, ONE card + Link platform PI, checkout doc, PI id on every hold", async () => {
   const f = fakeDb(seed());
   const stripe = fakeStripe();
   const r = await A.startCartCheckout({...f, stripe, buyer, now: NOW, items: [{listingId: "a1"}, {listingId: "a2"}, {listingId: "b1"}, {listingId: "sold"}]});
   assert.strictEqual(stripe.calls.create.length, 1);
   const p = stripe.calls.create[0].p;
-  assert.deepStrictEqual(p.payment_method_types, ["card"]);
+  assert.deepStrictEqual(p.payment_method_types, ["card", "link"]);
   assert.ok(!p.transfer_data && !p.on_behalf_of && !p.application_fee_amount, "platform charge; transfers happen after payment");
   // a1 $40 + a2 $25 (one box: flat sum $20 until the address re-prices it) + b1 $50 + $12
   assert.strictEqual(p.amount, 4000 + 2500 + 2000 + 5000 + 1200);
@@ -127,7 +127,7 @@ test("more than 5 sellers -> refused, holds released", async () => {
   assert.strictEqual(f.docs.get("listings/s0").status, "active");
 });
 
-test("repriceCartShipping: combined box takes the cheaper carrier rate, clubs get carrier rate + buffer, PI updated", async () => {
+test("repriceCartShipping: combined box takes the cheaper carrier rate, clubs get the raw carrier rate (no buffer), PI updated", async () => {
   const f = fakeDb(seed());
   const stripe = fakeStripe();
   const r = await A.startCartCheckout({...f, stripe, buyer, now: NOW, items: [{listingId: "a1"}, {listingId: "a2"}, {listingId: "a3"}]});
@@ -136,9 +136,9 @@ test("repriceCartShipping: combined box takes the cheaper carrier rate, clubs ge
   const out = await A.repriceCartShipping({db: f.db, stripe, uid: "buyer", checkoutId: r.checkoutId, toAddr: to,
     normalizeAddress: (a) => a || null, addressIsComplete: (a) => !!(a && a.street1 && a.zip),
     quote: {parcel: async () => 1100, category: async (_f, _t, cat) => (cat === "clubs" ? 1800 : null)}});
-  // box: min($20 flat sum, $11 + $0.50) = $11.50; driver: $18 + $0.54 buffer
-  assert.strictEqual(out.shippingCents, 1150 + 1854);
-  assert.strictEqual(out.amountCents, 36500 + 1150 + 1854);
+  // box: min($20 flat sum, $11) = $11.00; driver: $18.00, nothing added
+  assert.strictEqual(out.shippingCents, 1100 + 1800);
+  assert.strictEqual(out.amountCents, 36500 + 1100 + 1800);
   const u = stripe.calls.update[0];
   assert.strictEqual(u.p.amount, out.amountCents); assert.strictEqual(u.p.metadata.shippingPending, "");
   assert.strictEqual(u.p.shipping.address.postal_code, "80202");

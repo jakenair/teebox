@@ -59,7 +59,7 @@ async function sellerNames(db, ids) {
 
 function priceGroups(reserved) {
   const groups = P.groupBySeller(reserved.map((r) => ({listingId: r.listingId, sellerId: r.sellerId, cat: r.cat,
-    unitCents: r.unitCents, qty: r.qty, title: r.title, stripeAccountId: r.stripeAccountId || null})))
+    unitCents: r.unitCents, qty: r.qty, title: r.title, tier: r.tier, stripeAccountId: r.stripeAccountId || null})))
       .map((g) => ({...g, stripeAccountId: g.items[0].stripeAccountId || null}));
   const shipping = {};
   for (const g of groups) shipping[g.sellerId] = P.groupShipping(g, {});
@@ -87,7 +87,8 @@ async function quoteCart({db, buyerId, items, now}) {
       sellerId: l ? l.sellerId || null : null, cat: l ? String(l.cat || "").toLowerCase() : null,
       remaining: l ? Math.max(0, Math.max(1, Number(l.quantity || 1)) - Math.max(0, Number(l.quantitySold || 0))) : 0};
     rows.push(row);
-    if (c.ok) ok.push({listingId, qty, sellerId: l.sellerId, cat: row.cat, unitCents: c.unitCents, title: row.title});
+    if (c.ok) ok.push({listingId, qty, sellerId: l.sellerId, cat: row.cat, unitCents: c.unitCents, title: row.title,
+      tier: (sellers.get(String(l.sellerId)) || {}).tier === "pro" ? "pro" : "free"});
   });
   const totals = priceGroups(ok);
   const names = await sellerNames(db, totals.groups.map((g) => g.sellerId));
@@ -138,9 +139,11 @@ async function startCartCheckout(p) {
   try {
     pi = await stripe.paymentIntents.create({
       amount: totals.totalCents, currency: "usd",
-      // Card only: Apple Pay and Google Pay are card wallets and show up in
-      // the Payment Element on supported devices. No Link / bank / BNPL.
-      payment_method_types: ["card"],
+      // Step 2: card + Link, the same list guest Buy now uses. Apple Pay and
+      // Google Pay ride on "card" and appear in the Payment Element where
+      // the device and the Dashboard allow them. No bank debits or BNPL
+      // (a delayed payment would leave a multi-seller hold open).
+      payment_method_types: ["card", "link"],
       payment_method_options: {card: {request_three_d_secure: "automatic"}},
       description: `teebox cart — ${r.reserved.length} item${r.reserved.length === 1 ? "" : "s"} from ${totals.groups.length} seller${totals.groups.length === 1 ? "" : "s"}`,
       statement_descriptor_suffix: "TEEBOX",

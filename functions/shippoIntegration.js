@@ -1070,6 +1070,8 @@ module.exports._internal = {
   // Shared with createPaymentIntent (index.js) so the checkout charge and
   // the quote engine can never disagree on a flat tier.
   FLAT_SHIPPING_CENTS,
+  // Cart: the same parcel table the label/quote engine uses.
+  parcelForCategory,
   // Cart: carrier quotes for each seller's boxes (updateCartShipping).
   quoteShippingCents,
   quoteParcelCents,
