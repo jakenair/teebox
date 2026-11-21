@@ -74,6 +74,9 @@ const site = http.createServer((req, res) => {
   res.writeHead(200, {"Content-Type": TYPES[path.extname(p)] || "application/octet-stream"}); fs.createReadStream(p).pipe(res);
 });
 
+// A seller who confirmed 18+ and the Seller Terms themselves (da7967e) and
+// finished payouts (r422), so listings publish.
+const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "2026-11-17", stripeChargesEnabled: true};
 async function mkUser(label, extra) {
   const email = `qa-${label}-${Date.now()}@example.test`;
   const u = await admin.auth().createUser({email, password: "qa-pass-123456", emailVerified: true});
@@ -115,7 +118,8 @@ const listingsOf = async (uid) => (await db.collection("listings").where("seller
   const browser = {newPage: (o) => ctx.newPage(o), close: () => browser0.close()};
 
   // ── Scenario 1: first-time seller, full upload ───────────────────────────
-  const s1 = await mkUser("bulk1", {});
+  // r422 list-first: a payment-ready seller publishes; see 1p for one who isn't.
+  const s1 = await mkUser("bulk1", {stripeChargesEnabled: true});
   const page = await browser.newPage();
   await page.setViewportSize({width: 1200, height: 900});
   page.on("pageerror", (e) => console.log("PAGE ERROR", e.message));
@@ -177,7 +181,7 @@ const listingsOf = async (uid) => (await db.collection("listings").where("seller
   check("1o re-uploading the same file creates no duplicates", (await listingsOf(s1.uid)).length === 5);
 
   // ── Scenario 2: first 5 rows all flagged -> whole upload held, admin review ─
-  const s2 = await mkUser("bulk2", {sellerVerified: true});
+  const s2 = await mkUser("bulk2", {...CONSENTED});
   const bad = ["title,brand,category,condition,price,photo_urls,spec_apparelType,spec_size"];
   for (let i = 1; i <= 7; i++) bad.push(`Shit polo number ${i},Junk,apparel,Good,25,${L},Polo,M`);
   fs.writeFileSync(path.join(SP, "flagged.csv"), bad.join("\n") + "\n");
@@ -216,7 +220,7 @@ const listingsOf = async (uid) => (await db.collection("listings").where("seller
   check("2f after approval the remaining 2 rows are created (7 total, no duplicates)", (await listingsOf(s2.uid)).length === 7);
 
   // ── Scenario 3: daily cap ────────────────────────────────────────────────
-  const s3 = await mkUser("bulk3", {sellerVerified: true});
+  const s3 = await mkUser("bulk3", {...CONSENTED});
   await db.doc(`users/${s3.uid}/rateLimits/bulkListingCreate`).set({count: 24, cap: 25,
     resetAt: admin.firestore.Timestamp.fromMillis(Date.now() + 3600e3)});
   const three = ["title,brand,category,condition,price,photo_urls,spec_apparelType,spec_size"];
@@ -241,7 +245,7 @@ const listingsOf = async (uid) => (await db.collection("listings").where("seller
   check("4a signed-out visitor is asked to sign in", /Sign in first/.test(await page4.textContent("#gate")));
 
   // ── Scenario 5: the Sell form's 10/day counter (countListingCreate trigger) skips csv/api ──
-  const s5 = await mkUser("bulk5", {sellerVerified: true});
+  const s5 = await mkUser("bulk5", {...CONSENTED});
   const ev = (d) => ({data: {data: () => d, exists: true}, params: {listingId: "x" + Math.random()}});
   await fns.countListingCreate.run(ev({sellerId: s5.uid, source: "csv"}));
   await fns.countListingCreate.run(ev({sellerId: s5.uid, source: "api"}));
