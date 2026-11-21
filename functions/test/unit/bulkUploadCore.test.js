@@ -60,7 +60,7 @@ function deps(db, over) {
 const req = (rows, over) => ({uid: "u1", uploadId: "upload_abcdefghijkl", rowsTotal: 50, fileName: "inv.csv", rows, ...over});
 
 test("valid rows are created through the Sell-form path; a bad row never blocks the others", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, stripeChargesEnabled: true}});
   const {d} = deps(db);
   const r = await B.processBatch(d, req([row(1), row(2, {price: "2"}), row(3)]));
   assert.deepEqual(r.results.map((x) => x.status), ["created", "failed", "created"]);
@@ -72,6 +72,17 @@ test("valid rows are created through the Sell-form path; a bad row never blocks 
   const up = db.store.get("bulkUploads/upload_abcdefghijkl");
   assert.equal(up.created, 2);
   assert.equal(up.failed, 1);
+});
+
+test("r422: a seller without payouts gets hidden/awaiting_payouts listings, never active", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true}});
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1)]));
+  assert.equal(r.results[0].status, "created");
+  const l = db.store.get("listings/" + r.results[0].listingId);
+  assert.equal(l.status, "hidden");
+  assert.equal(l.hiddenReason, "awaiting_payouts");
+  assert.equal(l.photos.length, 1);
 });
 
 test("retrying a batch never double-creates", async () => {

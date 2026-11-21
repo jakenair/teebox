@@ -46,7 +46,7 @@ function bulkCapFor(user) {
 /**
  * Check the seller may create listings at all (mirror of the rules' create gate
  * plus the Sell form's seller-terms step). Throws ListingCreateError.
- * @return {Promise<{user: object, cap: number}>}
+ * @return {Promise<{user: object, cap: number, paymentReady: boolean}>}
  */
 async function assertSellerCanList({db, auth, uid}) {
   if (!uid) throw new ListingCreateError("unauthenticated", "Sign in to list items.");
@@ -65,7 +65,9 @@ async function assertSellerCanList({db, auth, uid}) {
   if (user.sellerVerified !== true) {
     throw new ListingCreateError("failed-precondition", "Agree to the Seller Terms before listing (you'll see them the first time you list).");
   }
-  return {user, cap: bulkCapFor(user)};
+  // r422 list-first: a seller Stripe hasn't enabled yet still lists, but the
+  // listing saves hidden/awaiting_payouts and publishes when charges enable.
+  return {user, cap: bulkCapFor(user), paymentReady: user.stripeChargesEnabled === true};
 }
 
 /**
@@ -110,8 +112,8 @@ async function releaseBulkQuota({db, uid, n}) {
  * validateListingInput(...).value). Caller has run assertSellerCanList and
  * reserved quota. Returns the new listing id.
  */
-async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, nowMs}) {
-  const doc = schema.buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs});
+async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, paymentReady, nowMs}) {
+  const doc = schema.buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paymentReady});
   const failed = schema.rulesCreateCheck(doc);
   if (failed.length) throw new ListingCreateError("invalid-argument", "Listing failed checks: " + failed.join(", "));
   const ref = db.collection("listings").doc();
@@ -138,7 +140,7 @@ async function attachListingPhotos({db, FieldValue, uid, listingId, urls}) {
     const photos = [...new Set(all)].slice(0, schema.MAX_PHOTOS);
     const need = Number(l.ask) >= schema.HIGH_VALUE ? schema.MIN_PHOTOS_HIGH_VALUE : 1;
     if (photos.length < need) {
-      if (l.status === "active") {
+      if (l.status === "active" || l.hiddenReason === "awaiting_payouts") {
         tx.update(ref, {photos, status: "hidden", hiddenReason: "photos_missing",
           hiddenAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()});
       }

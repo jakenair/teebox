@@ -35,6 +35,7 @@ const CREATE_WHITELIST = [
   "createdAt", "status", "expiresAt", "desc", "photos", "emoji",
   "badge", "volume", "change", "quantity", "quantitySold",
   "requiresAuth", "authReviewState", "specCategory", "specs", "source",
+  "hiddenReason",
 ];
 const CREATE_REQUIRED = ["sellerId", "title", "brand", "cat", "ask", "condition", "createdAt", "status", "expiresAt"];
 
@@ -149,7 +150,7 @@ function validateListingInput(input) {
  * (js/app-auth.js submitListing), plus `source`. Photos start empty and are
  * attached after upload, exactly like the app.
  */
-function buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs}) {
+function buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paymentReady = true}) {
   if (!SERVER_SOURCES.includes(source)) throw new Error("bad source " + source);
   const now = nowMs || Date.now();
   return {
@@ -157,7 +158,9 @@ function buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs}) {
     condition: value.condition, desc: value.desc, badge: "new",
     specCategory: value.specCategory, specs: value.specs,
     photos: [], sellerId: uid,
-    status: "active", createdAt: FieldValue.serverTimestamp(),
+    // r422: an unready seller's listing saves hidden/awaiting_payouts.
+    ...(paymentReady ? {status: "active"} : {status: "hidden", hiddenReason: "awaiting_payouts"}),
+    createdAt: FieldValue.serverTimestamp(),
     expiresAt: Timestamp.fromMillis(now + EXPIRY_DAYS * 24 * 60 * 60 * 1000),
     quantity: value.quantity, quantitySold: 0,
     requiresAuth: value.isHighValue, authReviewState: value.isHighValue ? "pending" : "na",
@@ -178,7 +181,8 @@ function rulesCreateCheck(d, {allowServerSource = true} = {}) {
   const keys = Object.keys(d || {});
   for (const k of CREATE_REQUIRED) if (!keys.includes(k)) f.push("missing:" + k);
   for (const k of keys) if (!CREATE_WHITELIST.includes(k)) f.push("not-allowed:" + k);
-  if (d.status !== "active") f.push("status");
+  if (!((d.status === "active" && !("hiddenReason" in d)) ||
+      (d.status === "hidden" && d.hiddenReason === "awaiting_payouts"))) f.push("status");
   if ("source" in d && !(d.source === "bingo" || (allowServerSource && SERVER_SOURCES.includes(d.source)))) f.push("source");
   const s = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
   if (!s(d.title, 120)) f.push("title");
