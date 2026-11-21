@@ -1419,6 +1419,55 @@
     }
   };
 
+  // r421: has this account already confirmed 18+ (users/{uid}.buyerAge18At)?
+  // Lets checkout skip the box for returning buyers on a new device. A read
+  // failure answers false (the box shows; ticking it is harmless).
+  window.tbBuyerAgeOnFile = async function() {
+    try {
+      const u = window.CURRENT_USER; if (!u) return false;
+      const snap = await getDoc(doc(db, 'users', u.uid));
+      const ok = !!(snap.exists() && snap.data() && snap.data().buyerAge18At);
+      if (ok) { try { localStorage.setItem('tb_age18_' + u.uid, '1'); } catch (_e) {} }
+      return ok;
+    } catch (_e) { return false; }
+  };
+
+  // r421 guest checkout: /?claim=<token> from the order-confirmation email.
+  // The server attaches the guest order(s) to the account for that email
+  // (creating it if needed) and returns a custom token; we sign in with it
+  // and open Orders. Runs once on load; the param is stripped first.
+  (async function handleGuestClaim() {
+    let token = null;
+    try {
+      const u = new URL(window.location.href);
+      token = window.__tbClaimToken || u.searchParams.get('claim');
+      window.__tbClaimToken = null;
+      if (!token) return;
+      u.searchParams.delete('claim');
+      window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+    } catch (_e) { return; }
+    const toast = (m, k) => { try { window.showToast && window.showToast(m, k); } catch (_e) {} };
+    // Let the page and the restored sign-in settle first: a call fired in
+    // the first milliseconds of page load can stall behind the service
+    // worker taking control.
+    try { if (auth.authStateReady) await auth.authStateReady(); } catch (_e) {}
+    if (document.readyState !== 'complete') await new Promise((r) => window.addEventListener('load', r, { once: true }));
+    await new Promise((r) => setTimeout(r, 300));
+    try {
+      const res = await httpsCallable(fns, 'claimGuestOrder')({ token });
+      const d = (res && res.data) || {};
+      if (d.customToken) {
+        if (auth.currentUser && auth.currentUser.uid) { try { await fbSignOut(auth); } catch (_e) {} }
+        await signInWithCustomToken(auth, d.customToken);
+      }
+      toast(d.isNewAccount ? 'Your TeeBox account is ready and your order is saved.' : 'Your order is saved to your TeeBox account.', 'success');
+      setTimeout(() => { try { window.__actions && window.__actions['view-my-orders'] && window.__actions['view-my-orders'](); } catch (_e) {} }, 1200);
+    } catch (e) {
+      try { console.warn('[claim] failed:', e && (e.code || ''), e && e.message); } catch (_e) {}
+      toast((e && e.message) || 'That link didn’t work. Sign in with the email you checked out with to see your order.', 'error');
+    }
+  })();
+
   window.signOut = async function() {
     if (!confirm('Sign out?')) return;
     // Tear down any open UI before flipping auth state — otherwise an
@@ -2474,6 +2523,13 @@
             if (window.openSavedSearches) { window.openSavedSearches(); return; }
             break;
           case 'payouts':
+            // r422: teebox://payouts/setup (payout-setup reminders) goes
+            // straight into Stripe onboarding; plain teebox://payouts keeps
+            // opening the dashboard. Older builds treat both as the latter.
+            if (id === 'setup' && window.__actions && window.__actions['stripe-connect']) {
+              setTimeout(() => { try { window.__actions['stripe-connect'](); } catch (_e) {} }, 300);
+              return;
+            }
             if (window.openShopDashboard) { window.openShopDashboard(); return; }
             break;
           case 'bingo':
@@ -3599,6 +3655,20 @@
       // renew from the My Shop dashboard. expireListings also tops up any
       // shorter expiry written by older app builds.
       const expiresAt = new Date(Date.now() + 182 * 24 * 60 * 60 * 1000);
+      // r422 "list now, publish after payouts": a seller who isn't
+      // payment-ready (no Stripe account, or charges not enabled) saves the
+      // listing as hidden/awaiting_payouts. It stays out of browse, search,
+      // category, other people's view of the storefront, shared links and
+      // the Meta feed, and publishes automatically when Stripe enables
+      // charges (server). Fresh read so a just-onboarded seller goes live.
+      // The rules enforce it: a not-ready seller's 'active' write is demoted
+      // server-side within seconds.
+      let __payReady = window.STRIPE_CHARGES_ENABLED === true;
+      try {
+        const _us = await getDoc(doc(db, 'users', window.CURRENT_USER.uid));
+        __payReady = !!(_us.exists() && _us.data().stripeChargesEnabled === true);
+        window.STRIPE_CHARGES_ENABLED = __payReady;
+      } catch (_e) { /* keep the cached flag */ }
       docRef = await addDoc(collection(db, 'listings'), {
         title, brand, cat, ask: price,
         condition, desc, badge: 'new',
@@ -3607,7 +3677,8 @@
         specCategory: window.getSpecCategory ? (window.getSpecCategory() || 'other') : 'other',
         specs: window.collectSpecs ? window.collectSpecs() : {},
         photos: [], sellerId: window.CURRENT_USER.uid,
-        status: 'active', createdAt: serverTimestamp(),
+        ...(__payReady ? { status: 'active' } : { status: 'hidden', hiddenReason: 'awaiting_payouts' }),
+        createdAt: serverTimestamp(),
         expiresAt,
         // Quantity in stock. Most listings are 1 (used unique gear);
         // sellers with bulk inventory (gloves, balls, hats) can list
@@ -3701,7 +3772,11 @@
         }
       } catch (_e) { /* analytics never blocks publish */ }
       closeSellModalDirect();
-      showToast("You're live — your listing is on the marketplace now.", 'success');
+      if (__payReady) {
+        showToast("You're live — your listing is on the marketplace now.", 'success');
+      } else {
+        showToast('Saved. Finish payout setup to publish it.', 'success');
+      }
       // 2026-11-09 (founder): after publishing, a seller without payouts gets
       // the "connect payouts now so you get paid when it sells" pop-up
       // (Set up payouts / Later). Still no background Connect account: the
@@ -3709,12 +3784,8 @@
       // every lister who never sold (r396). The flag is a fresh read so an
       // onboarded seller never sees it.
       (async () => {
-        let ready = window.STRIPE_CHARGES_ENABLED === true;
-        try {
-          const snap = await getDoc(doc(db, 'users', window.CURRENT_USER.uid));
-          ready = !!(snap.exists() && snap.data().stripeChargesEnabled === true);
-          window.STRIPE_CHARGES_ENABLED = ready;
-        } catch (_e) { /* fall back to the flag read at sell-open */ }
+        // r422: readiness was read fresh just before the create.
+        const ready = __payReady;
         // One post-publish prompt at a time. Payouts not connected: the payout
         // pop-up only; the push pre-prompt ("get buyer alerts") is queued and
         // shows once the screen is clear — after Later, or back from payout
