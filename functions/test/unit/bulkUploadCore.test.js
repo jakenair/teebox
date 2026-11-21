@@ -60,7 +60,7 @@ function deps(db, over) {
 const req = (rows, over) => ({uid: "u1", uploadId: "upload_abcdefghijkl", rowsTotal: 50, fileName: "inv.csv", rows, ...over});
 
 test("valid rows are created through the Sell-form path; a bad row never blocks the others", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true, stripeChargesEnabled: true}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}});
   const {d} = deps(db);
   const r = await B.processBatch(d, req([row(1), row(2, {price: "2"}), row(3)]));
   assert.deepEqual(r.results.map((x) => x.status), ["created", "failed", "created"]);
@@ -75,7 +75,7 @@ test("valid rows are created through the Sell-form path; a bad row never blocks 
 });
 
 test("r422: a seller without payouts gets hidden/awaiting_payouts listings, never active", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
   const {d} = deps(db);
   const r = await B.processBatch(d, req([row(1)]));
   assert.equal(r.results[0].status, "created");
@@ -86,7 +86,7 @@ test("r422: a seller without payouts gets hidden/awaiting_payouts listings, neve
 });
 
 test("retrying a batch never double-creates", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
   const {d} = deps(db);
   const a = await B.processBatch(d, req([row(1)]));
   const b = await B.processBatch(d, req([row(1)]));
@@ -96,7 +96,7 @@ test("retrying a batch never double-creates", async () => {
 });
 
 test("first 5 rows all flagged -> whole upload held; later rows not created; admin alerted once", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
   const {d, held} = deps(db, {scan: async () => true});
   const r1 = await B.processBatch(d, req([1, 2, 3, 4, 5].map((i) => row(i))));
   assert.deepEqual(r1.results.map((x) => x.status), ["created", "created", "created", "created", "created"]);
@@ -108,7 +108,7 @@ test("first 5 rows all flagged -> whole upload held; later rows not created; adm
 });
 
 test("4 of the first 5 flagged -> not held", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
   let i = 0;
   const {d, held} = deps(db, {scan: async () => (++i !== 3)});
   const r = await B.processBatch(d, req([1, 2, 3, 4, 5, 6].map((k) => row(k))));
@@ -118,20 +118,20 @@ test("4 of the first 5 flagged -> not held", async () => {
 });
 
 test("daily cap: 25 for standard sellers, the rest fail with a reset time; 200 for approved sellers", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}, "users/u1/rateLimits/bulkListingCreate":
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}, "users/u1/rateLimits/bulkListingCreate":
     {count: 24, cap: 25, resetAt: TS.fromMillis(1e12 + 3600e3)}});
   const {d} = deps(db);
   const r = await B.processBatch(d, req([row(1), row(2)]));
   assert.deepEqual(r.results.map((x) => x.status), ["created", "failed"]);
   assert.equal(r.results[1].errors[0].code, "daily-limit");
-  const db2 = fakeDb({"users/u1": {sellerVerified: true, integrationsApproved: true}, "users/u1/rateLimits/bulkListingCreate":
+  const db2 = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, integrationsApproved: true}, "users/u1/rateLimits/bulkListingCreate":
     {count: 24, cap: 200, resetAt: TS.fromMillis(1e12 + 3600e3)}});
   const r2 = await B.processBatch(deps(db2).d, req([row(1), row(2)]));
   assert.deepEqual(r2.results.map((x) => x.status), ["created", "created"]);
 });
 
 test("upload limits: 200 rows max, 10 per batch, someone else's upload id refused", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}, "bulkUploads/upload_abcdefghijkl": {sellerId: "u2", status: "open"}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}, "bulkUploads/upload_abcdefghijkl": {sellerId: "u2", status: "open"}});
   const {d} = deps(db);
   await assert.rejects(B.processBatch(d, req([row(1)], {rowsTotal: 201, uploadId: "upload_other_123456"})), /Up to 200 rows/);
   await assert.rejects(B.processBatch(d, req(Array.from({length: 11}, (_, i) => row(i + 1)), {uploadId: "upload_other_123456"})), /at most 10/);
@@ -139,7 +139,7 @@ test("upload limits: 200 rows max, 10 per batch, someone else's upload id refuse
 });
 
 test("photo files: listing waits for the browser upload; only the seller's own folder URLs attach; sweep takes down orphans", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
   const {d} = deps(db);
   const r = await B.processBatch(d, req([row(1, {price: "450"}), row(2)].map((x) => ({...x, photoUrls: [], photoFiles: 4}))));
   const [a, b] = r.results;
@@ -159,10 +159,13 @@ test("photo files: listing waits for the browser upload; only the seller's own f
 test("unverified email, banned, or no Seller Terms -> whole request refused", async () => {
   const db = fakeDb({"users/u1": {}});
   await assert.rejects(B.processBatch(deps(db).d, req([row(1)])), /Seller Terms/);
+  // r428: Seller Terms without the 18+ confirmation is refused too.
+  const db2 = fakeDb({"users/u1": {sellerVerified: true}});
+  await assert.rejects(B.processBatch(deps(db2).d, req([row(1)])), /confirm in TeeBox|18 or older/i);
 });
 
 test("dry run validates with the server's own messages and creates nothing", async () => {
-  const db = fakeDb({"users/u1": {sellerVerified: true}});
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
   const r = await B.processBatch(deps(db).d, req([row(1), row(2, {condition: "mint"})], {dryRun: true}));
   assert.equal(r.dryRun, true);
   assert.equal(r.cap, 25);

@@ -25,6 +25,7 @@
 //   bulk upload never locks a seller out of the Sell form.
 
 const schema = require("./listingSchema");
+const {sellerConsentStatus, CONFIRM_MESSAGE} = require("./sellerConsent");
 
 const CAP_STANDARD = 25;
 const CAP_HIGH = 200;
@@ -62,8 +63,11 @@ async function assertSellerCanList({db, auth, uid}) {
   const snap = await db.doc(`users/${uid}`).get();
   const user = snap.exists ? (snap.data() || {}) : {};
   if (user.banned === true) throw new ListingCreateError("permission-denied", "This account can't list items.");
-  if (user.sellerVerified !== true) {
-    throw new ListingCreateError("failed-precondition", "Agree to the Seller Terms before listing (you'll see them the first time you list).");
+  // r428: tools never tick the 18+ / Seller Terms boxes. The seller confirms
+  // both once in TeeBox (lib/sellerConsent); without that, refuse clearly.
+  const consent = sellerConsentStatus(user);
+  if (!consent.ok) {
+    throw new ListingCreateError("failed-precondition", CONFIRM_MESSAGE);
   }
   // r422 list-first: a seller Stripe hasn't enabled yet still lists, but the
   // listing saves hidden/awaiting_payouts and publishes when charges enable.

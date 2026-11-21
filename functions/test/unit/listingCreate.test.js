@@ -57,8 +57,8 @@ test("quota: grants up to the cap in a rolling 24h window, then resets", async (
 
 test("seller gate: verified email (or phone), not banned, Seller Terms agreed", async () => {
   const auth = (u) => ({getUser: async () => u});
-  const db = fakeDb({"users/ok": {sellerVerified: true}, "users/banned": {sellerVerified: true, banned: true},
-    "users/noterms": {}, "users/pro": {sellerVerified: true, tier: "pro"}});
+  const db = fakeDb({"users/ok": {sellerVerified: true, sellerAge18At: 1}, "users/banned": {sellerVerified: true, sellerAge18At: 1, banned: true},
+    "users/noterms": {}, "users/pro": {sellerVerified: true, sellerAge18At: 1, tier: "pro"}, "users/noage": {sellerVerified: true}});
   const ok = await C.assertSellerCanList({db, auth: auth({emailVerified: true}), uid: "ok"});
   assert.equal(ok.cap, 25);
   assert.equal((await C.assertSellerCanList({db, auth: auth({emailVerified: true}), uid: "pro"})).cap, 200);
@@ -66,6 +66,7 @@ test("seller gate: verified email (or phone), not banned, Seller Terms agreed", 
   await assert.rejects(C.assertSellerCanList({db, auth: auth({emailVerified: false, providerData: []}), uid: "ok"}), /Verify your email/);
   await assert.rejects(C.assertSellerCanList({db, auth: auth({emailVerified: true}), uid: "banned"}), /can't list/);
   await assert.rejects(C.assertSellerCanList({db, auth: auth({emailVerified: true}), uid: "noterms"}), /Seller Terms/);
+  await assert.rejects(C.assertSellerCanList({db, auth: auth({emailVerified: true}), uid: "noage"}), /18 or older/);
   await assert.rejects(C.assertSellerCanList({db, auth: auth({emailVerified: true, disabled: true}), uid: "ok"}), /disabled/);
 });
 

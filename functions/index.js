@@ -2290,6 +2290,7 @@ async function emailVerifiedLive(request) {
 //   the terms of service"; swap the placeholder logic for real
 //   KYC (ID check, bank-account verification) when ready.
 // ─────────────────────────────────────────────────────────────
+const {SELLER_TERMS_VERSION} = require("./lib/sellerConsent");
 exports.requestSellerVerification = onCall(USER_CALLABLE, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Must be signed in");
@@ -2319,6 +2320,10 @@ exports.requestSellerVerification = onCall(USER_CALLABLE, async (request) => {
       sellerVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
       termsAgreed: true,
       termsAgreedAt: admin.firestore.FieldValue.serverTimestamp(),
+      // r428: which Seller Terms they agreed to (server-written; not
+      // client-writable). CSV / API / extension listings rely on this
+      // once-per-account consent (lib/sellerConsent) instead of tool ticks.
+      sellerTermsVersion: SELLER_TERMS_VERSION,
       // 18+ to sell (2026-11-03). Optional here so shipped iOS builds
       // without the checkbox can still list; createStripeOnboardingLink
       // enforces it before any Stripe step.

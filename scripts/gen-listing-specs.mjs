@@ -39,7 +39,7 @@ export function buildSpecs() {
   if (!schema || !schema.driver) throw new Error("SPEC_SCHEMA did not evaluate");
 
   const html = readFileSync(HTML, "utf8");
-  const sel = html.match(/<select id="sellCondition">([\s\S]*?)<\/select>/);
+  const sel = html.match(/<select id="sellCondition"[^>]*>([\s\S]*?)<\/select>/);
   if (!sel) throw new Error("#sellCondition not found in index.html");
   const conditions = [...sel[1].matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1].trim());
 
