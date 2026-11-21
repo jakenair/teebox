@@ -16,6 +16,8 @@ const FILES = [
   "lib/photoFetch.js",
   "sellerApi.js", // Phase 2a (checked once it exists)
   "lib/sellerApiCore.js",
+  "lib/sellerApiKeys.js",
+  "lib/sellerApiConfig.js",
 ];
 const FORBIDDEN = [
   [/require\(\s*["']stripe["']\s*\)/, "requires the Stripe SDK"],

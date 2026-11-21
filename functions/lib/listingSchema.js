@@ -168,7 +168,13 @@ function buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paym
   };
 }
 
-const STORAGE_URL_RE = /^https:\/\/(firebasestorage\.googleapis\.com\/v0\/b\/teebox-market\.firebasestorage\.app\/|teebox-market\.firebasestorage\.app\/)/;
+// Photos must live in OUR bucket. Live: teebox-market only (= the rules'
+// allPhotosInBucket). In the sandbox project (and the emulator) that
+// project's own bucket is accepted too, so the same code runs there.
+const BUCKETS = [...new Set(["teebox-market", require("./sellerApiConfig").projectId() || "teebox-market"])]
+    .map((b) => (b + ".firebasestorage.app").replace(/[.]/g, "\\."));
+const STORAGE_URL_RE = new RegExp("^https://(firebasestorage\\.googleapis\\.com/v0/b/(" + BUCKETS.join("|") +
+    ")/|(" + BUCKETS.join("|") + ")/)");
 
 /**
  * Mirror of firestore.rules isValidListingCreate for a concrete document

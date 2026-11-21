@@ -8409,6 +8409,8 @@ exports.stampListingPriceEstimate = require("./priceEstimate").stampListingPrice
 Object.assign(exports, require("./stillAvailableRecheck"));
 // Seller Integrations Phase 1 (2026-11-17): CSV bulk upload. No payment code.
 Object.assign(exports, require("./bulkListings"));
+// Seller API v1 (crosslister partners), 2026-11-21. NOT deployed yet.
+Object.assign(exports, require("./sellerApi"));
 
 // Avatar w96/w256 WebP derivatives. Additive only — no moderation, no purge,
 // never rewrites the original. See the header of avatarVariants.js.
