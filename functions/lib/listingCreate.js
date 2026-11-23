@@ -132,7 +132,9 @@ async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, 
  * "photos_missing") instead of staying live without them.
  * @return {Promise<{ok: boolean, photos: number, reason?: string}>}
  */
-async function attachListingPhotos({db, FieldValue, uid, listingId, urls}) {
+async function attachListingPhotos({db, FieldValue, uid, listingId, urls, isPhotoUrl}) {
+  // Our bucket only, except in the API sandbox, which stores no files.
+  const okUrl = isPhotoUrl || ((u) => schema.STORAGE_URL_RE.test(u));
   const ref = db.doc(`listings/${listingId}`);
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -140,7 +142,7 @@ async function attachListingPhotos({db, FieldValue, uid, listingId, urls}) {
     const l = snap.data() || {};
     if (l.sellerId !== uid) return {ok: false, photos: 0, reason: "not-yours"};
     const all = [...(Array.isArray(l.photos) ? l.photos : []), ...(urls || [])]
-        .filter((u) => typeof u === "string" && schema.STORAGE_URL_RE.test(u));
+        .filter((u) => typeof u === "string" && okUrl(u));
     const photos = [...new Set(all)].slice(0, schema.MAX_PHOTOS);
     const need = Number(l.ask) >= schema.HIGH_VALUE ? schema.MIN_PHOTOS_HIGH_VALUE : 1;
     if (photos.length < need) {

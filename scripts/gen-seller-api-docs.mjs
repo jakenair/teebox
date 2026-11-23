@@ -20,8 +20,8 @@ const schema = require(path.join(FN, "lib/listingSchema"));
 const lc = require(path.join(FN, "lib/listingCreate"));
 const ERRORS = JSON.parse(fs.readFileSync(path.join(ROOT, "developers/errors.json"), "utf8"));
 
-const live = config.resolve({GCLOUD_PROJECT: config.LIVE_PROJECT});
-const sandbox = config.resolve({GCLOUD_PROJECT: config.SANDBOX_PROJECT});
+const live = config.resolve("live", {GCLOUD_PROJECT: config.LIVE_PROJECT});
+const sandbox = config.resolve("test", {GCLOUD_PROJECT: config.LIVE_PROJECT});
 const L = config.LIMITS;
 const cats = core.serializeCategories();
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -112,6 +112,9 @@ const openapi = {
     },
     "/v1/listings/{id}/end": {parameters: [idParam], post: {operationId: "end", summary: "End a listing",
       responses: {200: {description: "OK", ...json(withId({listing: ref("Listing"), already_ended: {type: "boolean"}}))}, ...errorsFor(404, 409, ...COMMON)}}},
+    "/v1/sandbox/listings/{id}/sell": {parameters: [idParam], post: {operationId: "sandbox_sell", summary: "Sandbox only: mark units sold",
+      requestBody: {required: false, ...json({type: "object", additionalProperties: false, properties: {quantity: int({minimum: 1, default: 1})}})},
+      responses: {200: {description: "OK", ...json(withId({listing: ref("Listing")}))}, ...errorsFor(400, 404, 409, 422, ...COMMON)}}},
   },
   components: {
     securitySchemes: {

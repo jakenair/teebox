@@ -1,32 +1,29 @@
 #!/usr/bin/env node
 "use strict";
-// Fill the Seller API SANDBOX with realistic fake sellers and listings, one or
-// more in every category. Refuses to run on any project except the sandbox or
-// the emulator's demo-teebox.
+// Fill the Seller API SANDBOX with fake sellers and listings, at least one
+// listing in every category. Writes only sandbox_* collections, through
+// lib/sandboxDb.js, so it can't reach real data in any project. No Auth users,
+// no Storage files, no triggers.
 //
-//   FIRESTORE_EMULATOR_HOST=... FIREBASE_AUTH_EMULATOR_HOST=... \
-//   FIREBASE_STORAGE_EMULATOR_HOST=... node scripts/seed-sandbox.cjs --project demo-teebox
-//   node scripts/seed-sandbox.cjs --project <sandbox project id>
-//   ... --clear     remove everything this script created, and nothing else
+//   node scripts/seed-sandbox.cjs --project <id>            fill or reset
+//   node scripts/seed-sandbox.cjs --project <id> --clear    remove only what this script made
 //
-// Safe to re-run: fixed ids, so it resets the same records. Listings go through
-// listingSchema (the same validation and document the API writes). Every
-// record is marked; sellers use @example.test addresses that can't receive mail.
+// Safe to re-run: fixed ids. Listings are validated and built by listingSchema,
+// the same code the API uses. Set FIRESTORE_EMULATOR_HOST for the emulator
+// (required for demo-* projects).
 
-const {SANDBOX_PROJECT} = require("../lib/sellerApiConfig");
-const DEMO = "demo-teebox";
+const {sandboxDb} = require("../lib/sandboxDb");
 
 /** Pure: may the seed run? @return {string|null} why not, or null */
 function refuse(project, env) {
-  if (project !== DEMO && project !== SANDBOX_PROJECT) return `refusing: project must be ${DEMO} or ${SANDBOX_PROJECT}`;
-  const ids = [env.GCLOUD_PROJECT, env.GOOGLE_CLOUD_PROJECT].filter(Boolean);
-  try { const p = JSON.parse(env.FIREBASE_CONFIG || "{}").projectId; if (p) ids.push(p); } catch (_e) { /* not JSON */ }
-  if (ids.some((p) => p !== project)) return "refusing: the environment names a different project";
-  const hosts = ["FIRESTORE_EMULATOR_HOST", "FIREBASE_AUTH_EMULATOR_HOST", "FIREBASE_STORAGE_EMULATOR_HOST"];
-  if (project === DEMO && !hosts.every((h) => env[h])) return `refusing: ${DEMO} only runs against the Firestore, Auth and Storage emulators`;
-  if (project !== DEMO && hosts.some((h) => env[h])) return "refusing: emulator variables are set for a real project";
+  if (!project || !/^[a-z][a-z0-9-]{4,40}$/.test(project)) return "--project <id> is required";
+  if (project.startsWith("demo-") && !env.FIRESTORE_EMULATOR_HOST) return "refusing: demo projects only run on the emulator";
+  if (!project.startsWith("demo-") && env.FIRESTORE_EMULATOR_HOST) return "refusing: FIRESTORE_EMULATOR_HOST is set for a real project";
   return null;
 }
+
+// A public image that always loads; the sandbox stores URLs, never files.
+const PHOTO = (n) => `https://teeboxmarket.com/icon-512.png?sandbox=${n}`;
 
 const SELLERS = [
   {id: "sbseller-ready", name: "Fairway Finds", ready: true},
@@ -57,7 +54,7 @@ const ITEMS = [
 ];
 
 /** Pure: the listing documents, validated by the same code the API uses. */
-function buildListings({FieldValue, Timestamp, nowMs, bucket}) {
+function buildListings({FieldValue, Timestamp, nowMs}) {
   const schema = require("../lib/listingSchema");
   return ITEMS.map(([category, title, brand, condition, price, specs, o = {}], i) => {
     const id = `sandbox${String(i + 1).padStart(3, "0")}`;
@@ -78,8 +75,7 @@ function buildListings({FieldValue, Timestamp, nowMs, bucket}) {
     if (failed.length) throw new Error(`${id}: ${failed.join(", ")}`);
     const at = Timestamp.fromMillis(nowMs - (ITEMS.length - i) * 3600e3);
     Object.assign(doc, {createdAt: at, updatedAt: at, sandboxSeed: true,
-      photos: Array.from({length: photoCount}, (_, n) =>
-        `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(`listings/${seller.id}/${id}/seed_${n}_.jpg`)}?alt=media&token=seed`)});
+      photos: Array.from({length: photoCount}, (_, n) => PHOTO(`${id}-${n}`))});
     if (o.sold) doc.quantitySold = o.sold;
     if (o.status) doc.status = o.status;
     if (o.status === "sold") { doc.soldAt = at; doc.quantitySold = doc.quantity; }
@@ -93,55 +89,36 @@ async function main() {
   const project = pi >= 0 ? argv[pi + 1] : "";
   const why = refuse(project, process.env);
   if (why) { console.error(why); process.exit(2); }
-  process.env.GCLOUD_PROJECT = project; // listingSchema accepts this project's bucket
   const admin = require("firebase-admin");
   admin.initializeApp({projectId: project});
-  const db = admin.firestore();
+  const db = sandboxDb(admin.firestore());
   const {FieldValue, Timestamp} = admin.firestore;
-  const listings = buildListings({FieldValue, Timestamp, nowMs: Date.now(), bucket: `${project}.firebasestorage.app`});
 
   if (argv.includes("--clear")) {
-    let n = 0;
     const mine = await db.collection("listings").where("sandboxSeed", "==", true).get();
-    for (const d of mine.docs) { await d.ref.delete(); n++; }
+    const b = db.batch();
+    mine.docs.forEach((d) => b.delete(d.ref));
     for (const s of SELLERS) {
-      await admin.storage().bucket(`${project}.firebasestorage.app`).deleteFiles({prefix: `listings/${s.id}/sandbox`});
+      b.delete(db.doc(`users/${s.id}/rateLimits/bulkListingCreate`));
+      b.delete(db.doc(`users/${s.id}`));
     }
-    for (const s of SELLERS) {
-      await db.doc(`users/${s.id}`).delete();
-      await admin.auth().deleteUser(s.id).catch((e) => { if (e.code !== "auth/user-not-found") throw e; });
-    }
-    console.log(`cleared ${n} listings, ${SELLERS.length} sellers`);
+    await b.commit();
+    console.log(`cleared ${mine.size} sandbox listings, ${SELLERS.length} sandbox sellers`);
     return;
   }
+  const listings = buildListings({FieldValue, Timestamp, nowMs: Date.now()});
+  const b = db.batch();
   for (const s of SELLERS) {
-    const props = {email: `${s.id}@example.test`, emailVerified: true, displayName: s.name};
-    try { await admin.auth().updateUser(s.id, props); } catch (e) {
-      if (e.code !== "auth/user-not-found") throw e;
-      await admin.auth().createUser({uid: s.id, ...props}); // no password: nobody can sign in
-    }
-    await db.doc(`users/${s.id}`).set({displayName: s.name, isTestAccount: true, sandboxSeed: true,
-      sellerVerified: true, sellerAge18At: FieldValue.serverTimestamp(), sellerTermsVersion: require("../lib/sellerConsent").SELLER_TERMS_VERSION,
+    b.set(db.doc(`users/${s.id}`), {displayName: s.name, sandboxSeed: true, emailVerified: true,
+      sellerVerified: true, sellerAge18At: FieldValue.serverTimestamp(),
+      sellerTermsVersion: require("../lib/sellerConsent").SELLER_TERMS_VERSION,
       stripeChargesEnabled: s.ready, ...(s.approved ? {integrationsApproved: true} : {})});
   }
-  // Real (plain) photo files, so every photo URL the API returns works.
-  const sharp = require("sharp");
-  const bucket = admin.storage().bucket(`${project}.firebasestorage.app`);
-  const jpg = await sharp({create: {width: 1200, height: 1200, channels: 3, background: "#2d5e36"}}).jpeg().toBuffer();
-  let files = 0;
-  for (const l of listings) {
-    for (const u of l.doc.photos) {
-      await bucket.file(decodeURIComponent(u.match(/\/o\/([^?]+)/)[1])).save(jpg, {resumable: false,
-        metadata: {contentType: "image/jpeg", metadata: {firebaseStorageDownloadTokens: "seed", optimized: "true"}}});
-      files++;
-    }
-  }
-  const b = db.batch();
   for (const l of listings) b.set(db.doc(`listings/${l.id}`), l.doc);
   await b.commit();
   const byCat = {};
   for (const l of listings) byCat[l.doc.specCategory] = (byCat[l.doc.specCategory] || 0) + 1;
-  console.log(`seeded ${project}: ${SELLERS.length} sellers, ${listings.length} listings, ${files} photos`, JSON.stringify(byCat));
+  console.log(`seeded ${project}: ${SELLERS.length} sellers, ${listings.length} listings`, JSON.stringify(byCat));
 }
 
 module.exports = {refuse, buildListings, SELLERS, ITEMS};

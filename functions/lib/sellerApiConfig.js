@@ -1,13 +1,25 @@
 "use strict";
-// Seller API v1: environment config. Founder decisions 2026-11-20/21.
+// Seller API v1: environment config. Founder decisions 2026-11-20 to 11-23.
 //
-// One codebase serves two environments:
-//   live     project teebox-market   keys pk_live_ / sk_conn_live_
-//   sandbox  project teebox-sandbox  keys pk_test_ / sk_conn_test_
-// Anything else (the emulator's demo-teebox, unit tests) runs as sandbox.
+// One function serves two environments, chosen by the KEY on each request,
+// never by the project or the host:
+//   sandbox  pk_test_ / sk_conn_test_  data only in sandbox_* collections
+//   live     pk_live_ / sk_conn_live_  real listings
+// Every key that isn't a live key is sandbox; sandbox is the safe default.
 //
-// SWITCHING TO THE REAL SANDBOX PROJECT is this one line: the sandbox
-// project id. Nothing else names it.
+// LIVE IS OFF. With LIVE_API_ENABLED false every live key is refused before
+// anything is read. Turn it on only on the founder's word.
+const LIVE_API_ENABLED = false;
+
+// The sandbox runs inside the live project (founder, 2026-11-23). Until DNS
+// exists its address is the function URL; then change this one line.
+const SANDBOX_BASE_URL = "https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1";
+const LIVE_BASE_URL = "https://api.teeboxmarket.com/v1";
+
+// LONG-TERM OPTION: a separate sandbox project. Deploy this same function
+// there and point SANDBOX_BASE_URL at it. Nothing else changes: test keys
+// still use only sandbox_* collections, and live keys are refused there
+// because live runs only in LIVE_PROJECT.
 const SANDBOX_PROJECT = "teebox-sandbox";
 const LIVE_PROJECT = "teebox-market";
 
@@ -17,20 +29,32 @@ function projectId(env) {
   try { return JSON.parse(e.FIREBASE_CONFIG || "{}").projectId || ""; } catch (_e) { return ""; }
 }
 
-/** Resolve the environment from the project id. Pure (env injectable). */
-function resolve(env) {
+/** May live keys be used here? Pure (env injectable). */
+function liveEnabled(env) {
+  const e = env || process.env;
+  const pid = projectId(e);
+  // The emulator e2e exercises the live path against throwaway data.
+  if (e.FIRESTORE_EMULATOR_HOST && pid.startsWith("demo-") && e.TEEBOX_API_LIVE_IN_EMULATOR === "1") return true;
+  return LIVE_API_ENABLED === true && pid === LIVE_PROJECT;
+}
+
+/**
+ * Config for one mode. Anything but exactly "live" is the sandbox.
+ * @param {"live"|"test"} mode @param {object} [env]
+ */
+function resolve(mode, env) {
+  const live = mode === "live";
   const pid = projectId(env);
-  const live = pid === LIVE_PROJECT;
   return {
     projectId: pid,
     mode: live ? "live" : "test",
     live,
     sandbox: !live,
-    emulator: !live && pid !== SANDBOX_PROJECT,
-    bucket: `${pid || "demo-teebox"}.firebasestorage.app`,
+    liveEnabled: liveEnabled(env),
+    bucket: live ? `${pid || "demo-teebox"}.firebasestorage.app` : null, // the sandbox stores no files
     partnerPrefix: live ? "pk_live_" : "pk_test_",
     connectionPrefix: live ? "sk_conn_live_" : "sk_conn_test_",
-    baseUrl: live ? "https://api.teeboxmarket.com/v1" : "https://sandbox.api.teeboxmarket.com/v1",
+    baseUrl: live ? LIVE_BASE_URL : SANDBOX_BASE_URL,
     // The sandbox has no storefront, so its listings carry url: null.
     listingUrlBase: live ? "https://teeboxmarket.com/?listing=" : null,
   };
@@ -47,4 +71,5 @@ const LIMITS = {
   auditDays: 90,
 };
 
-module.exports = {resolve, projectId, LIMITS, SANDBOX_PROJECT, LIVE_PROJECT};
+module.exports = {resolve, projectId, liveEnabled, LIMITS, LIVE_API_ENABLED, SANDBOX_PROJECT, LIVE_PROJECT,
+  SANDBOX_BASE_URL, LIVE_BASE_URL};

@@ -18,6 +18,8 @@ const FILES = [
   "lib/sellerApiCore.js",
   "lib/sellerApiKeys.js",
   "lib/sellerApiConfig.js",
+  "lib/sellerApiSandbox.js",
+  "lib/sandboxDb.js",
 ];
 const FORBIDDEN = [
   [/require\(\s*["']stripe["']\s*\)/, "requires the Stripe SDK"],

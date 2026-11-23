@@ -20,6 +20,7 @@ const admin = require("firebase-admin");
 const core = require("./lib/sellerApiCore");
 const keys = require("./lib/sellerApiKeys");
 const config = require("./lib/sellerApiConfig");
+const {sandboxDeps} = require("./lib/sellerApiSandbox");
 const {fetchPhoto, storeListingPhoto} = require("./lib/photoFetch");
 const {opsAlert, OPS_ALERT_WEBHOOK} = require("./opsAlert");
 
@@ -44,8 +45,8 @@ function storagePath(url) {
   try { return decodeURIComponent(m[1]); } catch (_e) { return null; }
 }
 
-function deps() {
-  const cfg = config.resolve();
+function liveDeps() {
+  const cfg = config.resolve("live");
   const bucket = admin.storage().bucket(cfg.bucket);
   return {
     db: admin.firestore(), auth: admin.auth(),
@@ -65,14 +66,32 @@ function deps() {
           logger.warn("sellerApi: photo GC failed", {listingId, p, err: e && e.message}));
       }
     },
-    logError: (msg, e) => logger.error(msg, e),
+    logError,
   };
 }
+
+const logError = (msg, e) => logger.error(msg, e);
+
+// The keys' prefix picks the environment. Live is refused until the founder
+// turns it on (config.LIVE_API_ENABLED); everything else is the sandbox.
+const environments = {
+  logError,
+  forMode: (mode) => {
+    if (mode === "live") {
+      if (!config.liveEnabled()) {
+        throw new keys.ApiError(403, "live_not_open", "The live API isn't open yet. Use your test keys.");
+      }
+      return liveDeps();
+    }
+    return sandboxDeps({firestore: admin.firestore(), FieldValue: admin.firestore.FieldValue,
+      Timestamp: admin.firestore.Timestamp, logError});
+  },
+};
 
 exports.sellerApi = onRequest(
     {region: REGION, memory: "1GiB", timeoutSeconds: 120, concurrency: 20, maxInstances: 10, cors: false},
     async (req, res) => {
-      const out = await core.handle(deps(), {
+      const out = await core.handle(environments, {
         method: req.method, path: req.path, query: req.query || {}, headers: req.headers || {},
         body: req.body, ip: req.ip,
       });
@@ -104,7 +123,8 @@ exports.listApiPartners = onCall(CALLABLE, async (req) => {
 
 exports.createApiConnection = onCall(CALLABLE, async (req) => {
   const uid = signedIn(req);
-  const d = deps();
+  if (!config.liveEnabled()) throw new HttpsError("failed-precondition", "Connected tools aren't open yet.");
+  const d = {db: admin.firestore(), FieldValue: admin.firestore.FieldValue, cfg: config.resolve("live")};
   try {
     const r = await keys.createConnection(d, {uid, partnerId: String((req.data || {}).partnerId || "")});
     logger.info("createApiConnection", {uid, partnerId: r.partnerId, connectionId: r.connectionId, replaced: r.replaced});

@@ -52,6 +52,11 @@ test("every route has a section and a curl example on the page, and no others", 
   assert.deepEqual(names.sort(), [...routerNames].sort());
 });
 
+test("the quickstart uses the sandbox base URL from config", () => {
+  assert.ok(html.includes(`export TEEBOX=${config.SANDBOX_BASE_URL}\n`));
+  assert.ok(spec.servers[0].url + "/v1" === config.SANDBOX_BASE_URL);
+});
+
 test("curl examples use real routes, and their create bodies pass validation", () => {
   const codes = [...html.matchAll(/<pre><code>([\s\S]*?)<\/code><\/pre>/g)].map((m) => m[1].replace(/&amp;/g, "&"));
   let bodies = 0;
@@ -63,7 +68,7 @@ test("curl examples use real routes, and their create bodies pass validation", (
     const d = c.match(/-d '([\s\S]*)'/);
     if (!d) continue;
     const body = JSON.parse(d[1]);
-    const allowed = r.name === "create" ? core.CREATE_FIELDS : core.PATCH_FIELDS;
+    const allowed = {create: core.CREATE_FIELDS, patch: core.PATCH_FIELDS, sandbox_sell: ["quantity"]}[r.name];
     for (const k of Object.keys(body)) assert.ok(allowed.includes(k), k);
     if (r.name === "create") {
       const v = schema.validateListingInput({...body, cat: body.browse_category, photoCount: body.photo_urls.length});
@@ -78,13 +83,14 @@ test("every error code the API can return is documented with its status, and no 
   const inCode = new Set([...src.matchAll(/ApiError\((\d{3}), "([a-z_]+)"/g)].map((m) => `${m[1]} ${m[2]}`));
   // thrown only by the signed-in callables, never by the REST API
   for (const c of ["404 partner_not_found", "404 connection_not_found"]) assert.ok(inCode.delete(c), c);
+  inCode.add("403 live_not_open"); // thrown by sellerApi.js when it picks the environment
   inCode.add("500 internal");
   assert.deepEqual(errors.map((e) => `${e.status} ${e.code}`).sort(), [...inCode].sort());
   for (const e of errors) assert.ok(html.includes(`<code>${e.code}</code>`), e.code);
 });
 
 test("listing fields, statuses and input fields match the code", () => {
-  const keys = Object.keys(core.serializeListing("x", {}, config.resolve({}), null)).sort();
+  const keys = Object.keys(core.serializeListing("x", {}, config.resolve("test", {}), null)).sort();
   assert.deepEqual(Object.keys(spec.components.schemas.Listing.properties).sort(), keys);
   for (const k of keys) assert.ok(html.includes(`<code>${k}</code>`), "field on the page: " + k);
   for (const s of core.API_STATUSES) assert.ok(html.includes(`<td><code>${s}</code></td>`), "status on the page: " + s);

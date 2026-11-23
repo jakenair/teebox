@@ -55,11 +55,11 @@ function header(headers, name) {
 }
 
 /**
- * Authenticate a request. Reads the partner, the connection and the seller
- * fresh every time (that is what makes the kill switch instant).
- * @return {Promise<{partnerId, partner, connectionId, connection, uid, user}>}
+ * Read and check the two keys' shape. No database access. The keys' own prefix
+ * decides the environment, so this runs before any database handle is chosen.
+ * @return {{pk: string, ck: string, mode: "live"|"test"}}
  */
-async function authenticate({db, auth, cfg}, headers) {
+function readKeys(headers) {
   const pk = header(headers, "x-teebox-partner-key").trim();
   const bearer = header(headers, "authorization").trim();
   const ck = bearer.replace(/^Bearer\s+/i, "");
@@ -67,12 +67,23 @@ async function authenticate({db, auth, cfg}, headers) {
   if (!bearer || ck === bearer) throw new ApiError(401, "missing_connection_key", "Send the seller's connection key as: Authorization: Bearer sk_conn_...");
   if (!KEY_RE.test(pk) || !pk.startsWith("pk_")) throw new ApiError(401, "invalid_partner_key", "That partner key isn't valid.");
   if (!KEY_RE.test(ck) || !ck.startsWith("sk_conn_")) throw new ApiError(401, "invalid_connection_key", "That connection key isn't valid.");
-  if (keyMode(pk) !== cfg.mode || keyMode(ck) !== cfg.mode) {
-    throw new ApiError(401, "wrong_environment", cfg.live ?
-      "Test keys only work in the sandbox. Use your live keys here." :
-      "Live keys don't work in the sandbox. Use your pk_test_ and sk_conn_test_ keys.");
+  const mode = keyMode(pk);
+  if (mode !== keyMode(ck)) {
+    throw new ApiError(401, "wrong_environment", "Use a test partner key with a test connection key, or a live one with a live one. They can't be mixed.");
   }
+  return {pk, ck, mode: mode === "live" ? "live" : "test"};
+}
 
+/**
+ * Authenticate a request. Reads the partner, the connection and the seller
+ * fresh every time (that is what makes the kill switch instant). `db` must be
+ * the handle for the keys' own environment.
+ * @return {Promise<{partnerId, partner, connectionId, connection, uid, user}>}
+ */
+async function authenticate({db, auth, cfg}, {pk, ck}) {
+  if (keyMode(pk) !== cfg.mode || keyMode(ck) !== cfg.mode) {
+    throw new ApiError(401, "wrong_environment", "These keys belong to the other environment.");
+  }
   const [pSnap, cSnap] = await Promise.all([
     db.doc(`apiKeys/${hashKey(pk)}`).get(), db.doc(`apiKeys/${hashKey(ck)}`).get()]);
   const pRef = pSnap.exists ? pSnap.data() : null;
@@ -209,7 +220,7 @@ async function listPartners({db}) {
 }
 
 module.exports = {
-  ApiError, authenticate, createPartner, rotatePartnerKey, setPartnerStatus,
+  ApiError, readKeys, authenticate, createPartner, rotatePartnerKey, setPartnerStatus,
   createConnection, revokeConnection, listConnections, listPartners,
   newKey, hashKey, keyMode, randomToken, header, KEY_RE,
 };

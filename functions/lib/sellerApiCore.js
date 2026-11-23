@@ -10,6 +10,7 @@
 //   GET    /v1/listings/{id}
 //   PATCH  /v1/listings/{id}           edit; quantity sync via quantity_available
 //   POST   /v1/listings/{id}/end       end (refused while a buyer is checking out)
+//   POST   /v1/sandbox/listings/{id}/sell   test keys only: pretend a buyer bought it
 //
 // Listings created here are the SAME document the Sell form writes
 // (lib/listingCreate + lib/listingSchema), so moderation, photo processing
@@ -19,6 +20,10 @@
 //   - daily cap 25 / 200 shared with CSV (lib/listingCreate.bulkCapFor)
 // A seller connected through an approved partner needs no individual approval
 // (founder ruling 2026-11-20); the partner key is the approval.
+//
+// ENVIRONMENTS: the keys' prefix picks the deps (lib/sellerApiConfig.js). Test
+// keys get lib/sellerApiSandbox.js, whose database handle can only reach
+// sandbox_* collections. This file never builds its own database handle.
 //
 // NO payments, payouts, refunds, transfers, orders or Stripe anywhere in here
 // (founder hard rule; test/unit/noMoneyIntegrations.test.js enforces it).
@@ -405,7 +410,7 @@ async function createListing(deps, ctx, body) {
       photoErrors.push({index: i, url: null, message: "upload failed: " + String(e && e.message || e)});
     }
   }
-  await lc.attachListingPhotos({db, FieldValue, uid: ctx.uid, listingId, urls: stored});
+  await lc.attachListingPhotos({db, FieldValue, uid: ctx.uid, listingId, urls: stored, isPhotoUrl: deps.isPhotoUrl});
   const snap = await db.doc(`listings/${listingId}`).get();
   return {status: 201, listingId, body: {listing: serializeListing(listingId, snap.data() || {}, deps.cfg, {partnerId: ctx.partnerId}),
     photo_errors: photoErrors}};
@@ -664,7 +669,30 @@ async function endListing(deps, ctx, id, reason) {
     already_ended: already}};
 }
 
+/** Sandbox only: the same result a real sale leaves on a listing. */
+async function sandboxSell(deps, ctx, id, rawBody) {
+  if (deps.cfg.mode !== "test") throw new ApiError(404, "not_found", "No such endpoint. See https://teeboxmarket.com/developers.");
+  const body = rawBody == null || rawBody === "" ? {} : rawBody;
+  checkBody(body, ["quantity"]);
+  const qty = body.quantity == null ? 1 : body.quantity;
+  if (!Number.isInteger(qty) || qty < 1) throw validationError([{field: "quantity", message: "quantity must be a whole number, 1 or more."}]);
+  const {db, FieldValue} = deps;
+  await db.runTransaction(async (tx) => {
+    const {ref, data: l} = await loadOwnListing(deps, ctx, id, tx);
+    if ((l.status || "active") !== "active") throw new ApiError(409, "listing_not_active", "Only an active listing can sell.");
+    const total = Math.max(1, Number(l.quantity) || 1);
+    const sold = Math.max(0, Number(l.quantitySold) || 0) + qty;
+    if (sold > total) throw validationError([{field: "quantity", message: "quantity is more than the units still for sale."}]);
+    tx.update(ref, {quantitySold: sold, updatedAt: FieldValue.serverTimestamp(),
+      ...(sold === total ? {status: "sold", soldAt: FieldValue.serverTimestamp()} : {})});
+  });
+  return getListing(deps, ctx, id);
+}
+
 // ── Router ─────────────────────────────────────────────────────────────────
+
+// A broken % escape is just an id that doesn't exist.
+function decodeId(v) { try { return decodeURIComponent(v); } catch (_e) { return ""; } }
 
 function route(method, path) {
   const p = String(path || "").split("?")[0].replace(/\/+$/, "");
@@ -676,10 +704,13 @@ function route(method, path) {
   if (rest === "/listings" && method === "GET") return {name: "list"};
   if (rest === "/listings" && method === "POST") return {name: "create"};
   let mm = rest.match(/^\/listings\/([^/]+)$/);
-  if (mm && method === "GET") return {name: "get", id: decodeURIComponent(mm[1])};
-  if (mm && method === "PATCH") return {name: "patch", id: decodeURIComponent(mm[1])};
+  if (mm && method === "GET") return {name: "get", id: decodeId(mm[1])};
+  if (mm && method === "PATCH") return {name: "patch", id: decodeId(mm[1])};
   mm = rest.match(/^\/listings\/([^/]+)\/end$/);
-  if (mm && method === "POST") return {name: "end", id: decodeURIComponent(mm[1])};
+  if (mm && method === "POST") return {name: "end", id: decodeId(mm[1])};
+  mm = rest.match(/^\/sandbox\/listings\/([^/]+)\/sell$/);
+  if (mm && method === "POST") return {name: "sandbox_sell", id: decodeId(mm[1])};
+  if (mm) return {name: "method_not_allowed"};
   const known = ["/me", "/categories", "/listings"].includes(rest) || /^\/listings\/[^/]+(\/end)?$/.test(rest);
   return known ? {name: "method_not_allowed"} : null;
 }
@@ -692,10 +723,13 @@ function errorBody(e) {
 
 /**
  * Handle one request. req: {method, path, query, headers, body, ip}
+ * env.forMode("test"|"live") returns that environment's deps, or throws an
+ * ApiError when it isn't open. Called only after the keys' shape is checked.
  * @return {Promise<{status: number, body: object, headers: object}>}
  */
-async function handle(deps, req) {
-  const started = deps.nowMs ? deps.nowMs() : Date.now();
+async function handle(env, req) {
+  const started = Date.now();
+  let deps = null;
   const requestId = "req_" + crypto.randomBytes(9).toString("base64url");
   const headers = {"X-Request-Id": requestId, "Cache-Control": "no-store"};
   const r = route(req.method, req.path);
@@ -703,7 +737,9 @@ async function handle(deps, req) {
   try {
     if (!r) throw new ApiError(404, "not_found", "No such endpoint. See https://teeboxmarket.com/developers.");
     if (r.name === "method_not_allowed") throw new ApiError(405, "method_not_allowed", `${req.method} isn't supported on ${req.path}.`);
-    ctx = await keys.authenticate(deps, req.headers);
+    const k = keys.readKeys(req.headers);
+    deps = env.forMode(k.mode);
+    ctx = await keys.authenticate(deps, k);
     Object.assign(headers, await rateLimit(deps, ctx));
     const q = req.query || {};
     switch (r.name) {
@@ -712,6 +748,7 @@ async function handle(deps, req) {
       case "list": result = await listListings(deps, ctx, q); break;
       case "get": result = await getListing(deps, ctx, r.id); break;
       case "patch": result = await patchListing(deps, ctx, r.id, req.body); break;
+      case "sandbox_sell": result = await sandboxSell(deps, ctx, r.id, req.body); break;
       case "end": result = await endListing(deps, ctx, r.id, "ended"); break;
       case "create": {
         idem = await idempotencyBegin(deps, ctx, keys.header(req.headers, "idempotency-key"), req.body);
@@ -728,7 +765,7 @@ async function handle(deps, req) {
     }
   } catch (e) {
     const err = e instanceof ApiError ? e : null;
-    if (!err && deps.logError) deps.logError("sellerApi: unexpected error", e);
+    if (!err && env.logError) env.logError("sellerApi: unexpected error", e);
     const status = err ? err.status : 500;
     const body = err ? errorBody(err) : {error: {code: "internal", message: "Something went wrong on our side. Retry, and contact TeeBox if it keeps happening."}};
     if (err && err.extra && err.extra.headers) Object.assign(headers, err.extra.headers);
@@ -737,7 +774,7 @@ async function handle(deps, req) {
   }
   post: {
     if (!ctx) break post;
-    const done = deps.nowMs ? deps.nowMs() : Date.now();
+    const done = Date.now();
     const mutating = req.method !== "GET";
     await audit(deps, {partnerId: ctx.partnerId, connectionId: ctx.connectionId, uid: ctx.uid, requestId,
       method: req.method, route: r ? r.name : null, listingId: result.listingId || (r && r.id) || null,

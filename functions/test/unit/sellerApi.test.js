@@ -8,22 +8,25 @@ const config = require("../../lib/sellerApiConfig");
 const core = require("../../lib/sellerApiCore");
 const keys = require("../../lib/sellerApiKeys");
 
-test("config: live only on teebox-market; sandbox project and emulator are test mode", () => {
-  const live = config.resolve({GCLOUD_PROJECT: "teebox-market"});
-  assert.equal(live.mode, "live");
-  assert.equal(live.partnerPrefix, "pk_live_");
-  assert.equal(live.bucket, "teebox-market.firebasestorage.app");
-  assert.equal(live.listingUrlBase, "https://teeboxmarket.com/?listing=");
-  const sb = config.resolve({GCLOUD_PROJECT: config.SANDBOX_PROJECT});
-  assert.equal(sb.mode, "test");
-  assert.equal(sb.emulator, false);
-  assert.equal(sb.bucket, config.SANDBOX_PROJECT + ".firebasestorage.app");
-  assert.equal(sb.listingUrlBase, null);
-  const emu = config.resolve({GCLOUD_PROJECT: "demo-teebox"});
-  assert.equal(emu.mode, "test");
-  assert.equal(emu.emulator, true);
-  assert.equal(config.resolve({FIREBASE_CONFIG: JSON.stringify({projectId: "teebox-market"})}).mode, "live");
-  assert.equal(config.resolve({}).mode, "test", "unknown project never runs live");
+test("config: the key's mode decides; anything but live is the sandbox", () => {
+  const env = {GCLOUD_PROJECT: "teebox-market"};
+  const live = config.resolve("live", env);
+  assert.deepEqual([live.mode, live.partnerPrefix, live.bucket, live.listingUrlBase],
+      ["live", "pk_live_", "teebox-market.firebasestorage.app", "https://teeboxmarket.com/?listing="]);
+  for (const m of ["test", undefined, "LIVE", ""]) {
+    const sb = config.resolve(m, env);
+    assert.deepEqual([sb.mode, sb.live, sb.partnerPrefix, sb.bucket, sb.listingUrlBase], ["test", false, "pk_test_", null, null]);
+  }
+});
+
+test("config: live keys are off everywhere", () => {
+  assert.equal(config.LIVE_API_ENABLED, false);
+  for (const p of ["teebox-market", config.SANDBOX_PROJECT, "demo-teebox", ""]) assert.equal(config.liveEnabled({GCLOUD_PROJECT: p}), false);
+  // the emulator override needs BOTH the emulator and a demo project
+  const o = {TEEBOX_API_LIVE_IN_EMULATOR: "1"};
+  assert.equal(config.liveEnabled({...o, GCLOUD_PROJECT: "teebox-market", FIRESTORE_EMULATOR_HOST: "x"}), false);
+  assert.equal(config.liveEnabled({...o, GCLOUD_PROJECT: "demo-teebox"}), false);
+  assert.equal(config.liveEnabled({...o, GCLOUD_PROJECT: "demo-teebox", FIRESTORE_EMULATOR_HOST: "x"}), true);
 });
 
 test("config: the sandbox project id is named in exactly one place", () => {
@@ -51,6 +54,9 @@ test("routes", () => {
   assert.deepEqual(core.route("PATCH", "/v1/listings/abc123"), {name: "patch", id: "abc123"});
   assert.deepEqual(core.route("POST", "/v1/listings/abc123/end"), {name: "end", id: "abc123"});
   assert.deepEqual(core.route("DELETE", "/v1/listings/abc123"), {name: "method_not_allowed"});
+  assert.deepEqual(core.route("POST", "/v1/sandbox/listings/abc/sell"), {name: "sandbox_sell", id: "abc"});
+  assert.deepEqual(core.route("GET", "/v1/sandbox/listings/abc/sell"), {name: "method_not_allowed"});
+  assert.equal(core.route("GET", "/v1/listings/%E0%A4%A").id, "", "a broken escape never throws");
   assert.equal(core.route("GET", "/v2/me"), null);
   assert.equal(core.route("GET", "/v1/orders"), null, "there is no orders endpoint");
 });
@@ -70,7 +76,7 @@ test("status mapping", () => {
 });
 
 test("serialise: quantity available only when active; specs drop duplicate brand", () => {
-  const cfg = config.resolve({GCLOUD_PROJECT: "teebox-market"});
+  const cfg = config.resolve("live", {GCLOUD_PROJECT: "teebox-market"});
   const l = {status: "active", quantity: 5, quantitySold: 2, quantityReserved: 1, ask: 120, specs: {brand: "Ping", loft: "9°"},
     createdAt: 1000, updatedAt: 5000, source: "api"};
   const s = core.serializeListing("abc", l, cfg, {partnerId: "x"});

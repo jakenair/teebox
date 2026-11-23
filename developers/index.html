@@ -95,19 +95,26 @@
 <div class="note" id="status"><p><strong>The sandbox is not open yet.</strong> This page describes version 1 as built. Neither base URL accepts requests today, and no keys have been issued. <a href="/support.html">Contact us</a> to hear when the sandbox opens.</p></div>
 <!-- gen:urls -->
 <div class="scroll"><table><thead><tr><th>Environment</th><th>Base URL</th><th>Keys</th><th>Status</th></tr></thead><tbody>
-<tr><td>Sandbox</td><td><code>https://sandbox.api.teeboxmarket.com/v1</code></td><td><code>pk_test_...</code> <code>sk_conn_test_...</code></td><td>Not open yet</td></tr>
+<tr><td>Sandbox</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_test_...</code> <code>sk_conn_test_...</code></td><td>Not open yet</td></tr>
 <tr><td>Live</td><td><code>https://api.teeboxmarket.com/v1</code></td><td><code>pk_live_...</code> <code>sk_conn_live_...</code></td><td>Not open yet</td></tr>
 </tbody></table></div>
 <!-- /gen:urls -->
-<p>Sandbox listings have no public page, so their <code>url</code> is <code>null</code>.</p>
+<p>Your keys choose the environment: test keys always use the sandbox, live keys always use live. The sandbox holds only fake sellers and listings, kept apart from the real ones.</p>
+<h3>How the sandbox differs</h3>
+<ul>
+  <li>Listings have no public page, so <code>url</code> is <code>null</code>. Nobody can buy them, and no emails are sent.</li>
+  <li>Photo URLs are checked for shape only and returned as you sent them. Nothing is downloaded.</li>
+  <li>Text isn't moderated. Put <code>sandboxviolation</code> in the text to test <code>content_violation</code>.</li>
+  <li>Use the <a href="#ep-sell">sandbox sell</a> call to test how your tool handles a sale.</li>
+</ul>
 
 <h2 id="quickstart">Quickstart</h2>
 <ol>
   <li>TeeBox approves your tool and issues a partner key.</li>
-  <li>A seller opens TeeBox, goes to Profile, Connected tools, picks your tool and gets a connection key, shown once. They paste it into your tool.</li>
+  <li>You get a connection key for a seller. In the sandbox, TeeBox sends you one for a fake seller. On live, the seller opens Profile, Connected tools in TeeBox, picks your tool, and pastes the key into it.</li>
   <li>Check the connection, then create a listing.</li>
 </ol>
-<div class="ex"><pre><code>export TEEBOX=https://sandbox.api.teeboxmarket.com/v1
+<div class="ex"><pre><code>export TEEBOX=https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1
 export PARTNER_KEY=pk_test_your_partner_key
 export SELLER_KEY=sk_conn_test_the_sellers_key
 
@@ -137,7 +144,7 @@ curl "$TEEBOX/me" \
   <li><strong>Partner key</strong>, in <code>X-TeeBox-Partner-Key</code>. It identifies your tool. Keep it on your server.</li>
   <li><strong>Connection key</strong>, in <code>Authorization: Bearer</code>. A seller creates one for your tool. It only works with your partner key.</li>
 </ul>
-<p>Sellers can disconnect at any time, and connecting again replaces the old key. TeeBox can pause a partner; its connections then stop on the next request. Test keys don't work on live, and live keys don't work in the sandbox.</p>
+<p>Sellers can disconnect at any time, and connecting again replaces the old key. TeeBox can pause a partner; its connections then stop on the next request. A test key and a live key can't be used together.</p>
 <div class="rule"><p><strong>Sellers confirm for themselves.</strong> A seller must confirm they are 18 or older and agree to the Seller Terms once, in TeeBox. Your tool can't do it for them. Until they do, creating a listing returns <code>seller_consent_required</code>.</p></div>
 
 <h2 id="endpoints">Endpoints</h2>
@@ -188,6 +195,13 @@ curl "$TEEBOX/me" \
 <p>End a listing, for example when the item sold somewhere else. Ending an ended listing succeeds with <code>already_ended: true</code>. While a buyer is checking out it returns <code>checkout_in_progress</code>; retry in a few minutes. The API never cancels a checkout.</p>
 <div class="ex"><pre><code>curl -X POST "$TEEBOX/listings/LISTING_ID/end" \
   -H "X-TeeBox-Partner-Key: $PARTNER_KEY" -H "Authorization: Bearer $SELLER_KEY"</code></pre></div>
+
+<h3 id="ep-sell"><span class="verb">POST</span> <code>/v1/sandbox/listings/{id}/sell</code></h3>
+<p>Sandbox only. Marks units sold, the way a real sale does, so you can test polling. <code>quantity</code> is optional and defaults to 1. When no units are left the status becomes <code>sold</code>.</p>
+<div class="ex"><pre><code>curl -X POST "$TEEBOX/sandbox/listings/LISTING_ID/sell" \
+  -H "X-TeeBox-Partner-Key: $PARTNER_KEY" -H "Authorization: Bearer $SELLER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"quantity": 1}'</code></pre></div>
 
 <h2 id="listing">Listing fields</h2>
 <p><strong>You send</strong> <code>title</code>, <code>brand</code>, <code>category</code>, <code>condition</code>, <code>price</code>, <code>photo_urls</code> and the category's required <code>specs</code>. Optional: <code>quantity</code>, <code>description</code>, and <code>browse_category</code> for category <code>other</code>. Unknown fields are refused, so a typo never passes silently.</p>
@@ -303,13 +317,14 @@ curl "$TEEBOX/me" \
 <tr><td>401</td><td><code>invalid_partner_key</code></td><td>Check the key, or whether it was replaced.</td></tr>
 <tr><td>401</td><td><code>invalid_connection_key</code></td><td>The key is wrong, or the seller disconnected or reconnected. Ask them for a new one.</td></tr>
 <tr><td>401</td><td><code>connection_revoked</code></td><td>The seller disconnected your tool. Ask them to connect again.</td></tr>
-<tr><td>401</td><td><code>wrong_environment</code></td><td>Use test keys in the sandbox and live keys on live.</td></tr>
+<tr><td>401</td><td><code>wrong_environment</code></td><td>Use a test partner key with a test connection key, or live with live.</td></tr>
 <tr><td>401</td><td><code>seller_not_found</code></td><td>The seller's account is gone. Stop syncing it.</td></tr>
 <tr><td>403</td><td><code>partner_disabled</code></td><td>Your access is paused. Contact TeeBox.</td></tr>
 <tr><td>403</td><td><code>connection_partner_mismatch</code></td><td>That connection key was made for a different tool.</td></tr>
 <tr><td>403</td><td><code>seller_disabled</code></td><td>The seller's account can't list. Stop syncing it.</td></tr>
 <tr><td>403</td><td><code>seller_consent_required</code></td><td>The seller must confirm 18+ and the Seller Terms in TeeBox. Show them the message.</td></tr>
 <tr><td>403</td><td><code>seller_email_unverified</code></td><td>The seller must verify their email in TeeBox.</td></tr>
+<tr><td>403</td><td><code>live_not_open</code></td><td>The live API isn't open yet. Use your test keys.</td></tr>
 <tr><td>404</td><td><code>not_found</code></td><td>That endpoint doesn't exist.</td></tr>
 <tr><td>404</td><td><code>listing_not_found</code></td><td>The listing was removed. Delist it on your side.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>Use a method the endpoint supports.</td></tr>
@@ -318,6 +333,7 @@ curl "$TEEBOX/me" \
 <tr><td>409</td><td><code>listing_ended</code></td><td>It has ended. Create a new listing to sell the item again.</td></tr>
 <tr><td>409</td><td><code>listing_expired</code></td><td>The seller can renew it in TeeBox.</td></tr>
 <tr><td>409</td><td><code>listing_under_review</code></td><td>TeeBox is reviewing it. Try again later.</td></tr>
+<tr><td>409</td><td><code>listing_not_active</code></td><td>Sandbox sell only: the listing must be active.</td></tr>
 <tr><td>409</td><td><code>request_in_progress</code></td><td>The first request with this Idempotency-Key is still running. Retry in a few seconds.</td></tr>
 <tr><td>422</td><td><code>validation_failed</code></td><td>Fix each field in error.errors.</td></tr>
 <tr><td>422</td><td><code>photo_fetch_failed</code></td><td>Fix the URLs in error.photo_errors. Nothing was created or changed.</td></tr>

@@ -2,17 +2,21 @@
 "use strict";
 // Issue and manage Seller API partners. Admin only (uses your gcloud ADC).
 //
-//   node scripts/api-partner.cjs --project teebox-sandbox create vendoo "Vendoo" dev@vendoo.example
-//   node scripts/api-partner.cjs --project teebox-sandbox rotate vendoo
-//   node scripts/api-partner.cjs --project teebox-market  disable vendoo "reason"   # KILL SWITCH
-//   node scripts/api-partner.cjs --project teebox-market  enable vendoo
-//   node scripts/api-partner.cjs --project teebox-sandbox list
-//   node scripts/api-partner.cjs --project teebox-sandbox test-connection vendoo <sellerUid>
+//   node scripts/api-partner.cjs --project teebox-market --env sandbox create vendoo "Vendoo" dev@vendoo.example
+//   node scripts/api-partner.cjs --project teebox-market --env sandbox test-connection vendoo <sandboxSellerId>
+//   node scripts/api-partner.cjs --project teebox-market --env sandbox rotate vendoo
+//   node scripts/api-partner.cjs --project teebox-market --env sandbox list
+//   node scripts/api-partner.cjs --project teebox-market --env sandbox disable vendoo "reason"   # KILL SWITCH
+//   node scripts/api-partner.cjs --project teebox-market --env sandbox enable vendoo
+//
+// --env sandbox issues pk_test_ / sk_conn_test_ keys and can only reach
+// sandbox_* collections (lib/sandboxDb.js). --env live can only disable and
+// list while LIVE_API_ENABLED is false.
 //
 // Keys are NEVER printed. A new key is written to
-// ~/Desktop/teebox-private/partner-keys/<project>-<partner>.txt (mode 600)
+// ~/Desktop/teebox-private/partner-keys/<project>-<env>-<partner>.txt (mode 600)
 // for you to send to the partner over a secure channel, then delete.
-// --project is required, so a live key can't be issued by accident.
+// --project and --env are required, so a live key can't be issued by accident.
 // Set FIRESTORE_EMULATOR_HOST to run against the emulator.
 
 const fs = require("node:fs");
@@ -22,24 +26,33 @@ const admin = require("firebase-admin");
 const keys = require("../lib/sellerApiKeys");
 const config = require("../lib/sellerApiConfig");
 
+const {sandboxDb} = require("../lib/sandboxDb");
+
 const argv = process.argv.slice(2);
-const pi = argv.indexOf("--project");
-if (pi < 0 || !argv[pi + 1]) {
-  console.error("--project <teebox-sandbox|teebox-market> is required"); process.exit(2);
+function flag(name) {
+  const i = argv.indexOf("--" + name);
+  return i < 0 ? "" : String(argv.splice(i, 2)[1] || "");
 }
-const project = argv[pi + 1];
-argv.splice(pi, 2);
+const project = flag("project");
+const envName = flag("env");
+if (!project || !["sandbox", "live"].includes(envName)) {
+  console.error("--project <id> and --env <sandbox|live> are required"); process.exit(2);
+}
 const [cmd, partnerId, ...rest] = argv;
+const live = envName === "live";
+if (live && !["disable", "list"].includes(cmd) && !config.liveEnabled({...process.env, GCLOUD_PROJECT: project})) {
+  console.error("refusing: the live API is off (LIVE_API_ENABLED)"); process.exit(2);
+}
 
 admin.initializeApp({projectId: project});
-const db = admin.firestore();
-const cfg = config.resolve({GCLOUD_PROJECT: project});
+const db = live ? admin.firestore() : sandboxDb(admin.firestore());
+const cfg = config.resolve(live ? "live" : "test", {GCLOUD_PROJECT: project});
 const d = {db, FieldValue: admin.firestore.FieldValue, cfg};
 
 function saveKey(kind, id, key) {
   const dir = path.join(os.homedir(), "Desktop", "teebox-private", "partner-keys");
   fs.mkdirSync(dir, {recursive: true, mode: 0o700});
-  const f = path.join(dir, `${project}-${id}${kind === "connection" ? "-test-connection" : ""}.txt`);
+  const f = path.join(dir, `${project}-${envName}-${id}${kind === "connection" ? "-test-connection" : ""}.txt`);
   fs.writeFileSync(f, key + "\n", {mode: 0o600});
   return f;
 }
@@ -71,11 +84,11 @@ function saveKey(kind, id, key) {
       break;
     }
     case "test-connection": {
-      // Sandbox only: make a connection key for a sample seller so a partner
-      // can start without signing in to the sandbox storefront.
+      // Sandbox only: make a connection key for a seeded sandbox seller.
       if (cfg.live) throw new Error("test-connection is sandbox only");
       const [uid] = rest;
-      if (!uid) throw new Error("usage: test-connection <partnerId> <sellerUid>");
+      if (!uid) throw new Error("usage: test-connection <partnerId> <sandboxSellerId>");
+      if (!(await db.doc(`users/${uid}`).get()).exists) throw new Error(`no sandbox seller ${uid} (run seed-sandbox.cjs)`);
       const r = await keys.createConnection(d, {uid, partnerId});
       console.log(`connection ${r.connectionId} for ${uid}; key saved to ${saveKey("connection", partnerId, r.key)}`);
       break;

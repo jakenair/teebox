@@ -10,6 +10,7 @@ for (const k of ["FIRESTORE_EMULATOR_HOST", "FIREBASE_AUTH_EMULATOR_HOST"]) if (
 process.env.FIREBASE_STORAGE_EMULATOR_HOST = process.env.FIREBASE_STORAGE_EMULATOR_HOST || "127.0.0.1:9199";
 process.env.STORAGE_EMULATOR_HOST = process.env.STORAGE_EMULATOR_HOST || "http://127.0.0.1:9199";
 process.env.GCLOUD_PROJECT = "demo-teebox";
+process.env.TEEBOX_API_LIVE_IN_EMULATOR = "1"; // sections A-J run the LIVE path on throwaway data; K is the sandbox
 for (const k of ["RESEND_API_KEY", "OPS_ALERT_WEBHOOK", "STRIPE_SECRET_KEY"]) delete process.env[k];
 
 const FN = path.join(__dirname, "..", "..");
@@ -46,7 +47,8 @@ const express = require(path.join(FN, "node_modules/express"));
 const db = admin.firestore();
 const FV = admin.firestore.FieldValue;
 const TS = admin.firestore.Timestamp;
-const cfg = config.resolve();
+const cfg = config.resolve("live");
+const {sandboxDb, COLLECTIONS} = require(path.join(FN, "lib/sandboxDb"));
 
 const results = [];
 const check = (name, ok, detail) => {
@@ -96,7 +98,7 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   const c3 = await keys.createConnection(d, {uid: s3, partnerId: acme.partnerId});
   const c1o = await keys.createConnection(d, {uid: s1, partnerId: other.partnerId});
   const A1 = {pk: acme.key, ck: c1.key};
-  check("0a keys have the sandbox prefixes", acme.key.startsWith("pk_test_") && c1.key.startsWith("sk_conn_test_") && keys.KEY_RE.test(acme.key));
+  check("0a keys have the live prefixes", acme.key.startsWith("pk_live_") && c1.key.startsWith("sk_conn_live_") && keys.KEY_RE.test(acme.key));
   const stored = (await db.doc(`apiPartners/${acme.partnerId}`).get()).data();
   check("0b only the key hash is stored", stored.keyHash === keys.hashKey(acme.key) && !JSON.stringify(stored).includes(acme.key));
 
@@ -105,9 +107,9 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   check("1a no keys -> 401 missing_partner_key", r.status === 401 && r.body.error.code === "missing_partner_key", r.body);
   r = await api("GET", "/v1/me", {pk: acme.key});
   check("1b no connection key -> 401 missing_connection_key", r.status === 401 && r.body.error.code === "missing_connection_key", r.body);
-  r = await api("GET", "/v1/me", {pk: "pk_live_" + acme.key.slice(8), ck: c1.key});
-  check("1c a live key in the sandbox -> 401 wrong_environment", r.status === 401 && r.body.error.code === "wrong_environment", r.body);
-  r = await api("GET", "/v1/me", {pk: acme.key, ck: "sk_conn_test_" + "x".repeat(43)});
+  r = await api("GET", "/v1/me", {pk: "pk_test_" + acme.key.slice(8), ck: c1.key});
+  check("1c mixed test and live keys -> 401 wrong_environment", r.status === 401 && r.body.error.code === "wrong_environment", r.body);
+  r = await api("GET", "/v1/me", {pk: acme.key, ck: "sk_conn_live_" + "x".repeat(43)});
   check("1d unknown connection key -> 401", r.status === 401 && r.body.error.code === "invalid_connection_key", r.body);
   r = await api("GET", "/v1/me", {pk: other.key, ck: c1.key});
   check("1e a connection key with ANOTHER partner's key -> 403 mismatch", r.status === 403 && r.body.error.code === "connection_partner_mismatch", r.body);
@@ -118,8 +120,8 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
 
   // ── B. /me and /categories ────────────────────────────────────────────────
   r = await api("GET", "/v1/me", A1);
-  check("2a /me: sandbox, partner, seller can list, payouts ready, limit 25",
-      r.status === 200 && r.body.environment === "sandbox" && r.body.partner.id === acme.partnerId &&
+  check("2a /me: live, partner, seller can list, payouts ready, limit 25",
+      r.status === 200 && r.body.environment === "live" && r.body.partner.id === acme.partnerId &&
       r.body.seller.can_list === true && r.body.seller.payouts_ready === true && r.body.seller.daily_listing_limit === 25 &&
       /^req_/.test(r.body.request_id) && r.headers.get("x-request-id") === r.body.request_id, r.body);
   r = await api("GET", "/v1/me", {pk: acme.key, ck: c3.key});
@@ -360,7 +362,102 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   check("10a every authenticated request is in the audit log with partner, seller, route, status",
       rows.length > 30 && rows.some((x) => x.route === "create" && x.status === 201 && x.listingId && x.uid === s1) &&
       rows.some((x) => x.route === "end" && x.mutating === true) && rows.every((x) => x.expireAt), rows.length);
-  check("10b audit never stores keys", !JSON.stringify(rows).includes("sk_conn_") && !JSON.stringify(rows).includes("pk_test_"));
+  check("10b audit never stores keys", !JSON.stringify(rows).includes("sk_conn_") && !JSON.stringify(rows).includes("pk_live_"));
+  // ── K. Sandbox (test keys, sandbox_* only) ────────────────────────────────
+  const dump = async () => { // every live (non-sandbox) document, to prove nothing moves
+    const out = {};
+    for (const c of await db.listCollections()) {
+      if (c.id.startsWith("sandbox_")) continue;
+      for (const x of (await c.get()).docs) out[x.ref.path] = x.updateTime ? x.updateTime.toMillis() : 0;
+    }
+    return JSON.stringify(Object.entries(out).sort());
+  };
+  const [filesBefore] = await admin.storage().bucket(cfg.bucket).getFiles();
+  const usersBefore = (await admin.auth().listUsers()).users.length;
+  const fetchedBefore = fetched.length;
+  await new Promise((res) => setTimeout(res, 1500)); // let section A-J background work settle
+  const liveBefore = await dump();
+  const sdb = sandboxDb(db);
+  const sd = {db: sdb, FieldValue: FV, cfg: config.resolve("test")};
+  const sp = await keys.createPartner(sd, {partnerId: "sand-tool", name: "Sand Tool"});
+  await sdb.doc("users/sbA").set({displayName: "Sandbox Shop", sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true});
+  await sdb.doc("users/sbB").set({displayName: "Other Shop", sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true});
+  const sc = await keys.createConnection(sd, {uid: "sbA", partnerId: "sand-tool"});
+  const scB = await keys.createConnection(sd, {uid: "sbB", partnerId: "sand-tool"});
+  const S = {pk: sp.key, ck: sc.key}; const SB = {pk: sp.key, ck: scB.key};
+  check("11a sandbox keys have the test prefixes", sp.key.startsWith("pk_test_") && sc.key.startsWith("sk_conn_test_"));
+  r = await api("GET", "/v1/me", S);
+  check("11b /me says sandbox", r.status === 200 && r.body.environment === "sandbox" && r.body.seller.can_list === true, r.body);
+  const t0 = new Date(Date.now() - 1000).toISOString();
+  r = await api("POST", "/v1/listings", {...S, body: DRIVER({quantity: 2}), headers: {"Idempotency-Key": "sku-1"}});
+  const sl = r.body.listing || {};
+  check("11c create: active, url null, photo URLs stored as given", r.status === 201 && sl.status === "active" && sl.url === null &&
+      sl.photos.join() === "https://img.test/a.jpg,https://img.test/b.jpg", r.body);
+  r = await api("POST", "/v1/listings", {...S, body: DRIVER({quantity: 2}), headers: {"Idempotency-Key": "sku-1"}});
+  check("11d repeat with the same key replays, no second listing", r.status === 201 && r.body.listing.id === sl.id &&
+      (await sdb.collection("listings").where("sellerId", "==", "sbA").get()).size === 1, r.body);
+  r = await api("PATCH", "/v1/listings/" + sl.id, {...S, body: {price: 219.5}});
+  check("11e update", r.status === 200 && r.body.listing.price === 219.5, r.body);
+  r = await api("POST", `/v1/sandbox/listings/${sl.id}/sell`, S);
+  check("11f sandbox sell: one of two units", r.status === 200 && r.body.listing.status === "active" && r.body.listing.quantity_sold === 1 && r.body.listing.quantity_available === 1, r.body);
+  r = await api("GET", "/v1/listings?updated_since=" + encodeURIComponent(t0), S);
+  check("11g updated_since shows the sale", r.status === 200 && r.body.data.length === 1 && r.body.data[0].quantity_sold === 1, r.body);
+  r = await api("POST", `/v1/sandbox/listings/${sl.id}/sell`, {...S, body: {quantity: 5}});
+  check("11h can't sell more than is left", r.status === 422, r.body);
+  r = await api("POST", `/v1/sandbox/listings/${sl.id}/sell`, {...SB});
+  check("11i another sandbox seller's listing -> 404", r.status === 404 && r.body.error.code === "listing_not_found", r.body);
+  r = await api("POST", `/v1/sandbox/listings/${sl.id}/sell`, {...S, body: {quantity: 1}});
+  check("11j last unit -> sold with sold_at", r.status === 200 && r.body.listing.status === "sold" && r.body.listing.sold_at, r.body);
+  r = await api("GET", "/v1/listings?status=sold&updated_since=" + encodeURIComponent(t0), S);
+  check("11k polling for sold finds it", r.status === 200 && r.body.data.map((x) => x.id).join() === sl.id, r.body);
+  r = await api("POST", `/v1/listings/${sl.id}/end`, S);
+  check("11l a sold listing can't be ended", r.status === 409 && r.body.error.code === "listing_sold", r.body);
+  r = await api("POST", "/v1/listings", {...S, body: DRIVER({title: "Second sandbox driver"})});
+  const sl2 = r.body.listing || {};
+  r = await api("POST", `/v1/listings/${sl2.id}/end`, S);
+  check("11m end", r.status === 200 && r.body.listing.status === "ended", r.body);
+  r = await api("POST", `/v1/sandbox/listings/${sl2.id}/sell`, S);
+  check("11n an ended listing can't sell", r.status === 409 && r.body.error.code === "listing_not_active", r.body);
+  r = await api("POST", "/v1/listings", {...S, body: DRIVER({photo_urls: ["http://127.0.0.1/x.jpg"]})});
+  check("11o a bad photo URL is refused by shape", r.status === 422 && r.body.error.code === "photo_fetch_failed", r.body);
+  r = await api("POST", "/v1/listings", {...S, body: DRIVER({description: "sandboxviolation"})});
+  check("11p content_violation can be rehearsed", r.status === 422 && r.body.error.code === "content_violation", r.body);
+  // Isolation, both ways.
+  r = await api("GET", "/v1/listings/" + L1.id, S);
+  check("12a a test key can't read a live listing", r.status === 404, r.body);
+  r = await api("PATCH", "/v1/listings/" + L1.id, {...S, body: {price: 6}});
+  check("12b a test key can't change a live listing", r.status === 404, r.body);
+  r = await api("POST", `/v1/sandbox/listings/${L1.id}/sell`, S);
+  check("12c a test key can't sell a live listing", r.status === 404, r.body);
+  const liveP = {pk: other.key, ck: c1o.key};
+  r = await api("GET", "/v1/listings/" + sl.id, liveP);
+  check("12d a live key can't read a sandbox listing", r.status === 404, r.body);
+  r = await api("POST", `/v1/sandbox/listings/${sl.id}/sell`, liveP);
+  check("12e a live key has no sandbox sell", r.status === 404 && r.body.error.code === "not_found", r.body);
+  r = await api("GET", "/v1/me", {pk: "pk_test_" + other.key.slice(8), ck: "sk_conn_test_" + c1o.key.slice(13)});
+  check("12f a live key with a test prefix is unknown", r.status === 401, r.body);
+  r = await api("GET", "/v1/me", {pk: "pk_live_" + sp.key.slice(8), ck: "sk_conn_live_" + sc.key.slice(13)});
+  check("12g a test key with a live prefix is unknown", r.status === 401, r.body);
+  r = await api("GET", "/v1/me", {pk: sp.key, ck: c1o.key});
+  check("12h mixed keys are refused", r.status === 401 && r.body.error.code === "wrong_environment", r.body);
+  delete process.env.TEEBOX_API_LIVE_IN_EMULATOR; // production setting
+  r = await api("GET", "/v1/me", liveP);
+  check("12i with live off, live keys -> 403 live_not_open", r.status === 403 && r.body.error.code === "live_not_open", r.body);
+  r = await api("GET", "/v1/me", S);
+  check("12j with live off, test keys still work", r.status === 200, r.body);
+  process.env.TEEBOX_API_LIVE_IN_EMULATOR = "1";
+  const diff = (a, b) => { const A = new Map(JSON.parse(a)); return JSON.parse(b).filter(([k, v]) => A.get(k) !== v).map(([k]) => k); };
+  // Only the live-key calls above may leave live traces: their own audit + rate rows.
+  const moved = diff(liveBefore, await dump()).filter((k) => !/^(apiAudit|apiRate)\//.test(k) && !/^apiConnections\//.test(k));
+  check("13a the sandbox changed no live document", moved.length === 0, moved);
+  const sandAudit = (await sdb.collection("apiAudit").get()).size;
+  const liveAudit = (await db.collection("apiAudit").where("partnerId", "==", "sand-tool").get()).size;
+  check("13b sandbox requests are audited only in the sandbox", sandAudit > 15 && liveAudit === 0, {sandAudit, liveAudit});
+  const roots = (await db.listCollections()).map((c) => c.id).filter((c) => c.startsWith("sandbox_"));
+  check("13c only the known sandbox collections exist", roots.every((c) => COLLECTIONS.includes(c.slice(8))), roots);
+  const [filesAfter] = await admin.storage().bucket(cfg.bucket).getFiles();
+  check("13d no files, no accounts, no downloads", filesAfter.length === filesBefore.length &&
+      (await admin.auth().listUsers()).users.length === usersBefore && fetched.length === fetchedBefore);
   check("10c no outbound request escaped the fence", blocked.length === 0, blocked);
 
   server.close();
