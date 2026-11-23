@@ -504,6 +504,18 @@ async function listListings(deps, ctx, query) {
   return {status: 200, body: {data, has_more: hasMore, next_cursor: hasMore ? encodeCursor({s: cur.s, a: posA, b: posB}) : null}};
 }
 
+/**
+ * What an edit does to the $300+ authenticity review (same rule as
+ * updateListing). An edit never clears a rejection, whatever the new price.
+ * @return {string|null} the new authReviewState, or null to leave it alone
+ */
+function authReviewAfterEdit(cur, isHighValue) {
+  if (cur.authReviewState === "rejected") return null;
+  if (isHighValue && !cur.requiresAuth) return "pending";
+  if (!isHighValue && cur.requiresAuth) return "na";
+  return null;
+}
+
 async function patchListing(deps, ctx, id, body) {
   checkBody(body, PATCH_FIELDS);
   if (!Object.keys(body).length) throw new ApiError(400, "empty_update", "Send at least one field to change.");
@@ -600,8 +612,8 @@ async function patchListing(deps, ctx, id, body) {
     if (stored && cur.photoVariants && typeof cur.photoVariants === "object") {
       update.photoVariants = rekeyPhotoVariants(cur.photoVariants, photos);
     }
-    if (isHighValue && !cur.requiresAuth) update.authReviewState = "pending";
-    else if (!isHighValue && cur.requiresAuth) update.authReviewState = "na";
+    const review = authReviewAfterEdit(cur, isHighValue);
+    if (review) update.authReviewState = review;
     if (degraded) {
       update.needsReview = true; update.needsReviewReason = "edit_scan_degraded";
       update.needsReviewAt = FieldValue.serverTimestamp();
@@ -739,5 +751,5 @@ async function handle(deps, req) {
 
 module.exports = {
   handle, route, serializeListing, serializeCategories, apiStatus, rekeyPhotoVariants,
-  encodeCursor, decodeCursor, API_STATUSES, LOCKED,
+  encodeCursor, decodeCursor, authReviewAfterEdit, API_STATUSES, LOCKED, CREATE_FIELDS, PATCH_FIELDS,
 };

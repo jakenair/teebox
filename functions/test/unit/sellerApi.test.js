@@ -114,3 +114,16 @@ test("categories endpoint covers every Sell form category with its fields", () =
   assert.deepEqual(c.conditions, specs.conditions);
   assert.equal(c.rules.high_value_photos_min, 4);
 });
+
+test("authenticity review: an edit never clears a rejection", () => {
+  const f = core.authReviewAfterEdit;
+  for (const hv of [true, false]) {
+    for (const requiresAuth of [true, false]) {
+      assert.equal(f({authReviewState: "rejected", requiresAuth}, hv), null, `${hv}/${requiresAuth}`);
+    }
+  }
+  assert.equal(f({authReviewState: "na", requiresAuth: false}, true), "pending");
+  assert.equal(f({authReviewState: "pending", requiresAuth: true}, false), "na");
+  assert.equal(f({authReviewState: "approved", requiresAuth: true}, true), null);
+  assert.equal(f({authReviewState: "na", requiresAuth: false}, false), null);
+});

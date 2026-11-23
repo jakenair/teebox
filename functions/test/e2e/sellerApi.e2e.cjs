@@ -249,6 +249,19 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   check("5k multi-unit listing with a unit in checkout: end -> 409", r.status === 409, r.body);
   await db.doc("listings/" + L1.id).update({quantityReserved: 0});
 
+  // A rejected authenticity review survives a price drop under $300.
+  const rej = db.doc("listings/reviewRejected1");
+  await rej.set({title: "Rejected putter", brand: "Ping", cat: "clubs", ask: 400, condition: "Good", desc: "x", status: "active",
+    sellerId: s1, createdAt: TS.now(), expiresAt: TS.fromMillis(Date.now() + 9e8), quantity: 1, quantitySold: 0, specCategory: "putter",
+    specs: {brand: "Ping", model: "Anser", length: "34\"", headStyle: schema.SPECS.categories.putter.fields.find((f) => f.k === "headStyle").options[0],
+      dexterity: schema.SPECS.categories.putter.fields.find((f) => f.k === "dexterity").options[0]},
+    photos: Array.from({length: 4}, (_, i) => `https://firebasestorage.googleapis.com/v0/b/demo-teebox.firebasestorage.app/o/listings%2Fa${i}.jpg?alt=media`),
+    requiresAuth: true, authReviewState: "rejected"});
+  r = await api("PATCH", "/v1/listings/reviewRejected1", {...A1, body: {price: 200}});
+  const rejAfter = (await rej.get()).data();
+  check("5z a price drop never clears a rejected authenticity review", r.status === 200 && rejAfter.ask === 200 && rejAfter.authReviewState === "rejected", r.body);
+  await rej.delete();
+
   // ── F. End ────────────────────────────────────────────────────────────────
   r = await api("POST", `/v1/listings/${L1.id}/end`, A1);
   const doc1e = (await db.doc("listings/" + L1.id).get()).data();
