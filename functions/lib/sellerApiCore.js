@@ -695,7 +695,8 @@ async function sandboxSell(deps, ctx, id, rawBody) {
 function decodeId(v) { try { return decodeURIComponent(v); } catch (_e) { return ""; } }
 
 function route(method, path) {
-  const p = String(path || "").split("?")[0].replace(/\/+$/, "");
+  // The function URL may keep its own name in front of the path.
+  const p = String(path || "").split("?")[0].replace(/^\/sellerApi(?=\/)/, "").replace(/\/+$/, "");
   const m = p.match(/^\/v1(\/.*)?$/);
   if (!m) return null;
   const rest = m[1] || "";

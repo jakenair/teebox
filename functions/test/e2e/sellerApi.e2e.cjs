@@ -388,7 +388,7 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   check("11a sandbox keys have the test prefixes", sp.key.startsWith("pk_test_") && sc.key.startsWith("sk_conn_test_"));
   r = await api("GET", "/v1/me", S);
   check("11b /me says sandbox", r.status === 200 && r.body.environment === "sandbox" && r.body.seller.can_list === true, r.body);
-  const t0 = new Date(Date.now() - 1000).toISOString();
+  const sbSince = new Date(Date.now() - 1000).toISOString();
   r = await api("POST", "/v1/listings", {...S, body: DRIVER({quantity: 2}), headers: {"Idempotency-Key": "sku-1"}});
   const sl = r.body.listing || {};
   check("11c create: active, url null, photo URLs stored as given", r.status === 201 && sl.status === "active" && sl.url === null &&
@@ -400,7 +400,7 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   check("11e update", r.status === 200 && r.body.listing.price === 219.5, r.body);
   r = await api("POST", `/v1/sandbox/listings/${sl.id}/sell`, S);
   check("11f sandbox sell: one of two units", r.status === 200 && r.body.listing.status === "active" && r.body.listing.quantity_sold === 1 && r.body.listing.quantity_available === 1, r.body);
-  r = await api("GET", "/v1/listings?updated_since=" + encodeURIComponent(t0), S);
+  r = await api("GET", "/v1/listings?updated_since=" + encodeURIComponent(sbSince), S);
   check("11g updated_since shows the sale", r.status === 200 && r.body.data.length === 1 && r.body.data[0].quantity_sold === 1, r.body);
   r = await api("POST", `/v1/sandbox/listings/${sl.id}/sell`, {...S, body: {quantity: 5}});
   check("11h can't sell more than is left", r.status === 422, r.body);
@@ -408,7 +408,7 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   check("11i another sandbox seller's listing -> 404", r.status === 404 && r.body.error.code === "listing_not_found", r.body);
   r = await api("POST", `/v1/sandbox/listings/${sl.id}/sell`, {...S, body: {quantity: 1}});
   check("11j last unit -> sold with sold_at", r.status === 200 && r.body.listing.status === "sold" && r.body.listing.sold_at, r.body);
-  r = await api("GET", "/v1/listings?status=sold&updated_since=" + encodeURIComponent(t0), S);
+  r = await api("GET", "/v1/listings?status=sold&updated_since=" + encodeURIComponent(sbSince), S);
   check("11k polling for sold finds it", r.status === 200 && r.body.data.map((x) => x.id).join() === sl.id, r.body);
   r = await api("POST", `/v1/listings/${sl.id}/end`, S);
   check("11l a sold listing can't be ended", r.status === 409 && r.body.error.code === "listing_sold", r.body);

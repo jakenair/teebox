@@ -57,6 +57,7 @@ test("routes", () => {
   assert.deepEqual(core.route("POST", "/v1/sandbox/listings/abc/sell"), {name: "sandbox_sell", id: "abc"});
   assert.deepEqual(core.route("GET", "/v1/sandbox/listings/abc/sell"), {name: "method_not_allowed"});
   assert.equal(core.route("GET", "/v1/listings/%E0%A4%A").id, "", "a broken escape never throws");
+  assert.deepEqual(core.route("GET", "/sellerApi/v1/me"), {name: "me"});
   assert.equal(core.route("GET", "/v2/me"), null);
   assert.equal(core.route("GET", "/v1/orders"), null, "there is no orders endpoint");
 });
