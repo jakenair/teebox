@@ -8385,6 +8385,8 @@ Object.assign(exports, require("./deleteListing"));
 // Connected tools callables list and revoke connections; they refuse to make
 // new ones until then.
 Object.assign(exports, require("./sellerApi"));
+// Partner onboarding: the /developers form and /admin/partners.
+Object.assign(exports, require("./partnerAdmin"));
 // Turns the Seller API off at $100 of cloud spend. See budgetGuard.js.
 Object.assign(exports, require("./budgetGuard"));
 Object.assign(exports, require("./photoGapAudit"));
