@@ -14,7 +14,7 @@
     --green-900: #0b1a0e; --green-700: #1f4827; --green-600: #2d5e36; --green-50: #f1f6f2;
     --gold-500: #c5a253; --gold-50: #faf6ea;
     --gray-900: #1a1a1a; --gray-700: #4a4a4a; --gray-500: #6b6b6b; --gray-200: #e5e5e5; --gray-100: #f5f5f5;
-    --white: #fff; --radius-md: 10px; --radius-sm: 6px;
+    --bad: #a3321f; --white: #fff; --radius-md: 10px; --radius-sm: 6px;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -60,6 +60,21 @@
   .verb { font-family: var(--mono); font-weight: 700; color: var(--green-700); }
   footer { border-top: 1px solid var(--gray-200); padding: 24px 16px; text-align: center; color: var(--gray-500); font-size: 0.9rem; }
   footer a { color: var(--green-600); }
+  .form { display: grid; gap: 16px; max-width: 560px; margin: 16px 0; }
+  .form label { display: block; font-weight: 600; margin-bottom: 4px; }
+  .form input[type="text"], .form input[type="email"], .form input[type="url"], .form textarea { width: 100%; min-height: 44px; font: inherit; color: var(--gray-900);
+    padding: 10px 12px; border: 1px solid var(--gray-500); border-radius: var(--radius-md); background: var(--white); }
+  .form textarea { min-height: 120px; resize: vertical; }
+  .form .check { display: flex; gap: 10px; align-items: flex-start; }
+  .form .check label { font-weight: 400; margin: 0; }
+  .form .check input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--green-600); }
+  .form .err { color: var(--bad); font-size: 0.92rem; margin: 4px 0 0; }
+  .form .err:empty { display: none; }
+  .form [aria-invalid="true"] { border-color: var(--bad); }
+  .form .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+  .form button { min-height: 44px; justify-self: start; border: 0; border-radius: 50px; padding: 0 24px; background: var(--green-700); color: var(--white); font: inherit; font-weight: 600; cursor: pointer; }
+  .form button:disabled { opacity: 0.6; cursor: default; }
+  .form :focus-visible { outline: 2px solid var(--gold-500); outline-offset: 2px; }
   @media (min-width: 900px) {
     .wrap { grid-template-columns: 200px minmax(0, 1fr); gap: 48px; }
     nav { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; }
@@ -87,13 +102,17 @@
   <li><a href="#limits">Limits</a></li>
   <li><a href="#errors">Errors</a></li>
   <li><a href="#not">What it doesn't do</a></li>
+  <li><a href="#request">Request access</a></li>
+  <li><a href="/developers/partners/">Partner overview</a></li>
   <li><a href="openapi.json">OpenAPI file</a></li>
 </ul></nav>
 <main>
 <h1>TeeBox Seller API</h1>
 <p>Build a listing tool that posts, updates and ends golf listings on TeeBox for the sellers who connect it. JSON over HTTPS.</p>
 
-<div class="note" id="status"><p><strong>The sandbox is open.</strong> We issue test keys by hand: <a href="/support.html">contact us</a> with your tool's name. The live API is not open yet, so live keys are refused.</p></div>
+<!-- gen:status -->
+<div class="note" id="status"><p><strong>The sandbox is open.</strong> <a href="#request">Request partner access</a> to get test keys. The live API is not open yet, so live keys are refused.</p></div>
+<!-- /gen:status -->
 <!-- gen:urls -->
 <div class="scroll"><table><thead><tr><th>Environment</th><th>Base URL</th><th>Keys</th><th>Status</th></tr></thead><tbody>
 <tr><td>Sandbox</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_test_...</code> <code>sk_conn_test_...</code></td><td>Open, keys on request</td></tr>
@@ -326,6 +345,7 @@ curl "$TEEBOX/me" \
 <tr><td>401</td><td><code>wrong_environment</code></td><td>Use a test partner key with a test connection key, or live with live.</td></tr>
 <tr><td>401</td><td><code>seller_not_found</code></td><td>The seller's account is gone. Stop syncing it.</td></tr>
 <tr><td>403</td><td><code>partner_disabled</code></td><td>Your access is paused. Contact TeeBox.</td></tr>
+<tr><td>403</td><td><code>partner_not_live</code></td><td>TeeBox hasn't approved your tool for live. Use your test keys.</td></tr>
 <tr><td>403</td><td><code>connection_partner_mismatch</code></td><td>That connection key was made for a different tool.</td></tr>
 <tr><td>403</td><td><code>seller_disabled</code></td><td>The seller's account can't list. Stop syncing it.</td></tr>
 <tr><td>403</td><td><code>seller_consent_required</code></td><td>The seller must confirm 18+ and the Seller Terms in TeeBox. Show them the message.</td></tr>
@@ -356,6 +376,19 @@ curl "$TEEBOX/me" \
 
 <h2 id="not">What it doesn't do</h2>
 <p>There are no endpoints for payments, payouts, refunds, transfers, orders, buyers or messages, and none are planned for version 1. Sellers handle sales in TeeBox.</p>
+<h2 id="request">Request partner access</h2>
+<p>Tell us who you are and what you want to build. We read every request and reply by email.</p>
+<form class="form" id="partnerForm" novalidate data-agreement-version="v1">
+  <div><label for="pf-company">Company</label><input type="text" id="pf-company" name="company" maxlength="80" autocomplete="organization" required aria-describedby="pe-company"><p class="err" id="pe-company"></p></div>
+  <div><label for="pf-contactName">Contact name</label><input type="text" id="pf-contactName" name="contactName" maxlength="80" autocomplete="name" required aria-describedby="pe-contactName"><p class="err" id="pe-contactName"></p></div>
+  <div><label for="pf-email">Email</label><input type="email" id="pf-email" name="email" maxlength="200" autocomplete="email" required aria-describedby="pe-email"><p class="err" id="pe-email"></p></div>
+  <div><label for="pf-website">Website</label><input type="url" id="pf-website" name="website" maxlength="200" autocomplete="url" required aria-describedby="pe-website"><p class="err" id="pe-website"></p></div>
+  <div><label for="pf-useCase">What you want to build</label><textarea id="pf-useCase" name="useCase" maxlength="1500" required aria-describedby="pe-useCase"></textarea><p class="err" id="pe-useCase"></p></div>
+  <div class="hp" aria-hidden="true"><label for="pf-fax">Fax</label><input type="text" id="pf-fax" name="fax" tabindex="-1" autocomplete="off"></div>
+  <div><div class="check"><input type="checkbox" id="pf-agree" name="agree" required aria-describedby="pe-agree"><label for="pf-agree">We agree to the <a href="/developers/terms/">API terms</a> and the <a href="/developers/sandbox-agreement/">sandbox agreement</a>.</label></div><p class="err" id="pe-agree"></p></div>
+  <button type="submit">Send request</button>
+  <p id="pf-status" role="status" aria-live="polite"></p>
+</form>
 </main>
 </div>
 <footer><a href="/">TeeBox</a> &middot; <a href="/support.html">Support</a> &middot; <a href="/terms.html">Terms</a> &middot; <a href="/privacy.html">Privacy</a></footer>
@@ -371,6 +404,35 @@ curl "$TEEBOX/me" \
     });
     ex.appendChild(b);
   });
+  // Partner access request.
+  (function () {
+    var f = document.getElementById('partnerForm'), st = document.getElementById('pf-status'), btn = f.querySelector('button');
+    var names = ['company', 'contactName', 'email', 'website', 'useCase'], fields = names.concat('agree');
+    function show(errs) {
+      fields.forEach(function (n) {
+        document.getElementById('pe-' + n).textContent = errs[n] || '';
+        document.getElementById('pf-' + n).setAttribute('aria-invalid', errs[n] ? 'true' : 'false');
+      });
+      var first = fields.find(function (n) { return errs[n]; });
+      if (first) document.getElementById('pf-' + first).focus();
+    }
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      var data = { agree: f.agree.checked, agreementVersion: f.dataset.agreementVersion, fax: f.fax.value }, errs = {};
+      names.forEach(function (n) { data[n] = f[n].value.trim(); if (!data[n]) errs[n] = 'This is required.'; });
+      if (!data.agree) errs.agree = 'Agree to the API terms and the sandbox agreement.';
+      st.textContent = ''; show(errs);
+      if (Object.keys(errs).length) return;
+      btn.disabled = true; st.textContent = 'Sending.';
+      try {
+        var r = await fetch('https://us-central1-teebox-market.cloudfunctions.net/requestPartnerAccess', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: data }) });
+        var j = await r.json();
+        if (j.error) { st.textContent = j.error.message || 'That did not send. Try again.'; show((j.error.details && j.error.details.fields) || {}); }
+        else { f.reset(); st.textContent = 'Sent. We will reply by email.'; }
+      } catch (e) { st.textContent = 'That did not send. Check your connection and try again.'; }
+      btn.disabled = false;
+    });
+  })();
 </script>
 </body>
 </html>

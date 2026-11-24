@@ -3,7 +3,7 @@
   "info": {
     "title": "TeeBox Seller API",
     "version": "1.0.0",
-    "description": "List, update and end a seller's items on TeeBox. Neither environment is open yet. No payment, payout, refund or order endpoints exist."
+    "description": "List, update and end a seller's items on TeeBox. The sandbox is open. Live is not open yet. No payment, payout, refund or order endpoints exist."
   },
   "servers": [
     {
@@ -115,7 +115,7 @@
             }
           },
           "403": {
-            "description": "Codes: partner_disabled, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
+            "description": "Codes: partner_disabled, partner_not_live, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
             "content": {
               "application/json": {
                 "schema": {
@@ -246,7 +246,7 @@
             }
           },
           "403": {
-            "description": "Codes: partner_disabled, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
+            "description": "Codes: partner_disabled, partner_not_live, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
             "content": {
               "application/json": {
                 "schema": {
@@ -369,7 +369,7 @@
             }
           },
           "403": {
-            "description": "Codes: partner_disabled, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
+            "description": "Codes: partner_disabled, partner_not_live, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
             "content": {
               "application/json": {
                 "schema": {
@@ -483,7 +483,7 @@
             }
           },
           "403": {
-            "description": "Codes: partner_disabled, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
+            "description": "Codes: partner_disabled, partner_not_live, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
             "content": {
               "application/json": {
                 "schema": {
@@ -609,7 +609,7 @@
             }
           },
           "403": {
-            "description": "Codes: partner_disabled, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
+            "description": "Codes: partner_disabled, partner_not_live, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
             "content": {
               "application/json": {
                 "schema": {
@@ -723,7 +723,7 @@
             }
           },
           "403": {
-            "description": "Codes: partner_disabled, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
+            "description": "Codes: partner_disabled, partner_not_live, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
             "content": {
               "application/json": {
                 "schema": {
@@ -862,7 +862,7 @@
             }
           },
           "403": {
-            "description": "Codes: partner_disabled, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
+            "description": "Codes: partner_disabled, partner_not_live, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
             "content": {
               "application/json": {
                 "schema": {
@@ -1006,7 +1006,7 @@
             }
           },
           "403": {
-            "description": "Codes: partner_disabled, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
+            "description": "Codes: partner_disabled, partner_not_live, connection_partner_mismatch, seller_disabled, seller_consent_required, seller_email_unverified, live_not_open",
             "content": {
               "application/json": {
                 "schema": {
@@ -1454,6 +1454,7 @@
                   "wrong_environment",
                   "seller_not_found",
                   "partner_disabled",
+                  "partner_not_live",
                   "connection_partner_mismatch",
                   "seller_disabled",
                   "seller_consent_required",

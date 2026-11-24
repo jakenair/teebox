@@ -2,7 +2,7 @@
 // Builds the generated parts of the public Seller API docs from the code that
 // serves the API, so the docs can't drift from it:
 //   developers/openapi.json                      (whole file)
-//   developers/index.html  <!-- gen:NAME -->...  (tables)
+//   developers/index.html, developers/partners/index.html  <!-- gen:NAME -->...  (tables)
 //
 //   node scripts/gen-seller-api-docs.mjs          write
 //   node scripts/gen-seller-api-docs.mjs --check  exit 1 if out of date (unit test)
@@ -23,6 +23,11 @@ const ERRORS = JSON.parse(fs.readFileSync(path.join(ROOT, "developers/errors.jso
 const live = config.resolve("live", {GCLOUD_PROJECT: config.LIVE_PROJECT});
 const sandbox = config.resolve("test", {GCLOUD_PROJECT: config.LIVE_PROJECT});
 const L = config.LIMITS;
+// Flipping LIVE_API_ENABLED (one line in sellerApiConfig.js) and running this
+// script is all the docs need.
+const LIVE_STATUS = config.LIVE_API_ENABLED ?
+  {row: "Open to approved partners", api: "Live is open to approved partners.", note: "The live API is open to partners TeeBox has approved."} :
+  {row: "Not open yet", api: "Live is not open yet.", note: "The live API is not open yet, so live keys are refused."};
 const cats = core.serializeCategories();
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -71,9 +76,9 @@ const listingOut = {...withId({listing: ref("Listing"), photo_errors: photoError
 const openapi = {
   openapi: "3.1.0",
   info: {title: "TeeBox Seller API", version: "1.0.0",
-    description: "List, update and end a seller's items on TeeBox. Neither environment is open yet. No payment, payout, refund or order endpoints exist."},
+    description: `List, update and end a seller's items on TeeBox. The sandbox is open. ${LIVE_STATUS.api} No payment, payout, refund or order endpoints exist.`},
   servers: [{url: sandbox.baseUrl.replace(/\/v1$/, ""), description: "Sandbox (open; test keys on request)"},
-    {url: live.baseUrl.replace(/\/v1$/, ""), description: "Live (not open yet)"}],
+    {url: live.baseUrl.replace(/\/v1$/, ""), description: `Live (${LIVE_STATUS.row.toLowerCase()})`}],
   security: [{partnerKey: [], connectionKey: []}],
   paths: {
     "/v1/me": {get: {operationId: "me", summary: "Who this connection is", responses: {200: {description: "OK",
@@ -161,27 +166,46 @@ const blocks = {
     ["Browse category (only for category other)", cats.browse_categories.map(code).join(" ")]]),
   urls: table(["Environment", "Base URL", "Keys", "Status"], [
     ["Sandbox", code(sandbox.baseUrl), `${code(sandbox.partnerPrefix + "...")} ${code(sandbox.connectionPrefix + "...")}`, "Open, keys on request"],
-    ["Live", code(live.baseUrl), `${code(live.partnerPrefix + "...")} ${code(live.connectionPrefix + "...")}`, "Not open yet"]]),
+    ["Live", code(live.baseUrl), `${code(live.partnerPrefix + "...")} ${code(live.connectionPrefix + "...")}`, LIVE_STATUS.row]]),
+  status: `<div class="note" id="status"><p><strong>The sandbox is open.</strong> <a href="#request">Request partner access</a> to get test keys. ${LIVE_STATUS.note}</p></div>`,
+};
+
+// developers/partners/index.html: the endpoints in one table.
+const partnerBlocks = {
+  "partner-endpoints": table(["Request", "What it does"], Object.entries(openapi.paths).flatMap(([p, item]) =>
+    Object.entries(item).filter(([m]) => ["get", "post", "put", "patch", "delete"].includes(m)).map(([m, op]) =>
+      [`<span class="verb">${m.toUpperCase()}</span> ${code(p)}`, esc(op.summary)]))),
+  "partner-live": LIVE_STATUS.note,
 };
 
 const check = process.argv.includes("--check");
 const htmlPath = path.join(ROOT, "developers/index.html");
 const apiPath = path.join(ROOT, "developers/openapi.json");
 const html = fs.readFileSync(htmlPath, "utf8");
-let out = html;
-for (const [name, body] of Object.entries(blocks)) {
-  const re = new RegExp(`(<!-- gen:${name} -->)[\\s\\S]*?(<!-- /gen:${name} -->)`);
-  if (!re.test(out)) { console.error(`missing marker gen:${name}`); process.exit(1); }
-  out = out.replace(re, (_m, a, b) => `${a}\n${body}\n${b}`);
+const partnerPath = path.join(ROOT, "developers/partners/index.html");
+const partnerHtml = fs.readFileSync(partnerPath, "utf8");
+function fill(text, parts) {
+  let t = text;
+  for (const [name, body] of Object.entries(parts)) {
+    const re = new RegExp(`(<!-- gen:${name} -->)[\\s\\S]*?(<!-- /gen:${name} -->)`);
+    if (!re.test(t)) { console.error(`missing marker gen:${name}`); process.exit(1); }
+    t = t.replace(re, (_m, a, b) => body.startsWith("<") ? `${a}\n${body}\n${b}` : `${a}${body}${b}`);
+  }
+  return t;
 }
+let out = fill(html, blocks);
+const partnerOut = fill(partnerHtml, partnerBlocks);
+out = out.replace(/^(<div class="ex"><pre><code>export TEEBOX=).*$/m, (_m, a) => a + sandbox.baseUrl);
 const apiText = JSON.stringify(openapi, null, 2) + "\n";
 if (check) {
   const bad = [];
   if (out !== html) bad.push("developers/index.html");
+  if (partnerOut !== partnerHtml) bad.push("developers/partners/index.html");
   if (!fs.existsSync(apiPath) || fs.readFileSync(apiPath, "utf8") !== apiText) bad.push("developers/openapi.json");
   if (bad.length) { console.error("out of date: " + bad.join(", ") + " (run node scripts/gen-seller-api-docs.mjs)"); process.exit(1); }
 } else {
   fs.writeFileSync(htmlPath, out);
+  fs.writeFileSync(partnerPath, partnerOut);
   fs.writeFileSync(apiPath, apiText);
-  console.log("wrote developers/index.html, developers/openapi.json");
+  console.log("wrote developers/index.html, developers/partners/index.html, developers/openapi.json");
 }

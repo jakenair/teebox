@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>TeeBox for listing tools</title>
+<meta name="description" content="Add TeeBox, a marketplace for golf gear, as a place your sellers can list." />
+<meta name="theme-color" content="#0b1a0e" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="canonical" href="https://teeboxmarket.com/developers/partners/" />
+<!-- Tables between gen: markers come from scripts/gen-seller-api-docs.mjs. Don't edit them by hand. -->
+<style>
+  :root {
+    --green-900: #0b1a0e; --green-700: #1f4827; --green-600: #2d5e36; --green-50: #f1f6f2;
+    --gold-500: #c5a253; --gold-50: #faf6ea;
+    --gray-900: #1a1a1a; --gray-700: #4a4a4a; --gray-500: #6b6b6b; --gray-200: #e5e5e5; --gray-100: #f5f5f5;
+    --bad: #a3321f; --white: #fff; --radius-md: 10px; --radius-sm: 6px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--gray-900); background: var(--white); line-height: 1.6; font-size: 16px; }
+  header { background: var(--green-900); color: var(--white); padding: calc(env(safe-area-inset-top, 0px) + 24px) 16px 24px; }
+  .bar { max-width: 1120px; margin: 0 auto; display: flex; gap: 16px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+  .logo { font-family: Georgia, "Times New Roman", serif; font-size: 1.5rem; font-weight: 900; color: var(--white); text-decoration: none; }
+  .logo span { color: var(--gold-500); }
+  .bar .right { color: var(--white); font-size: 0.95rem; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 32px 16px 64px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  nav a { color: var(--green-600); text-decoration: none; font-size: 0.95rem; display: inline-block; padding: 4px 0; }
+  nav a:hover, main a:hover { text-decoration: underline; }
+  h1, h2 { font-family: Georgia, "Times New Roman", serif; color: var(--green-900); line-height: 1.25; text-wrap: balance; }
+  h1 { font-size: 2rem; margin-bottom: 12px; }
+  h2 { font-size: 1.4rem; color: var(--green-700); margin: 48px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--gray-200); }
+  h3 { font-size: 1.05rem; margin: 32px 0 8px; }
+  main p, main li { color: var(--gray-700); max-width: 70ch; }
+  main p { margin-bottom: 12px; }
+  main ul, main ol { padding-left: 22px; margin-bottom: 12px; }
+  main li { margin-bottom: 6px; }
+  main a { color: var(--green-600); }
+  code { font-family: var(--mono); font-size: 0.88em; background: var(--gray-100); border-radius: var(--radius-sm); padding: 1px 5px; overflow-wrap: anywhere; }
+  pre { background: var(--green-900); color: #e9efe9; border-radius: var(--radius-md); padding: 16px; overflow-x: auto; margin: 0 0 16px; }
+  pre code { background: none; padding: 0; font-size: 0.85rem; line-height: 1.55; overflow-wrap: normal; white-space: pre; }
+  .ex { position: relative; }
+  .ex button { position: absolute; top: 8px; right: 8px; border: 1px solid rgba(255,255,255,0.35); background: var(--green-900); color: var(--white);
+    font: inherit; font-size: 0.8rem; border-radius: 50px; padding: 4px 12px; cursor: pointer; }
+  .ex pre { padding-top: 44px; }
+  .ex button:focus-visible, a:focus-visible { outline: 2px solid var(--gold-500); outline-offset: 2px; }
+  .note { background: var(--gold-50); border: 1px solid var(--gold-500); border-radius: var(--radius-md); padding: 12px 16px; margin: 0 0 16px; max-width: 74ch; }
+  .note p:last-child { margin-bottom: 0; }
+  .rule { background: var(--green-50); border: 1px solid var(--green-600); border-radius: var(--radius-md); padding: 12px 16px; margin: 0 0 16px; max-width: 74ch; }
+  .rule p:last-child { margin-bottom: 0; }
+  .scroll { overflow-x: auto; margin: 0 0 16px; border: 1px solid var(--gray-200); border-radius: var(--radius-md); }
+  .scroll td code { white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--gray-200); min-width: 72px; }
+  tr:last-child td { border-bottom: 0; }
+  th { background: var(--gray-100); }
+  .verb { font-family: var(--mono); font-weight: 700; color: var(--green-700); }
+  footer { border-top: 1px solid var(--gray-200); padding: 24px 16px; text-align: center; color: var(--gray-500); font-size: 0.9rem; }
+  footer a { color: var(--green-600); }
+  @media (min-width: 900px) {
+    .wrap { grid-template-columns: 200px minmax(0, 1fr); gap: 48px; }
+    nav { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; }
+    nav ul { flex-direction: column; gap: 2px; }
+  }
+  .one { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  .btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 24px; border-radius: 50px; background: var(--green-700); color: var(--white) !important; font-weight: 600; text-decoration: none; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <a class="logo" href="/">Tee<span>Box</span></a>
+  <span class="right">For listing tools</span>
+</div></header>
+<main class="one">
+<h1>Add TeeBox to your listing tool</h1>
+<p>TeeBox is a marketplace for golf gear: clubs, bags, shoes, apparel, balls, headcovers and accessories. Golfers buy and sell on the web and in the TeeBox app for iPhone. The Seller API lets your tool post, update and end listings for the sellers who connect it.</p>
+<p><a class="btn" href="/developers/#request">Request partner access</a></p>
+
+<h2>Why golf</h2>
+<ul>
+  <li>Golf gear has specs that general marketplaces don't ask for. TeeBox has fields for them, by category: loft, flex, length, dexterity, shaft, size and more. The API returns the list, so your form can match it.</li>
+  <li>Golfers change equipment often, and used clubs keep selling. Sellers who already cross-list golf items have a place made for them.</li>
+  <li>Buyers on TeeBox are looking for golf gear and nothing else.</li>
+</ul>
+
+<h2>What it costs</h2>
+<p>TeeBox charges the seller 8.5% of the item price when an item sells. Listing is free. Buyers pay shipping.</p>
+
+<h2>How it works</h2>
+<ol>
+  <li>You request access and we approve your tool.</li>
+  <li>A seller opens Connected tools in TeeBox, picks your tool, reads what it can do, and gets a connection key to paste into it.</li>
+  <li>Your tool sends two keys with each request: yours and the seller's. The seller can disconnect at any time.</li>
+  <li>When something sells, your next check of listings changed since your last one shows it, so you can end it elsewhere.</li>
+</ol>
+<p>Your tool never sees orders, buyers, messages, payouts or bank details. The API has no endpoints for them.</p>
+
+<h2>Endpoints</h2>
+<!-- gen:partner-endpoints -->
+<div class="scroll"><table><thead><tr><th>Request</th><th>What it does</th></tr></thead><tbody>
+<tr><td><span class="verb">GET</span> <code>/v1/me</code></td><td>Who this connection is</td></tr>
+<tr><td><span class="verb">GET</span> <code>/v1/categories</code></td><td>Categories, spec fields and listing rules</td></tr>
+<tr><td><span class="verb">GET</span> <code>/v1/listings</code></td><td>List the seller's listings, oldest change first</td></tr>
+<tr><td><span class="verb">POST</span> <code>/v1/listings</code></td><td>Create a listing</td></tr>
+<tr><td><span class="verb">GET</span> <code>/v1/listings/{id}</code></td><td>Get one listing</td></tr>
+<tr><td><span class="verb">PATCH</span> <code>/v1/listings/{id}</code></td><td>Edit a listing or sync its quantity</td></tr>
+<tr><td><span class="verb">POST</span> <code>/v1/listings/{id}/end</code></td><td>End a listing</td></tr>
+<tr><td><span class="verb">POST</span> <code>/v1/sandbox/listings/{id}/sell</code></td><td>Sandbox only: mark units sold</td></tr>
+</tbody></table></div>
+<!-- /gen:partner-endpoints -->
+<p>The <a href="/developers/">documentation</a> has every field, limit and error, with examples you can paste. There is also an <a href="/developers/openapi.json">OpenAPI file</a>.</p>
+
+<h2>The sandbox</h2>
+<p>You start in a sandbox with fake sellers and listings. Nothing there is public, and nothing can be bought. It has a call that marks an item sold, so you can test what your tool does next. <!-- gen:partner-live -->The live API is not open yet, so live keys are refused.<!-- /gen:partner-live --></p>
+
+<h2>How to apply</h2>
+<p>Send the <a href="/developers/#request">request form</a> with your company, a contact and what you want to build. We reply by email. Approved tools get sandbox keys first, and live keys once the integration works.</p>
+<p>Read the <a href="/developers/terms/">API terms</a> and the <a href="/developers/sandbox-agreement/">sandbox agreement</a> before you apply.</p>
+</main>
+<footer><a href="/">TeeBox</a> &middot; <a href="/developers/">Seller API</a> &middot; <a href="/support.html">Support</a> &middot; <a href="/privacy.html">Privacy</a></footer>
+</body>
+</html>
