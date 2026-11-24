@@ -127,6 +127,7 @@ function part(p, mode) {
   const rows = [];
   const issue = (kind, extra) => act('issuePartnerKey', { partnerId: p.partnerId, mode, kind, ...extra }, kind === 'partner' && e && e.hasKey ? 'Replace the ' + (live ? 'live' : 'sandbox') + ' key? The old one stops working at once.' : null, 'Key made.', showKey);
   if (!live || (e && e.liveApproved && liveOpen)) rows.push(btn(e && e.hasKey ? 'Replace key' : 'Make key', 'ghost', () => issue('partner')));
+  if (!live || (e && e.liveApproved && liveOpen)) rows.push(btn('Email key link', 'ghost', () => act('emailPartnerKeyLink', { partnerId: p.partnerId, mode }, 'Email this partner a one-time link to its ' + (live ? 'live' : 'sandbox') + ' key? Using it replaces any key it has.', 'Link emailed.')));
   if (live) rows.push(btn(e && e.liveApproved ? 'Remove live approval' : 'Approve for live', e && e.liveApproved ? 'danger' : 'ghost', () => act('setPartnerLive', { partnerId: p.partnerId, approved: !(e && e.liveApproved) }, e && e.liveApproved ? 'Stop ' + p.name + ' using live now?' : 'Let ' + p.name + ' use the live API?', 'Saved.')));
   if (e && e.hasKey) rows.push(btn('Revoke key', 'danger', () => act('revokePartnerKey', { partnerId: p.partnerId, mode }, 'Revoke this key? It stops working at once.', 'Key revoked.')));
   let pick = null;

@@ -6,6 +6,7 @@ for (const k of ["FIRESTORE_EMULATOR_HOST", "FIREBASE_AUTH_EMULATOR_HOST"]) if (
 process.env.GCLOUD_PROJECT = "demo-teebox";
 process.env.TEEBOX_API_LIVE_IN_EMULATOR = "1";
 process.env.OPS_ALERT_EMAIL = "ops@example.test";
+process.env.PARTNER_EMAIL_CC = "founder@example.test";
 for (const k of ["RESEND_API_KEY", "SMOKE_ALERT_WEBHOOK"]) delete process.env[k];
 const path = require("node:path");
 const assert = require("node:assert/strict");
@@ -65,6 +66,26 @@ const api = async (method, p, pk, ck, body) => {
   assert.equal(await code(run("issuePartnerKey", {partnerId: "acme-lister", mode: "test"})), "not-found"); ok("no key before approval");
   assert.equal((await run("decidePartnerApplication", D)).ok, true);
   assert.equal((await run("decidePartnerApplication", D)).noop, true);
+  {
+    const links = () => sent.filter((x) => x.template === "PartnerKeyLink"); const tok = (m) => /developers\/key\/#([A-Za-z0-9_-]{43})/.exec(m.text)[1];
+    assert.deepEqual([links().length, links()[0].to, links()[0].cc], [1, "dev@acme.test", ["founder@example.test"]]); ok("approved: one email with a link, founder copied, none on a repeat");
+    const body = links()[0].text + links()[0].html; assert.ok(!/pk_(test|live)_/.test(body) && /developers\/terms/.test(body)); ok("no key in the email");
+    const reveal = (t) => run("revealPartnerKey", {token: t}, null);
+    const t1 = tok(links()[0]);
+    for (const bad of ["", "x", "a".repeat(43), {}, null]) assert.equal(await code(reveal(bad)), "not-found"); ok("made-up links refused");
+    const r1 = await reveal(t1); assert.ok(/^pk_test_/.test(r1.key)); assert.equal(await code(reveal(t1)), "not-found"); ok("link shows the key once");
+    assert.ok(!JSON.stringify(logs).includes(r1.key) && !JSON.stringify(logs).includes(t1)); ok("neither key nor link in the logs");
+    const stored = JSON.stringify((await db.collection("apiKeyLinks").get()).docs.map((x) => [x.id, x.data()])); assert.ok(!stored.includes(t1) && !stored.includes(r1.key)); ok("link and key stored only as hashes");
+    await run("emailPartnerKeyLink", {partnerId: "acme-lister", mode: "test"}); const t2 = tok(links()[1]);
+    await run("emailPartnerKeyLink", {partnerId: "acme-lister", mode: "test"}); const t3 = tok(links()[2]);
+    assert.equal(await code(reveal(t2)), "not-found"); ok("a newer link replaces the older");
+    await run("setPartnerStatus", {partnerId: "acme-lister", mode: "test", status: "disabled"}); assert.equal(await code(reveal(t3)), "failed-precondition");
+    await run("setPartnerStatus", {partnerId: "acme-lister", mode: "test", status: "active"}); assert.ok(/^pk_test_/.test((await reveal(t3)).key)); ok("turned off: refused and the link still works once turned on");
+    await run("emailPartnerKeyLink", {partnerId: "acme-lister", mode: "test"}); const t4 = tok(links()[3]);
+    for (const x of (await db.collection("apiKeyLinks").where("status", "==", "open").get()).docs) await x.ref.update({expiresAtMs: Date.now() - 1});
+    assert.equal(await code(reveal(t4)), "not-found"); ok("expired link refused");
+    assert.equal(await code(run("emailPartnerKeyLink", {partnerId: "acme-lister", mode: "test"}, {uid: "x", token: {}})), "permission-denied"); ok("sending a link is admin only");
+  }
   assert.equal(await code(run("decidePartnerApplication", {...D, applicationId: other})), "failed-precondition"); ok("approved once; an id is given out once");
   assert.equal(await code(run("decidePartnerApplication", {applicationId: id, decision: "reject"})), "failed-precondition");
   assert.equal((await run("decidePartnerApplication", {applicationId: other, decision: "reject", reason: "test"})).ok, true); ok("reject");

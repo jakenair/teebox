@@ -11,8 +11,11 @@
  *   setPartnerStatus         the kill switch
  *   setPartnerLive           let a partner use the live API, or stop it
  *
- * A key is returned once, to the admin's page. It is stored only as a hash
- * and never logged or emailed. Applicants get no email from here.
+ *   revealPartnerKey         public: the partner's one-time link
+ *
+ * A key is returned once, to the admin's page or to the partner's one-time
+ * link. It is stored only as a hash and never logged or emailed. An approved
+ * partner is emailed the link (founder copied), never the key.
  *
  * NO payments, payouts, refunds, transfers, orders or Stripe anywhere in here.
  */
@@ -24,6 +27,7 @@ const admin = require("firebase-admin");
 const {adminGate, requireFreshAdminAuth} = require("./lib/adminGate");
 const {AGREEMENT, checkApplication, suggestPartnerId} = require("./lib/partnerApplications");
 const keys = require("./lib/sellerApiKeys");
+const L = require("./lib/partnerKeyLink");
 const config = require("./lib/sellerApiConfig");
 const {sandboxDb} = require("./lib/sandboxDb");
 const {guestRateLimit} = require("./lib/guestCheckout");
@@ -105,6 +109,45 @@ exports.requestPartnerAccess = onCall({...FN, secrets: [RESEND_API_KEY, OPS_ALER
   return {ok: true};
 });
 
+/** Email a partner its one-time key link, founder copied. @return {Promise<boolean>} */
+async function emailKeyLink(partnerId, mode) {
+  const db = admin.firestore();
+  const info = (await db.doc(`apiPartnerIds/${partnerId}`).get()).data();
+  if (!info || !info.contactEmail) return false;
+  let contactName = "";
+  if (info.applicationId) contactName = ((await db.doc(`apiPartnerApplications/${info.applicationId}`).get()).data() || {}).contactName || "";
+  const token = await L.makeLink(db, FV(), {partnerId, mode, nowMs: Date.now()});
+  const cc = String(process.env.PARTNER_EMAIL_CC || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const {sendEmail} = require("./lib/email");
+  const r = await sendEmail({to: info.contactEmail, ...(cc.length ? {cc} : {}), ...L.linkEmail({company: info.name, contactName, mode, token}),
+    category: "transactional", template: "PartnerKeyLink", idempotencyKey: `partner-key-link-${L._hash(token).slice(0, 24)}`});
+  return !!(r && (r.sent || r.id));
+}
+async function tryEmailKeyLink(partnerId, mode) {
+  try { return await emailKeyLink(partnerId, mode); } catch (e) {
+    logger.error("partner key link email failed", {partnerId, mode, error: String(e && e.message || e)});
+    return false;
+  }
+}
+
+exports.revealPartnerKey = onCall(FN, async (req) => {
+  const db = admin.firestore();
+  const ip = String((req.rawRequest && req.rawRequest.ip) || "");
+  const lim = await guestRateLimit(db, FV(), `pkey:ip:${ip}`, {max: 20, windowMs: 36e5});
+  if (!lim.ok) throw new HttpsError("resource-exhausted", "Too many tries. Wait an hour and try again.");
+  let r;
+  try {
+    r = await L.useLink(db, FV(), (req.data || {}).token, Date.now(), (l) => makePartnerKey(l.partnerId, l.mode));
+  } catch (e) {
+    if (e.message === "gone") throw new HttpsError("not-found", "This link was already used, replaced or has expired. Reply to our email for a new one.");
+    throw adminError(e);
+  }
+  await db.collection("adminActions").add({adminUid: null, adminEmail: null, action: "partner_key_revealed", targetType: "apiPartner", targetId: r.partnerId,
+    reason: "", metadata: {mode: r.mode, keyLast4: r.key.slice(-4)}, performedAt: FV().serverTimestamp()});
+  logger.info("revealPartnerKey", {partnerId: r.partnerId, mode: r.mode});
+  return {ok: true, mode: r.mode, key: r.key}; // this once
+});
+
 const ms = (v) => v && typeof v.toMillis === "function" ? v.toMillis() : null;
 
 exports.listPartnerApplications = onCall(FN, async (req) => {
@@ -137,7 +180,7 @@ exports.listPartnerApplications = onCall(FN, async (req) => {
   };
 });
 
-exports.decidePartnerApplication = onCall(FN, async (req) => {
+exports.decidePartnerApplication = onCall({...FN, secrets: [RESEND_API_KEY]}, async (req) => {
   adminGate(req);
   requireFreshAdminAuth(req);
   const d = req.data || {};
@@ -170,8 +213,10 @@ exports.decidePartnerApplication = onCall(FN, async (req) => {
       metadata: approve ? {partnerId} : {}, performedAt: FV().serverTimestamp()});
     return {noop: false, partnerId};
   });
-  logger.info("decidePartnerApplication", {applicationId: id, decision: d.decision, noop: out.noop});
-  return {ok: true, ...out};
+  // Approved: the partner gets its sandbox key link, once.
+  const emailed = approve && !out.noop ? await tryEmailKeyLink(out.partnerId, "test") : false;
+  logger.info("decidePartnerApplication", {applicationId: id, decision: d.decision, noop: out.noop, emailed});
+  return {ok: true, ...out, emailed};
 });
 
 /** Name and contact for a partner that has no record in this environment yet. */
@@ -182,6 +227,33 @@ async function partnerInfo(partnerId) {
   if (t.exists) return t.data();
   throw new HttpsError("not-found", "No such partner. Approve its application first.");
 }
+
+/** A partner key for one environment: the first, or a replacement. */
+async function makePartnerKey(partnerId, mode) {
+  const d = side(mode);
+  const snap = await d.db.doc(`apiPartners/${partnerId}`).get();
+  if (snap.exists && snap.data().status === "disabled") throw new HttpsError("failed-precondition", "This partner is turned off.");
+  if (mode === "live") {
+    if (!config.liveEnabled()) throw new HttpsError("failed-precondition", "The live API is off.");
+    if (!snap.exists || snap.data().liveApproved !== true) throw new HttpsError("failed-precondition", "Approve this partner for live first.");
+    return keys.rotatePartnerKey(d, {partnerId});
+  }
+  if (snap.exists) return keys.rotatePartnerKey(d, {partnerId});
+  const info = await partnerInfo(partnerId);
+  return keys.createPartner(d, {partnerId, name: info.name, contactEmail: info.contactEmail});
+}
+
+/** Send the partner a new one-time link instead of showing the key here. */
+exports.emailPartnerKeyLink = onCall({...FN, secrets: [RESEND_API_KEY]}, async (req) => {
+  adminGate(req);
+  requireFreshAdminAuth(req);
+  const partnerId = wantPartner((req.data || {}).partnerId);
+  const mode = wantMode((req.data || {}).mode);
+  await partnerInfo(partnerId);
+  if (!(await emailKeyLink(partnerId, mode))) throw new HttpsError("failed-precondition", "No email went out. This partner has no contact email, or the send failed.");
+  await logAction(req, "partner_key_link_sent", partnerId, {mode});
+  return {ok: true};
+});
 
 exports.issuePartnerKey = onCall(FN, async (req) => {
   adminGate(req);
@@ -201,17 +273,7 @@ exports.issuePartnerKey = onCall(FN, async (req) => {
       r = await keys.createConnection(d, {uid, partnerId, method: "sandbox_test_key",
         consent: {accepted: true, version: CONSENT.version, surface: "admin_script"}});
     } else if (data.kind === undefined || data.kind === "partner") {
-      const snap = await d.db.doc(`apiPartners/${partnerId}`).get();
-      if (mode === "live") {
-        if (!config.liveEnabled()) throw new HttpsError("failed-precondition", "The live API is off.");
-        if (!snap.exists || snap.data().liveApproved !== true) throw new HttpsError("failed-precondition", "Approve this partner for live first.");
-        r = await keys.rotatePartnerKey(d, {partnerId});
-      } else if (snap.exists) {
-        r = await keys.rotatePartnerKey(d, {partnerId});
-      } else {
-        const info = await partnerInfo(partnerId);
-        r = await keys.createPartner(d, {partnerId, name: info.name, contactEmail: info.contactEmail});
-      }
+      r = await makePartnerKey(partnerId, mode);
     } else throw new HttpsError("invalid-argument", "kind must be partner or connection");
     await logAction(req, "partner_key_issued", partnerId, {mode, kind: data.kind || "partner", keyLast4: r.key.slice(-4)});
     logger.info("issuePartnerKey", {partnerId, mode, kind: data.kind || "partner"});
@@ -254,7 +316,7 @@ exports.setPartnerStatus = onCall(FN, async (req) => {
   } catch (e) { throw adminError(e); }
 });
 
-exports.setPartnerLive = onCall(FN, async (req) => {
+exports.setPartnerLive = onCall({...FN, secrets: [RESEND_API_KEY]}, async (req) => {
   adminGate(req);
   requireFreshAdminAuth(req);
   const data = req.data || {};
@@ -265,6 +327,7 @@ exports.setPartnerLive = onCall(FN, async (req) => {
     const info = approved ? await partnerInfo(partnerId) : {};
     const r = await keys.setPartnerLive(side("live"), {partnerId, approved, name: info.name, contactEmail: info.contactEmail});
     await logAction(req, approved ? "partner_live_approved" : "partner_live_removed", partnerId, {});
-    return {ok: true, ...r};
+    const emailed = approved && config.liveEnabled() ? await tryEmailKeyLink(partnerId, "live") : false;
+    return {ok: true, ...r, emailed};
   } catch (e) { throw adminError(e); }
 });

@@ -326,6 +326,7 @@ async function sendEmail(opts) {
     headers = {},
     replyTo,
     from: fromOverride,
+    cc,
     idempotencyKey: explicitIdempotencyKey,
   } = opts || {};
 
@@ -403,6 +404,7 @@ async function sendEmail(opts) {
     const result = await resend.emails.send({
       from: fromAddr,
       to,
+      ...(cc ? {cc} : {}),
       subject,
       html,
       text: text || undefined,
