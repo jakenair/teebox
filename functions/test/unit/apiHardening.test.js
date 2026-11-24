@@ -32,7 +32,7 @@ function api(over = {}, docs = {}) {
   const f = fakeFirestore({
     ["apiKeys/" + keys.hashKey(PK)]: {kind: "partner", partnerId: "p"},
     ["apiKeys/" + keys.hashKey(CK)]: {kind: "connection", partnerId: "p", connectionId: "c", uid: "s1"},
-    "apiPartners/p": {status: "active", keyHash: keys.hashKey(PK), name: "P"},
+    "apiPartners/p": {status: "active", liveApproved: true, keyHash: keys.hashKey(PK), name: "P"},
     "apiConnections/c": {status: "active", keyHash: keys.hashKey(CK), partnerId: "p", uid: "s1"},
     "users/s1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}, ...docs});
   const seen = {fetched: [], stored: [], deleted: [], scanned: []};

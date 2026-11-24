@@ -11,7 +11,8 @@
 //
 // --env sandbox issues pk_test_ / sk_conn_test_ keys and can only reach
 // sandbox_* collections (lib/sandboxDb.js). --env live can only disable and
-// list while LIVE_API_ENABLED is false.
+// list while LIVE_API_ENABLED is false. A live key also needs the partner's
+// liveApproved, which is set at /admin/partners.
 //
 // Keys are NEVER printed. A new key is written to
 // ~/.teebox/partner-keys/ (never Desktop or Documents: iCloud syncs those)

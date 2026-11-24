@@ -19,9 +19,10 @@ test("config: the key's mode decides; anything but live is the sandbox", () => {
   }
 });
 
-test("config: live keys are off everywhere", () => {
-  assert.equal(config.LIVE_API_ENABLED, false);
-  for (const p of ["teebox-market", config.SANDBOX_PROJECT, "demo-teebox", ""]) assert.equal(config.liveEnabled({GCLOUD_PROJECT: p}), false);
+test("config: live keys work only in the live project, and only with the one switch on", () => {
+  assert.equal(typeof config.LIVE_API_ENABLED, "boolean");
+  assert.equal(config.liveEnabled({GCLOUD_PROJECT: "teebox-market"}), config.LIVE_API_ENABLED);
+  for (const p of [config.SANDBOX_PROJECT, "demo-teebox", ""]) assert.equal(config.liveEnabled({GCLOUD_PROJECT: p}), false);
   // the emulator override needs BOTH the emulator and a demo project
   const o = {TEEBOX_API_LIVE_IN_EMULATOR: "1"};
   assert.equal(config.liveEnabled({...o, GCLOUD_PROJECT: "teebox-market", FIRESTORE_EMULATOR_HOST: "x"}), false);

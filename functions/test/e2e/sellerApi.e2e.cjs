@@ -90,8 +90,8 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   const d = {db, FieldValue: FV, cfg};
 
   // ── Setup: two partners, four sellers ─────────────────────────────────────
-  const acme = await keys.createPartner(d, {partnerId: "acme-" + Date.now().toString(36), name: "Acme Lister", contactEmail: "dev@acme.test"});
-  const other = await keys.createPartner(d, {partnerId: "other-" + Date.now().toString(36), name: "Other Tool"});
+  const acme = await keys.createPartner(d, {liveApproved: true, partnerId: "acme-" + Date.now().toString(36), name: "Acme Lister", contactEmail: "dev@acme.test"});
+  const other = await keys.createPartner(d, {liveApproved: true, partnerId: "other-" + Date.now().toString(36), name: "Other Tool"});
   const s1 = await mkSeller("ready", {...CONSENTED, stripeChargesEnabled: true});
   const s2 = await mkSeller("nopayouts", {...CONSENTED});
   const s3 = await mkSeller("noconsent", {});
@@ -372,7 +372,7 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   const P = {pk: rot.key, ck: c1.key};
   // ── auth review 2026-11-23: M9, L4, L5
   {
-    const u = "authz1"; const tool = await keys.createPartner(d, {partnerId: "authz-tool", name: "Authz Tool"});
+    const u = "authz1"; const tool = await keys.createPartner(d, {liveApproved: true, partnerId: "authz-tool", name: "Authz Tool"});
     await admin.auth().createUser({uid: u, email: "authz1@example.test", emailVerified: true});
     await db.doc("users/" + u).set({sellerVerified: true});
     const par = await Promise.all([1, 2, 3].map(() => keys.createConnection(d, {uid: u, partnerId: tool.partnerId, ...AGREE})));

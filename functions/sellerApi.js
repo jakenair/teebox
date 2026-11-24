@@ -9,7 +9,8 @@
 //   revokeApiConnection    (callable) seller disconnects a tool
 //   requestApiAccess       (callable) seller asks for access for a tool not listed yet; alerts Jake
 //
-// Partners and their keys are issued by an admin with scripts/api-partner.cjs.
+// Partners and their keys are issued by an admin at /admin/partners
+// (partnerAdmin.js) or with scripts/api-partner.cjs.
 //
 // NO payments, payouts, refunds, transfers, orders or Stripe anywhere in here
 // (founder hard rule; test/unit/noMoneyIntegrations.test.js enforces it).
@@ -151,7 +152,7 @@ exports.listApiPartners = onCall(CALLABLE, async (req) => {
   signedIn(req);
   const {CONSENT} = require("./lib/sellerApiConsent");
   try {
-    return {open: config.liveEnabled(), partners: await keys.listPartners({db: admin.firestore()}),
+    return {open: config.liveEnabled(), partners: await keys.listPartners({db: admin.firestore(), cfg: config.resolve("live")}),
       consent: {version: CONSENT.version, allows: CONSENT.allows, never: CONSENT.never}};
   } catch (e) { throw toHttps(e); }
 });

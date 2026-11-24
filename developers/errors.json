@@ -18,6 +18,7 @@
   {"status": 401, "code": "wrong_environment", "fix": "Use a test partner key with a test connection key, or live with live."},
   {"status": 401, "code": "seller_not_found", "fix": "The seller's account is gone. Stop syncing it."},
   {"status": 403, "code": "partner_disabled", "fix": "Your access is paused. Contact TeeBox."},
+  {"status": 403, "code": "partner_not_live", "fix": "TeeBox hasn't approved your tool for live. Use your test keys."},
   {"status": 403, "code": "connection_partner_mismatch", "fix": "That connection key was made for a different tool."},
   {"status": 403, "code": "seller_disabled", "fix": "The seller's account can't list. Stop syncing it."},
   {"status": 403, "code": "seller_consent_required", "fix": "The seller must confirm 18+ and the Seller Terms in TeeBox. Show them the message."},

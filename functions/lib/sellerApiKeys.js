@@ -8,7 +8,8 @@
 // so a leaked connection key is useless to anyone else.
 //
 // Storage (server-only collections; firestore.rules deny all client access):
-//   apiPartners/{partnerId}       name, status active|disabled, mode, keyHash, keyLast4
+//   apiPartners/{partnerId}       name, status active|disabled, mode, keyHash|null, keyLast4,
+//                                 liveApproved (live only: true = the founder let this partner go live)
 //   apiConnections/{connectionId} uid, partnerId, status active|revoked, keyHash, keyLast4
 //   apiConsents/{id}              append-only record of every grant and revoke (lib/sellerApiConsent.js)
 //   apiKeys/{sha256(key)}         {kind: "partner", partnerId} | {kind: "connection", connectionId, partnerId, uid}
@@ -16,7 +17,8 @@
 //
 // KILL SWITCH: setting apiPartners/{id}.status = "disabled" refuses that
 // partner's key AND every seller connection made for it on the very next
-// request (both are read fresh on every request, never cached).
+// request (both are read fresh on every request, never cached). Setting
+// liveApproved to anything but true does the same on live.
 
 const crypto = require("node:crypto");
 const {checkConsent} = require("./sellerApiConsent");
@@ -49,6 +51,10 @@ function keyMode(key) {
   const m = String(key).match(/^(?:pk|sk_conn)_(live|test)_/);
   return m ? m[1] : null;
 }
+
+const PARTNER_ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+/** Live is for partners the founder approved; the sandbox needs no approval. */
+const mayUse = (cfg, partner) => !(cfg && cfg.live) || (!!partner && partner.liveApproved === true);
 
 const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : 0);
 
@@ -141,6 +147,9 @@ async function authenticate({db, auth, cfg, nowMs, FieldValue, notifyDisconnecte
   if (partner.status !== "active") {
     throw new ApiError(403, "partner_disabled", "This partner's API access is paused. Contact TeeBox.");
   }
+  if (!mayUse(cfg, partner)) {
+    throw new ApiError(403, "partner_not_live", "TeeBox hasn't approved this partner for the live API. Use your test keys.");
+  }
   if (!connection || connection.keyHash !== hashKey(ck)) throw new ApiError(401, "invalid_connection_key", "That connection key isn't valid, or the seller revoked it.");
   if (connection.status !== "active") throw new ApiError(401, "connection_revoked", "The seller disconnected this tool. Ask them to connect it again in TeeBox.");
   if (connection.partnerId !== pRef.partnerId) {
@@ -166,7 +175,7 @@ async function authenticate({db, auth, cfg, nowMs, FieldValue, notifyDisconnecte
     throw new ApiError(403, "seller_disabled", "The seller's TeeBox account can't list items.");
   }
 
-  return {partnerId: pRef.partnerId, partner, connectionId: cRef.connectionId, connection, uid, user, authUser};
+  return {live: cfg.live === true, partnerId: pRef.partnerId, partner, connectionId: cRef.connectionId, connection, uid, user, authUser};
 }
 
 /**
@@ -186,6 +195,7 @@ async function recheck({db, auth, nowMs}, ctx, tx) {
   const connection = cSnap.exists ? cSnap.data() : null;
   if (!partner || partner.keyHash !== ctx.partner.keyHash) throw new ApiError(401, "invalid_partner_key", "That partner key isn't valid (it may have been replaced).");
   if (partner.status !== "active") throw new ApiError(403, "partner_disabled", "This partner's API access is paused. Contact TeeBox.");
+  if (!mayUse({live: ctx.live}, partner)) throw new ApiError(403, "partner_not_live", "TeeBox hasn't approved this partner for the live API. Use your test keys.");
   if (!connection || connection.status !== "active" || connection.keyHash !== ctx.connection.keyHash || predatesSessionReset(connection, authUser)) {
     throw new ApiError(401, "connection_revoked", "The seller disconnected this tool. Ask them to connect it again in TeeBox.");
   }
@@ -196,37 +206,71 @@ async function recheck({db, auth, nowMs}, ctx, tx) {
 }
 
 /**
- * Issue a partner (admin only; scripts/api-partner.cjs). Returns the key ONCE.
+ * Issue a partner (admin only). Returns the key ONCE. With key: false the
+ * partner is recorded without one (a live partner before its first key).
  */
-async function createPartner({db, FieldValue, cfg}, {partnerId, name, contactEmail}) {
-  if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(String(partnerId || ""))) throw new Error("partnerId: lowercase letters, digits, dashes (2-40)");
+async function createPartner({db, FieldValue, cfg}, {partnerId, name, contactEmail, liveApproved = false, key: withKey = true}) {
+  if (!PARTNER_ID_RE.test(String(partnerId || ""))) throw new Error("partnerId: lowercase letters, digits, dashes (2-40)");
   if (!name) throw new Error("name required");
   const ref = db.doc(`apiPartners/${partnerId}`);
-  if ((await ref.get()).exists) throw new Error(`partner ${partnerId} already exists (use rotate)`);
-  const key = newKey(cfg.partnerPrefix);
-  const h = hashKey(key);
-  const batch = db.batch();
-  batch.set(ref, {name: String(name).slice(0, 80), contactEmail: String(contactEmail || "").slice(0, 200),
-    status: "active", mode: cfg.mode, keyHash: h, keyLast4: last4(key),
-    createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()});
-  batch.set(db.doc(`apiKeys/${h}`), {kind: "partner", partnerId, createdAt: FieldValue.serverTimestamp()});
-  await batch.commit();
+  const key = withKey ? newKey(cfg.partnerPrefix) : null;
+  const h = key ? hashKey(key) : null;
+  await db.runTransaction(async (tx) => {
+    if ((await tx.get(ref)).exists) throw new Error(`partner ${partnerId} already exists (use rotate)`);
+    tx.set(ref, {name: String(name).slice(0, 80), contactEmail: String(contactEmail || "").slice(0, 200),
+      status: "active", mode: cfg.mode, keyHash: h, keyLast4: key ? last4(key) : null,
+      ...(cfg.live ? {liveApproved: liveApproved === true} : {}),
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()});
+    if (h) tx.set(db.doc(`apiKeys/${h}`), {kind: "partner", partnerId, createdAt: FieldValue.serverTimestamp()});
+  });
   return {partnerId, key};
 }
 
-/** Replace a partner's key; the old key stops working immediately. */
+/**
+ * Replace a partner's key; the old key stops working immediately. A live key
+ * is only made for a partner that is approved for live.
+ */
 async function rotatePartnerKey({db, FieldValue, cfg}, {partnerId}) {
   const ref = db.doc(`apiPartners/${partnerId}`);
-  const snap = await ref.get();
-  if (!snap.exists) throw new Error(`no partner ${partnerId}`);
   const key = newKey(cfg.partnerPrefix);
   const h = hashKey(key);
-  const batch = db.batch();
-  batch.delete(db.doc(`apiKeys/${snap.data().keyHash}`));
-  batch.set(db.doc(`apiKeys/${h}`), {kind: "partner", partnerId, createdAt: FieldValue.serverTimestamp()});
-  batch.update(ref, {keyHash: h, keyLast4: last4(key), updatedAt: FieldValue.serverTimestamp()});
-  await batch.commit();
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new Error(`no partner ${partnerId}`);
+    if (!mayUse(cfg, snap.data())) throw new Error(`partner ${partnerId} is not approved for live`);
+    if (snap.data().keyHash) tx.delete(db.doc(`apiKeys/${snap.data().keyHash}`));
+    tx.set(db.doc(`apiKeys/${h}`), {kind: "partner", partnerId, createdAt: FieldValue.serverTimestamp()});
+    tx.update(ref, {keyHash: h, keyLast4: last4(key), updatedAt: FieldValue.serverTimestamp()});
+  });
   return {partnerId, key};
+}
+
+/** Take a partner's key away. Its seller connections stay, but nothing can use them. */
+async function revokePartnerKey({db, FieldValue}, {partnerId}) {
+  const ref = db.doc(`apiPartners/${partnerId}`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new Error(`no partner ${partnerId}`);
+    const h = snap.data().keyHash;
+    if (!h) return {partnerId, revoked: false};
+    tx.delete(db.doc(`apiKeys/${h}`));
+    tx.update(ref, {keyHash: null, keyLast4: null, keyRevokedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()});
+    return {partnerId, revoked: true};
+  });
+}
+
+/** Let a partner use live, or stop it at once. Live database only. */
+async function setPartnerLive({db, FieldValue, cfg}, {partnerId, approved, name, contactEmail}) {
+  if (!cfg.live) throw new Error("live approval is for the live environment");
+  if (typeof approved !== "boolean") throw new Error("approved must be true or false");
+  const ref = db.doc(`apiPartners/${partnerId}`);
+  if (!(await ref.get()).exists) {
+    if (!approved) throw new Error(`no live partner ${partnerId}`);
+    await createPartner({db, FieldValue, cfg}, {partnerId, name, contactEmail, liveApproved: true, key: false});
+  } else {
+    await ref.update({liveApproved: approved, liveChangedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()});
+  }
+  return {partnerId, liveApproved: approved};
 }
 
 /** The kill switch. status "disabled" pauses the partner and all its connections. */
@@ -253,7 +297,7 @@ async function createConnection({db, FieldValue, Timestamp, cfg, nowMs}, {uid, p
     throw new ApiError(400, "consent_required", "Review what this tool can do and agree before connecting it.");
   }
   const pid = String(partnerId || "");
-  if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(pid)) throw new ApiError(404, "partner_not_found", "That tool isn't available to connect.");
+  if (!PARTNER_ID_RE.test(pid)) throw new ApiError(404, "partner_not_found", "That tool isn't available to connect.");
   const now = nowMs ? nowMs() : Date.now();
   const key = newKey(cfg.connectionPrefix);
   const h = hashKey(key);
@@ -262,7 +306,7 @@ async function createConnection({db, FieldValue, Timestamp, cfg, nowMs}, {uid, p
   const out = await db.runTransaction(async (tx) => {
     const [pSnap, slotSnap, uSnap] = await Promise.all([
       tx.get(db.doc(`apiPartners/${pid}`)), tx.get(slotRef), tx.get(db.doc(`users/${uid}`))]);
-    if (!pSnap.exists || pSnap.data().status !== "active") throw new ApiError(404, "partner_not_found", "That tool isn't available to connect.");
+    if (!pSnap.exists || pSnap.data().status !== "active" || !mayUse(cfg, pSnap.data())) throw new ApiError(404, "partner_not_found", "That tool isn't available to connect.");
     const user = uSnap.exists ? uSnap.data() : {};
     if (user.banned === true || isSuspended(user, now)) throw new ApiError(403, "seller_disabled", "This account can't connect tools.");
     const slot = slotSnap.exists ? slotSnap.data() : {};
@@ -336,15 +380,15 @@ async function listConnections({db, auth, FieldValue, notifyDisconnected}, {uid}
   }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-/** Active partners a seller can connect to. */
-async function listPartners({db}) {
+/** Active partners a seller can connect to; on live, only the approved ones. */
+async function listPartners({db, cfg}) {
   const snap = await db.collection("apiPartners").where("status", "==", "active").get();
-  return snap.docs.map((d) => ({partnerId: d.id, name: d.data().name || d.id}))
+  return snap.docs.filter((d) => mayUse(cfg, d.data())).map((d) => ({partnerId: d.id, name: d.data().name || d.id}))
       .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 module.exports = {
-  ApiError, readKeys, authenticate, recheck, createPartner, rotatePartnerKey, setPartnerStatus,
+  ApiError, readKeys, authenticate, recheck, createPartner, rotatePartnerKey, revokePartnerKey, setPartnerLive, setPartnerStatus,
   createConnection, revokeConnection, listConnections, listPartners,
-  newKey, hashKey, keyMode, randomToken, header, KEY_RE, isSuspended, predatesSessionReset, revokeAfterReset, CONNECTS_PER_DAY,
+  newKey, hashKey, keyMode, randomToken, header, KEY_RE, PARTNER_ID_RE, isSuspended, predatesSessionReset, revokeAfterReset, CONNECTS_PER_DAY,
 };
