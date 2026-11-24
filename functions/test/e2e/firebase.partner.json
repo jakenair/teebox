@@ -1,0 +1,1 @@
+{"firestore":{"rules":"firestore.rules"},"emulators":{"firestore":{"port":8380,"websocketPort":9360},"auth":{"port":9499},"singleProjectMode":true,"ui":{"enabled":false},"hub":{"port":4530},"logging":{"port":4630}}}
