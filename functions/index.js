@@ -5819,9 +5819,10 @@ exports.createStripeOnboardingLink = onCall(
     const firstName = nameParts.length > 1 ? nameParts.slice(0, -1).join(" ") : nameParts[0];
     const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : undefined;
 
+    // One account per seller, however many taps (lib/connectAccount.js).
     let accountId = user.stripeAccountId;
     if (!accountId) {
-      const account = await stripeClient.accounts.create({
+      const create = (idempotencyKey) => stripeClient.accounts.create({
         type: "express",
         country: "US",
         email,
@@ -5850,12 +5851,14 @@ exports.createStripeOnboardingLink = onCall(
         settings: {
           payouts: {schedule: {interval: "daily"}},
         },
-      });
-      accountId = account.id;
-      await userRef.set({
-        stripeAccountId: accountId,
-        stripeAccountCreatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, {merge: true});
+      }, {idempotencyKey});
+      try {
+        ({accountId} = await require("./lib/connectAccount").getOrCreateConnectAccount({
+          db, uid, create, stamp: admin.firestore.FieldValue.serverTimestamp()}));
+      } catch (e) {
+        if (e && e.busy) throw new HttpsError("unavailable", "Payout setup is still starting. Try again in a moment.");
+        throw e;
+      }
     }
 
     // prepareOnly: pre-create the Connect account in the background right
