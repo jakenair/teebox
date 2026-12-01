@@ -3783,14 +3783,10 @@
       // renew from the My Shop dashboard. expireListings also tops up any
       // shorter expiry written by older app builds.
       const expiresAt = new Date(Date.now() + 182 * 24 * 60 * 60 * 1000);
-      // r422 "list now, publish after payouts": a seller who isn't
-      // payment-ready (no Stripe account, or charges not enabled) saves the
-      // listing as hidden/awaiting_payouts. It stays out of browse, search,
-      // category, other people's view of the storefront, shared links and
-      // the Meta feed, and publishes automatically when Stripe enables
-      // charges (server). Fresh read so a just-onboarded seller goes live.
-      // The rules enforce it: a not-ready seller's 'active' write is demoted
-      // server-side within seconds.
+      // 2026-11-30: every complete listing saves as active, payment-ready
+      // or not. A not-ready seller's listing is live but can't be bought
+      // (createPaymentIntent refuses); the server hides it after the time
+      // limit. The fresh read only drives the toast and the payout prompt.
       let __payReady = window.STRIPE_CHARGES_ENABLED === true;
       try {
         const _us = await getDoc(doc(db, 'users', window.CURRENT_USER.uid));
@@ -3805,7 +3801,7 @@
         specCategory: window.getSpecCategory ? (window.getSpecCategory() || 'other') : 'other',
         specs: window.collectSpecs ? window.collectSpecs() : {},
         photos: [], sellerId: window.CURRENT_USER.uid,
-        ...(__payReady ? { status: 'active' } : { status: 'hidden', hiddenReason: 'awaiting_payouts' }),
+        status: 'active',
         createdAt: serverTimestamp(),
         expiresAt,
         // Quantity in stock. Most listings are 1 (used unique gear);
@@ -3901,7 +3897,7 @@
       if (__payReady) {
         showToast("You're live — your listing is on the marketplace now.", 'success');
       } else {
-        showToast('Saved. Finish payout setup to publish it.', 'success');
+        showToast("You're live. Set up payouts so buyers can pay.", 'success');
       }
       // 2026-11-09 (founder): after publishing, a seller without payouts gets
       // the "connect payouts now so you get paid when it sells" pop-up

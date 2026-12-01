@@ -1781,7 +1781,7 @@ async function openDetailModal(id) {
         if (notBuyableNote) {
           const waiting = Number(p.interestCount || 0);
           notBuyableNote.innerHTML =
-            'Buyers see <strong>“Seller is finishing setup”</strong> on this listing until you set up payouts (~3 min).' +
+            'Buyers see <strong>“Seller is finishing setup”</strong> here until you set up payouts.' +
             (waiting > 0 ? ` <strong>${waiting} buyer${waiting === 1 ? '' : 's'} waiting.</strong>` : '') +
             ' <button type="button" class="btn-stripe-connect" data-action="stripe-connect" style="margin-left:6px;vertical-align:middle;">Set up payouts</button>';
           notBuyableNote.style.display = '';
@@ -4384,6 +4384,13 @@ async function loadShopData() {
 // Shop dashboard after a successful save without duplicating the load.
 window.loadShopData = loadShopData;
 
+// 2026-11-30: the signed-in seller hasn't finished payout setup. Same test
+// as the detail view's owner note (public chargesReady mirror + the
+// self-only stripeChargesEnabled that loadProfile hoists for your own uid).
+function ownerPayoutsUnready(profile) {
+  return !!(profile && profile.chargesReady !== true && profile.stripeChargesEnabled !== true);
+}
+
 // Smooth count-up animation for a stat number. Vanilla rAF — no library.
 // Honors prefers-reduced-motion by snapping straight to the final value.
 function _countUpStat(elId, target, opts) {
@@ -4678,8 +4685,12 @@ function renderShopStats() {
   _countUpStat('statSold', itemsSold);
   _countUpStat('statActive', activeListings);
   // r422: listings saved before payouts aren't for sale yet — say so.
+  // 2026-11-30: that now means the owner's live listings while payouts are
+  // not set up, plus any still hidden for it (old docs, the 8-day limit).
   try {
-    const waiting = listings.filter(l => l.status === 'hidden' && l.hiddenReason === 'awaiting_payouts').length;
+    const _unready = ownerPayoutsUnready(window.SHOP_DATA.profile);
+    const waiting = listings.filter(l => (_unready && l.status === 'active') ||
+      (l.status === 'hidden' && (l.hiddenReason === 'awaiting_payouts' || l.hiddenReason === 'payouts_pending'))).length;
     const subA = document.querySelector('#statActive + .stat-sub');
     if (subA) subA.textContent = waiting > 0 ? `${waiting} waiting on payout setup` : 'Currently for sale';
   } catch (_e) {}
@@ -4925,12 +4936,16 @@ function renderShopTables() {
       : '';
     // r422: listings saved before payouts. One banner with the button
     // straight into Stripe onboarding (A['stripe-connect']).
-    const awaitingN = active.filter(l => l.status === 'hidden' && l.hiddenReason === 'awaiting_payouts').length;
-    const awaitingBar = awaitingN > 0
+    // 2026-11-30: listings are live before payouts. The banner stays until
+    // the owner is payment-ready (same count as the stat sub-line).
+    const ownerUnready = ownerPayoutsUnready(profile);
+    const awaitingN = active.filter(l => (ownerUnready && l.status === 'active') ||
+      (l.status === 'hidden' && (l.hiddenReason === 'awaiting_payouts' || l.hiddenReason === 'payouts_pending'))).length;
+    const awaitingBar = (ownerUnready && awaitingN > 0)
       ? `<div class="stripe-connect-banner cta awaiting-payouts-banner" style="margin-bottom:12px">
            <div>
-             <strong>Almost live: finish payout setup to publish</strong>
-             <span>${awaitingN === 1 ? 'Your listing is saved' : `${awaitingN} listings are saved`} but buyers can’t see ${awaitingN === 1 ? 'it' : 'them'} yet. About 3 minutes; ${awaitingN === 1 ? 'it publishes' : 'they publish'} automatically when you’re done.</span>
+             <strong>Live, but buyers can’t pay yet</strong>
+             <span>Set up payouts so buyers can check out. About 3 minutes. Listings without payouts are hidden after 8 days and come back when you finish.</span>
            </div>
            <button class="btn-stripe-connect" data-action="stripe-connect" data-surface="awaiting_banner" type="button">Finish payout setup</button>
          </div>`
@@ -5003,8 +5018,16 @@ function renderShopTables() {
                 return {
                   label: 'Paused — set up payouts',
                   color: 'var(--gold-600)',
-                  title: 'Live 7 days without payout setup, so it’s hidden from buyers (not deleted). ' +
-                    'Finish payout setup and it relists automatically.',
+                  title: 'Hidden after 8 days without payout setup (not deleted). ' +
+                    'It comes back when you finish.',
+                };
+              }
+              // 2026-11-30: live, but nobody can check out until payouts are set up.
+              if (l.status === 'active' && ownerUnready) {
+                return {
+                  label: 'Live, payouts needed',
+                  color: 'var(--gold-600)',
+                  title: 'Buyers see “Seller is finishing setup” until you set up payouts.',
                 };
               }
               if (l.status === 'pending') {
@@ -6660,9 +6683,11 @@ async function renewListing(listingId) {
       await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
     const db = getFirestore();
     const expiresAt = new Date(Date.now() + 182 * 24 * 60 * 60 * 1000);
-    // r422: an expired listing renews to active only for a payment-ready
-    // seller (the rules enforce it); otherwise it goes back to "Almost live"
-    // and publishes when payout setup is done.
+    // 2026-11-30: a renewal goes back to active whether or not the seller is
+    // payment-ready (live, not buyable until payouts). The read only picks
+    // the toast. Until firestore.rules allow expired -> active for a
+    // not-ready seller, that write is refused, so fall back to the r422
+    // hidden/awaiting_payouts renewal instead of failing the renew.
     let ready = window.STRIPE_CHARGES_ENABLED === true;
     let prevStatus = '';
     try {
@@ -6673,15 +6698,25 @@ async function renewListing(listingId) {
       ready = !!(us.exists() && us.data().stripeChargesEnabled === true);
       prevStatus = ls.exists() ? String(ls.data().status || '') : '';
     } catch (_e) { /* fall back to the cached flag */ }
-    const toAwaiting = !ready && prevStatus === 'expired';
-    await updateDoc(doc(db, 'listings', listingId), {
-      ...(toAwaiting ? { status: 'hidden', hiddenReason: 'awaiting_payouts' } : { status: 'active' }),
-      expiresAt,
-      updatedAt: serverTimestamp(),
-    });
+    let toAwaiting = false;
+    try {
+      await updateDoc(doc(db, 'listings', listingId), {
+        status: 'active',
+        expiresAt,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (e) {
+      if (ready || prevStatus !== 'expired' || !e || e.code !== 'permission-denied') throw e;
+      toAwaiting = true;
+      await updateDoc(doc(db, 'listings', listingId), {
+        status: 'hidden', hiddenReason: 'awaiting_payouts',
+        expiresAt,
+        updatedAt: serverTimestamp(),
+      });
+    }
     showToast(toAwaiting
       ? 'Renewed. Finish payout setup to publish it.'
-      : 'Listing renewed for 6 months.');
+      : (!ready ? 'Renewed. Set up payouts so buyers can pay.' : 'Listing renewed for 6 months.'));
     loadShopData();
   } catch (e) {
     console.error('renewListing failed:', e);
@@ -7900,7 +7935,12 @@ window.renderSellerOffers = renderSellerOffers;
 
 async function acceptOffer(offerId, listingId, buyerId, amount) {
   if (!window.CURRENT_USER || !offerId) return;
-  if (!confirm(`Accept this $${Number(amount).toLocaleString()} offer? The buyer will be able to pay this price right away — the listing stays live until someone pays.`)) return;
+  // 2026-11-30: a seller without payouts can accept; the buyer pays once
+  // payout setup is done (the server tells both sides).
+  const _acceptText = ownerPayoutsUnready(window.SHOP_DATA && window.SHOP_DATA.profile)
+    ? 'Accept this offer? The buyer can pay as soon as you set up payouts. We’ll remind you.'
+    : `Accept this $${Number(amount).toLocaleString()} offer? The buyer will be able to pay this price right away — the listing stays live until someone pays.`;
+  if (!confirm(_acceptText)) return;
   try {
     const { getFirestore, doc, updateDoc, serverTimestamp } =
       await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
@@ -8096,6 +8136,19 @@ async function openMyOffers() {
         if (snap.exists()) listingsById[o.listingId] = { id: snap.id, ...snap.data() };
       } catch (_e) {}
     }));
+    // 2026-11-30: an accepted offer can't be paid while the seller hasn't
+    // finished payout setup (public profiles.chargesReady). A failed or
+    // missing read keeps the Pay button; the server refuses safely.
+    const sellerUnready = {};
+    await Promise.all(offers.map(async o => {
+      if (o.status !== 'accepted' || !o.sellerId || (o.sellerId in sellerUnready)) return;
+      sellerUnready[o.sellerId] = false;
+      try {
+        const { getFirestore: gf3, doc, getDoc } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+        const ps = await getDoc(doc(gf3(), 'profiles', String(o.sellerId)));
+        sellerUnready[o.sellerId] = !!(ps.exists() && ps.data().chargesReady !== true);
+      } catch (_e) {}
+    }));
     body.innerHTML = offers.map(o => {
       const listing = listingsById[o.listingId] || {};
       const photo = (listing.photos && listing.photos[0]) || null;
@@ -8106,9 +8159,10 @@ async function openMyOffers() {
       const statusCls = status === 'accepted' ? 'accepted' : status === 'declined' ? 'declined' : status === 'countered' ? 'countered' : '';
       const id = window.safeAttr(window.safeId(o.id));
       const lid = window.safeAttr(window.safeId(o.listingId));
+      const waitingOnSeller = status === 'accepted' && sellerUnready[o.sellerId] === true;
       // Accepted → Pay button (payment IS the acceptance server-side).
       // Countered → Accept-$X pays the counter; Walk away lets it expire.
-      const actionRow = status === 'accepted'
+      const actionRow = (status === 'accepted' && !waitingOnSeller)
         ? `<div class="offer-actions" data-feature="offers">
             <button class="btn-accept" data-action="pay-offer" data-offer-id="${id}" data-listing-id="${lid}" data-amount="${Number(o.amount||0)}">Pay $${Number(o.amount||0).toLocaleString()}</button>
            </div>`
@@ -8121,7 +8175,7 @@ async function openMyOffers() {
       const subText = status === 'pending'
         ? `Awaiting seller · ${window.safeText(timeRemaining(o.expiresAt))}`
         : status === 'accepted'
-          ? 'Accepted — pay now to lock it in (plus shipping).'
+          ? (waitingOnSeller ? 'Accepted. Waiting on the seller’s payout setup.' : 'Accepted — pay now to lock it in (plus shipping).')
           : status === 'fulfilled'
             ? 'Purchased ✓ — check your orders.'
             : status === 'declined'
@@ -11089,11 +11143,11 @@ function renderProfileView(profile, listings, reviews, recentSold) {
   const payoutNudgeHtml = (_isSellerSelf && !_ownChargesReady)
     ? `<div class="stripe-connect-banner warn" style="margin-bottom:16px;" role="status">`+
         `<div>`+
-          `<strong>Finish payout setup to become a Verified Seller</strong>`+
-          // r422: new listings stay "Almost live" (only you see them) until this is done.
-          `<span>New listings stay private until payouts are set up, then publish automatically. It also earns the gold <strong>Verified Seller</strong> badge buyers look for. About 3 minutes.</span>`+
+          `<strong>Set up payouts so buyers can pay</strong>`+
+          // 2026-11-30: listings are live before payouts; nobody can check out until this is done.
+          `<span>Your listings are live, but nobody can check out until payouts are set up. It takes about 3 minutes.</span>`+
         `</div>`+
-        `<button class="btn-stripe-connect" data-action="stripe-connect" type="button">Get verified</button>`+
+        `<button class="btn-stripe-connect" data-action="stripe-connect" type="button">Set up payouts</button>`+
       `</div>`
     : '';
 
@@ -11170,7 +11224,12 @@ function renderProfileView(profile, listings, reviews, recentSold) {
         const expiredBadge = expired ? `<span class="expired-badge">Expired</span>` : '';
         const hiddenCard = l.status === 'hidden';
         const awaitingCard = hiddenCard && l.hiddenReason === 'awaiting_payouts';
-        const hiddenBadge = !hiddenCard ? '' : awaitingCard
+        // 2026-11-30: owner view only. A live listing nobody can buy until
+        // the owner sets up payouts.
+        const livePayoutsCard = isMe && !_ownChargesReady && l.status === 'active' && !expired;
+        const hiddenBadge = !hiddenCard
+          ? (livePayoutsCard ? `<span class="hidden-badge" title="Set up payouts so buyers can pay">Live, payouts needed</span>` : '')
+          : awaitingCard
           ? `<span class="hidden-badge" title="Saved. Finish payout setup to publish">Almost live</span>`
           : `<span class="hidden-badge" title="Paused until payouts are set up">Paused — set up payouts</span>`;
         // An expired listing can't be pinned — it isn't purchasable, so
@@ -11398,11 +11457,11 @@ function renderProfileView(profile, listings, reviews, recentSold) {
 
     <div class="profile-section">
       <h4>Listings</h4>
-      ${(isMe && active.some(l => l.status === 'hidden' && l.hiddenReason === 'awaiting_payouts'))
+      ${(isMe && !_ownChargesReady && active.some(l => l.status === 'active' && !isListingExpired(l)))
         ? `<div class="stripe-connect-banner cta awaiting-payouts-banner" style="margin-bottom:12px">
              <div>
-               <strong>Almost live: finish payout setup to publish</strong>
-               <span>Only you can see listings marked Almost live. They publish automatically when payout setup is done.</span>
+               <strong>Live, but buyers can’t pay yet</strong>
+               <span>Listings marked Live, payouts needed can’t be bought yet. Set up payouts and buyers can check out.</span>
              </div>
              <button class="btn-stripe-connect" data-action="stripe-connect" data-surface="awaiting_storefront" type="button">Finish payout setup</button>
            </div>`
@@ -15787,7 +15846,7 @@ if (!__TB_NATIVE) (function tbRouter() {
   window.__tbRouter = { current, parse, urlFor, entries: () => entries.slice(), idx: () => idx };
 })();
 
-A['detail-buy-now']          = () => {
+A['detail-buy-now']          = async () => {
   // r348 LIST-FIRST: in "Seller is finishing setup" mode the Buy slot records
   // interest instead of opening checkout (which would 409 server-side anyway).
   const _bb = document.getElementById('detailBuyNowBtn');
@@ -15798,6 +15857,42 @@ A['detail-buy-now']          = () => {
       goes_to: _bb && _bb.dataset.notifySetup === '1' ? 'notify' : (window.CURRENT_USER ? 'checkout' : (_ok ? 'guest_checkout' : 'sign_in')) });
   }
   if (_bb && _bb.dataset.notifySetup === '1') { A['notify-seller-setup'](); return; }
+  // 2026-11-30: the cached profile says the seller is payment-ready. Re-read
+  // profiles/{sellerId} from the server before checkout; if it now says not
+  // ready, switch the Buy slot to the notify flow. A failed, slow (2.5 s) or
+  // missing read goes on to checkout (createPaymentIntent refuses safely).
+  try {
+    const _fid = currentDetailId;
+    const _fp = (window.PRODUCTS || []).find((x) => String(x.id) === String(_fid));
+    if (_fp && typeof _fp.id === 'string' && _fp.sellerId &&
+        !(window.CURRENT_USER && window.CURRENT_USER.uid === _fp.sellerId)) {
+      let _notReady = false;
+      try {
+        const { getFirestore, doc, getDocFromServer } =
+          await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+        const _ps = await Promise.race([
+          getDocFromServer(doc(getFirestore(), 'profiles', String(_fp.sellerId))),
+          new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+        ]);
+        _notReady = !!(_ps && _ps.exists() && _ps.data().chargesReady !== true);
+      } catch (_e) { _notReady = false; }
+      // The buyer closed or switched the listing while we were reading.
+      if (String(currentDetailId) !== String(_fid)) return;
+      if (_notReady) {
+        try {
+          const _c = window.PROFILE_CACHE && window.PROFILE_CACHE.get(_fp.sellerId);
+          if (_c && _c.data) _c.data.chargesReady = false;
+        } catch (_e) {}
+        if (_bb) {
+          _bb.dataset.notifySetup = '1';
+          _bb.classList.add('is-notify-setup');
+          _bb.textContent = 'Seller is finishing setup — tap to get notified';
+        }
+        A['notify-seller-setup']();
+        return;
+      }
+    }
+  } catch (_e) { /* never block Buy */ }
   // r446: AddToCart at the tap (openCheckout skips it for this path), so a
   // sign-in gate can't swallow it.
   try {

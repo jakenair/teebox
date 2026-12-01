@@ -8526,7 +8526,7 @@ window.tbEvent = function (name, surface) {
            Buy until payouts are set up, and listings auto-pause after 7 days.
            Non-blocking. CTA launches Stripe Connect onboarding. -->
       <div class="sell-payout-headsup" id="sellPayoutHeadsUp" role="status" style="display:none;">
-        <strong>List it now.</strong> It goes live for buyers as soon as you finish payout setup (about 3 minutes). Until then only you can see it.
+        <strong>List it now.</strong> It's live for buyers right away. Set up payouts (about 3 minutes) so they can pay.
       </div>
 
       <!-- IMAGE UPLOAD -->
@@ -8739,14 +8739,14 @@ window.tbEvent = function (name, surface) {
 <div class="sell-modal-backdrop" id="stripeRequiredBackdrop" data-close-on-backdrop="close-stripe-required">
   <div class="sell-modal" role="dialog" aria-modal="true" aria-labelledby="stripeRequiredTitle" style="max-width:480px;">
     <div class="modal-header">
-      <span class="modal-title" id="stripeRequiredTitle">Almost live</span>
+      <span class="modal-title" id="stripeRequiredTitle">You're live</span>
       <button class="modal-close" data-action="close-stripe-required" aria-label="Close" data-ico="close"></button>
     </div>
     <div class="sell-form">
       <div class="stripe-connect-banner cta" style="margin-bottom:14px;">
         <div>
-          <strong>Finish payout setup to publish your listing</strong>
-          <span>Your listing is saved. Buyers will see it the moment payout setup is done. It takes about 3 minutes: name, address, bank and a quick ID check.</span>
+          <strong>Set up payouts so buyers can pay</strong>
+          <span>Buyers can see your listing now, but they can't check out until payouts are set up. Stripe will ask for your name, address, date of birth, the last 4 of your SSN and a bank account. About 3 minutes.</span>
         </div>
       </div>
       <p style="margin:0 0 14px 0;font-size:13.5px;color:var(--gray-700);line-height:1.45;">
@@ -9316,7 +9316,11 @@ async function mountPaymentElement(product) {
       let detail = '', reason = '';
       try { const j = await res.json(); detail = j.error || ''; reason = j.code || ''; } catch {}
       window.coEvent('checkout_blocked', { step: 'create_payment', status: res.status, reason: reason || detail.slice(0, 120) });
-      throw new Error(detail || `Payment server error (${res.status})`);
+      // 2026-11-30: carry the server's code so openCheckout can tell a
+      // seller_not_ready refusal from a retryable failure.
+      const _e = new Error(detail || `Payment server error (${res.status})`);
+      _e.code = reason;
+      throw _e;
     }
     const data = await res.json();
     if (data.error) throw new Error(data.error);
@@ -9987,6 +9991,18 @@ window.openCheckout = async function(productId, qty, opts) {
     if (_paySkel) _paySkel.style.display = 'none';
     if (_payEl0) _payEl0.style.minHeight = '48px';
     { const ce = document.getElementById('card-errors'); if (ce) ce.style.display = ''; }
+    // 2026-11-30: the seller hasn't finished payout setup. Nothing to retry:
+    // no payment form, Pay stays disabled. The server already recorded this
+    // buyer's interest and told the seller (checkout_blocked was tracked with
+    // reason seller_not_ready where the refusal was read).
+    if (err && err.code === 'seller_not_ready') {
+      if (_payEl0) _payEl0.style.minHeight = '0';
+      { const ar = document.getElementById('checkoutAgeRow'); if (ar) ar.style.display = 'none'; }
+      setCheckoutError("This seller is finishing payout setup, so this can't be bought yet. We've told them a buyer is waiting, and we'll notify you when it's ready.");
+      payBtn.disabled = true;
+      payBtn.textContent = 'Seller is finishing setup';
+      return;
+    }
     setCheckoutError(err && err.message || 'Could not start payment. Try again.');
     payBtn.disabled = false;
     payBtn.textContent = 'Try again';
