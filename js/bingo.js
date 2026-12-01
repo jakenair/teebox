@@ -2603,6 +2603,26 @@
         setTimeout(() => { try { window.__actions && window.__actions['stripe-connect'] && window.__actions['stripe-connect'](); } catch (_) {} }, 400);
       } else {
         window.__pendingDeepLink = 'payouts';
+        // r451: signed out (payout emails) -> the sign-in sheet with the reason,
+        // not the welcome wall. Wait for auth to resolve first: a member whose
+        // session is still restoring is handled by the replay in app-auth.js.
+        const askToSignIn = (n) => {
+          if (window.CURRENT_USER) return;
+          if (!window.__authResolved && n < 40) { setTimeout(() => askToSignIn(n + 1), 250); return; }
+          if (window.CURRENT_USER || window.__pendingDeepLink !== 'payouts') return;
+          window.__pendingDeepLink = null;
+          try { window.hideWelcome && window.hideWelcome(); } catch (_) {}
+          const go = () => { try { window.__actions && window.__actions['stripe-connect'] && window.__actions['stripe-connect'](); } catch (_) {} };
+          // Log-in mode (these are existing sellers), with the reason as the title.
+          try {
+            window.__pendingAuthIntent = go;
+            if (typeof window.openAuthSheet === 'function') {
+              window.openAuthSheet('login', 'to finish payout setup');
+              const t = document.getElementById('authSheetTitle'); if (t) t.textContent = 'Log in to finish payout setup';
+            } else if (typeof window.requireAuth === 'function') { window.requireAuth('to finish payout setup', go); }
+          } catch (_) {}
+        };
+        setTimeout(() => askToSignIn(0), 400);
       }
     }
     // ?prefs=email deep-link from the unsubscribe-success page footer.

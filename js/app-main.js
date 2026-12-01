@@ -9651,6 +9651,9 @@ function welcomeTileHtml(name, eager) {
 function welcomeShouldShow() {
   try {
     if (window.CURRENT_USER) return false;
+    // r451: ?payouts=setup (payout emails) goes straight to sign-in, never the
+    // welcome wall. The param may already be stripped (bingo.js), so check both.
+    if (window.__pendingDeepLink === 'payouts' || new URLSearchParams(location.search).get('payouts') === 'setup') return false;
     if (/bot|crawl|spider|slurp|bingpreview|facebookexternalhit/i.test(navigator.userAgent)) return false;
     if (location.pathname !== '/' && location.pathname !== '/index.html') return false;
     const q = new URLSearchParams(location.search);
