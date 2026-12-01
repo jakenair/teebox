@@ -5,6 +5,7 @@
 // metrics_daily snapshot hold totals and listing titles, never a person's
 // name, email or address.
 const {isTestListingDoc, isTestUserDoc} = require("./testAccounts");
+const metaGate = require("./metaGate");
 
 const TZ = "America/Chicago";
 const TEST_UID = /^(mg_|qa_|pwbuyer_)/;
@@ -31,10 +32,39 @@ function dayWindow(date) { return {start: new Date(ctMidnight(date)), end: new D
 function isMonday(date) { return new Date(`${date}T12:00:00Z`).getUTCDay() === 1; }
 
 const n = (v) => Number(v) || 0;
-/** Real, live-mode orders only; pure. */
-function moneyFrom(orders) {
+/**
+ * Team accounts (2026-11-30): ours, not customers. An Auth user is team when
+ * the Meta gate calls it internal (config/meta uids and emails, the team
+ * domain) or it carries the admin claim. Pure.
+ * @param {Array<{uid: string, email: (string|undefined), customClaims: (object|undefined)}>} authUsers
+ * @param {object} cfg config/meta
+ * @return {{uids: Set<string>, emails: Set<string>, known: (Set<string>|null)}} known = every uid Auth has
+ */
+function teamFrom(authUsers, cfg) {
+  const c = cfg || {};
+  const uids = new Set((c.internalUids || []).map(String));
+  const emails = new Set((c.internalEmails || []).map((e) => metaGate.canonicalEmail(e)).filter(Boolean));
+  for (const u of authUsers || []) {
+    const claims = u.customClaims || {};
+    if (claims.admin === true || metaGate.isInternalAccount({uid: u.uid, email: u.email, claims}, c)) {
+      uids.add(String(u.uid));
+      const e = metaGate.canonicalEmail(u.email);
+      if (e) emails.add(e);
+    }
+  }
+  return {uids, emails, known: authUsers ? new Set(authUsers.map((u) => String(u.uid))) : null};
+}
+/** A purchase made by one of us (signed in, or a guest receipt to a team address); pure. */
+function teamOrder(o, team) {
+  if (!team) return false;
+  if (team.uids.has(String(o.buyerId || ""))) return true;
+  const e = metaGate.canonicalEmail(o.receiptEmail || o.guestEmail || o.buyerEmail);
+  return !!e && (team.emails.has(e) || metaGate.isInternalAccount({email: e}, {}));
+}
+/** Real, live-mode orders only, and never our own test purchases; pure. */
+function moneyFrom(orders, team) {
   const real = orders.filter((o) => o.livemode !== false && !TEST_UID.test(String(o.buyerId || "")) &&
-    !TEST_UID.test(String(o.sellerId || "")) && !TEST_UID.test(String(o.listingId || "")));
+    !TEST_UID.test(String(o.sellerId || "")) && !TEST_UID.test(String(o.listingId || "")) && !teamOrder(o, team));
   const sum = (f) => real.reduce((a, o) => a + n(f(o)), 0);
   const paid = sum((o) => o.amountCents != null ? o.amountCents : o.amount);
   const gmv = sum((o) => o.itemCents != null ? o.itemCents : (o.amountCents != null ? o.amountCents : o.amount));
@@ -48,15 +78,16 @@ function moneyFrom(orders) {
  * @param {string} date Central day, YYYY-MM-DD
  * @return {Promise<object>} the metrics_daily document (without timestamps)
  */
-async function collect(db, date) {
+async function collect(db, date, ctx = {}) {
   const {start, end} = dayWindow(date);
+  const chunks = (a, n) => Array.from({length: Math.ceil(a.length / n)}, (_, i) => a.slice(i * n, i * n + n));
   const range = (c, f) => db.collection(c).where(f, ">=", start).where(f, "<", end);
   const count = async (q) => (await q.count().get()).data().count;
   const data = (s) => s.docs.map((d) => ({id: d.id, ...d.data()}));
   const errors = [];
   const safe = async (name, fn, dflt) => { try { return await fn(); } catch (e) { errors.push(`${name}: ${String(e && e.message || e).slice(0, 120)}`); return dflt; } };
   const [orders, refunds, newListings, newUsers, views, conversations, offers, saved, reports, reviews, flagged, holdsNew,
-    active, holdsPending, highValueNew, recent, email] = await Promise.all([
+    active, holdsPending, highValueNew, recent, email, activeDocs, hiddenAwaiting, started, aiDrafts, authUsers, metaCfg] = await Promise.all([
     safe("orders", async () => data(await range("orders", "createdAt").get()), []),
     safe("refunds", async () => data(await range("orders", "refundedAt").get()), []),
     safe("listings", async () => data(await range("listings", "createdAt").select("cat", "ask", "sellerId", "isTest", "isTestListing", "title", "status").limit(1000).get()), []),
@@ -75,11 +106,45 @@ async function collect(db, date) {
     safe("unshipped", async () => data(await db.collection("orders").where("createdAt", ">=", new Date(end.getTime() - 30 * 864e5)).where("createdAt", "<", end)
         .select("status", "createdAt", "shippedAt", "trackingNumber", "livemode", "refundedAt", "buyerId", "sellerId", "listingId", "fulfillmentStatus").get()), []),
     safe("email", async () => { const s = await db.doc(`emailMetrics/${date}`).get(); return s.exists ? s.data() : {}; }, {}),
+    safe("activeSellers", async () => data(await db.collection("listings").where("status", "==", "active").select("sellerId", "isTest", "isTestListing").limit(5000).get()), null),
+    safe("hiddenAwaiting", () => count(db.collection("listings").where("status", "==", "hidden").where("hiddenReason", "==", "awaiting_payouts")), null),
+    // Who opened the sell flow: the web's ListingStarted (capiRelay writes it) and photo drafts from either app.
+    safe("listingStarts", async () => { const s = await db.doc(`metrics_events/${date}`).get(); return s.exists ? (s.data().listingStartedUids || []) : []; }, null),
+    safe("aiDrafts", async () => data(await range("aiDraftLogs", "at").select("uid").limit(2000).get()).map((d) => d.uid), null),
+    safe("auth", async () => {
+      if (!ctx.auth) return null;
+      const all = [];
+      let token;
+      do {
+        const page = await ctx.auth.listUsers(1000, token);
+        for (const u of page.users) all.push({uid: u.uid, email: u.email, customClaims: u.customClaims});
+        token = page.pageToken;
+      } while (token && all.length < 50000);
+      return all;
+    }, null),
+    safe("metaCfg", async () => { const s = await db.doc("config/meta").get(); return s.exists ? s.data() : {}; }, {}),
   ]);
+  const team = teamFrom(authUsers, metaCfg);
   const listings = newListings.filter((l) => !isTestListingDoc(l, l.id));
+  // Which sellers can't be paid yet (no charge is ever taken from their buyers).
+  const liveReal = activeDocs ? activeDocs.filter((l) => !isTestListingDoc(l, l.id)) : null;
+  const sellerIds = [...new Set([...listings, ...(liveReal || [])].map((l) => l.sellerId).filter(Boolean).map(String))];
+  const payable = await safe("sellers", async () => {
+    const out = new Map();
+    for (const part of chunks(sellerIds, 300)) {
+      const snaps = await db.getAll(...part.map((id) => db.doc(`users/${id}`)), {fieldMask: ["stripeChargesEnabled"]});
+      snaps.forEach((s) => out.set(s.id, s.exists && s.get("stripeChargesEnabled") === true));
+    }
+    return out;
+  }, null);
+  const noPay = (l) => payable ? payable.get(String(l.sellerId)) !== true : false;
+  const starters = started || aiDrafts ? [...new Set([...(started || []), ...(aiDrafts || [])].map(String))]
+      .filter((u) => u && !TEST_UID.test(u) && !team.uids.has(u)) : null;
+  const listers = new Set(listings.map((l) => String(l.sellerId)));
   const byCat = {};
   for (const l of listings) byCat[l.cat || "other"] = (byCat[l.cat || "other"] || 0) + 1;
-  const realViews = views.filter((v) => !TEST_UID.test(String(v.uid || "")) && !TEST_UID.test(String(v.listingId || "")));
+  const realViews = views.filter((v) => !TEST_UID.test(String(v.uid || "")) && !TEST_UID.test(String(v.listingId || "")) &&
+    !team.uids.has(String(v.uid || "")));
   const per = {};
   for (const v of realViews) if (v.listingId) per[v.listingId] = (per[v.listingId] || 0) + 1;
   const topIds = Object.entries(per).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 8);
@@ -91,10 +156,15 @@ async function collect(db, date) {
     !o.refundedAt && o.status === "paid" && o.createdAt && now - o.createdAt.toMillis() > 3 * 864e5).length;
   return {
     date, tz: TZ,
-    money: {...moneyFrom(orders), refunds: refunds.filter((o) => o.livemode !== false).length},
-    supply: {newListings: listings.length, byCategory: byCat, askCents: listings.reduce((a, l) => a + Math.round(n(l.ask) * 100), 0),
+    money: {...moneyFrom(orders, team), refunds: refunds.filter((o) => o.livemode !== false && !teamOrder(o, team)).length},
+    supply: {newListings: listings.length, newNoPayouts: payable ? listings.filter(noPay).length : null,
+      liveNoPayouts: payable && liveReal ? liveReal.filter(noPay).length : null, hiddenAwaitingPayouts: hiddenAwaiting,
+      listingStarts: starters ? starters.length : null, startersWhoListed: starters ? starters.filter((u) => listers.has(u)).length : null,
+      byCategory: byCat, askCents: listings.reduce((a, l) => a + Math.round(n(l.ask) * 100), 0),
       sellersListing: new Set(listings.map((l) => l.sellerId)).size, highValue: listings.filter((l) => n(l.ask) >= 300).length, activeListings: active},
-    demand: {newUsers: newUsers.filter((u) => !isTestUserDoc(u) && !TEST_UID.test(u.id)).length, listingViews: realViews.length,
+    // New members: not test, not team, and still has a login (a deleted account is gone from Auth).
+    demand: {newUsers: newUsers.filter((u) => !isTestUserDoc(u) && !TEST_UID.test(u.id) && !team.uids.has(u.id) &&
+      (!team.known || team.known.has(u.id))).length, listingViews: realViews.length,
       listingsViewed: Object.keys(per).length, conversations, offers, savedSearches: saved},
     health: {ordersUnshippedOver3Days: late, holdsPending, holdsNew, flagged, reports, reviews, highValueToSee: highValueNew,
       emailsSent: n(email.sent), emailsDelivered: n(email.delivered), emailsBounced: n(email.bounced), emailsComplained: n(email.complained)},
@@ -129,8 +199,15 @@ function render(m, x = {}) {
     ["Money", [["GMV (items sold)", usd(m.money.gmvCents), $d(0, p && p.money.gmvCents)], ["Orders", num(m.money.orders), delta(1, p && p.money.orders)],
       ["Paid by buyers, with shipping", usd(m.money.paidCents), ""], ["TeeBox fees", usd(m.money.feeCents), $d(0, p && p.money.feeCents)],
       ["Average order", usd(m.money.avgOrderCents), ""], ["Refunds", num(m.money.refunds), ""]]],
-    ["Supply", [["New listings", num(m.supply.newListings), delta(1, p && p.supply.newListings)], ["By category", cats || "none", ""], ["Asking total", usd(m.supply.askCents), ""],
-      ["Sellers who listed", num(m.supply.sellersListing), ""], ["New at $300 and up", num(m.supply.highValue), ""], ["Active listings", num(m.supply.activeListings), delta(1, p && p.supply.activeListings)]]],
+    ["Supply", [["New listings", num(m.supply.newListings), delta(1, p && p.supply.newListings)],
+      ["From sellers without payouts set up", m.supply.newNoPayouts == null ? "not available" : `${num(m.supply.newNoPayouts)} of ${num(m.supply.newListings)}`, ""],
+      ["By category", cats || "none", ""], ["Asking total", usd(m.supply.askCents), ""],
+      ["Sellers who listed", num(m.supply.sellersListing), ""], ["New at $300 and up", num(m.supply.highValue), ""],
+      ["Listings started", m.supply.listingStarts == null ? "not available" : `${num(m.supply.listingStarts)} ${m.supply.listingStarts === 1 ? "person" : "people"}`,
+        m.supply.listingStarts ? `${num(m.supply.startersWhoListed)} of them listed` : ""],
+      ["Active listings", num(m.supply.activeListings), delta(1, p && p.supply.activeListings)],
+      ["Live listings whose seller hasn't set up payouts", num(m.supply.liveNoPayouts), ""],
+      ...(m.supply.hiddenAwaitingPayouts ? [["Hidden until the seller sets up payouts", num(m.supply.hiddenAwaitingPayouts), ""]] : [])]],
     ["Demand", [["New members", num(m.demand.newUsers), delta(1, p && p.demand.newUsers)], ["Listing views", num(m.demand.listingViews), delta(1, p && p.demand.listingViews)],
       ["Listings viewed", num(m.demand.listingsViewed), ""], ["Conversations started", num(m.demand.conversations), delta(1, p && p.demand.conversations)], ["Saved searches", num(m.demand.savedSearches), ""]]],
     ["Health", [["Orders not shipped after 3 days", num(m.health.ordersUnshippedOver3Days), ""], ["Listings waiting for review", num(m.health.holdsPending), ""], ["Photo flags", num(m.health.flagged), ""],
@@ -157,4 +234,5 @@ function render(m, x = {}) {
   return {subject, html, text};
 }
 
-module.exports = {TZ, ctDate, ctMidnight, addDays, dayWindow, isMonday, moneyFrom, collect, weekly, render};
+module.exports = {teamFrom, teamOrder,
+  TZ, ctDate, ctMidnight, addDays, dayWindow, isMonday, moneyFrom, collect, weekly, render};

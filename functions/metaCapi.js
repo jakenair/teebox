@@ -549,6 +549,15 @@ exports.capiRelay = onCall(
           }
         }
       }
+      // 2026-11-30: the daily digest's "Listings started" reads this: who
+      // opened the sell flow, one doc per Central day (server-only, rules
+      // default deny). Team accounts and non-prod never get this far.
+      if (eventName === "ListingStarted" && auth && auth.uid) {
+        const day = require("./lib/dailyDigestCore").ctDate(Date.now());
+        await admin.firestore().doc(`metrics_events/${day}`)
+            .set({listingStartedUids: admin.firestore.FieldValue.arrayUnion(auth.uid)}, {merge: true})
+            .catch((e) => logger.warn("capiRelay: listing-start count failed", {error: String(e && e.message || e)}));
+      }
 
       // 2026-11-15: TikTok Events API copy of the same browser event (same
       // event_id as the TikTok pixel). Same gate as Meta: internal accounts and

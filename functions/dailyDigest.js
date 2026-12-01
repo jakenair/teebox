@@ -26,7 +26,7 @@ async function runDigest(db, date, o) {
   const prior = o.test ? null : await ref.get();
   let m = prior && prior.exists ? prior.data() : null;
   if (!m) {
-    m = await core.collect(db, date);
+    m = await core.collect(db, date, {auth: o.auth});
     if (!o.test) await ref.set({...m, createdAt: admin.firestore.FieldValue.serverTimestamp()});
   }
   const monday = core.isMonday(core.addDays(date, 1));
@@ -69,7 +69,7 @@ exports.dailyActivityDigest = onSchedule(
       try {
         const to = String(process.env.DIGEST_RECIPIENTS || "").split(",").map((s) => s.trim()).filter(Boolean);
         if (!to.length) throw new Error("DIGEST_RECIPIENTS is not set");
-        const r = await runDigest(admin.firestore(), date, {to});
+        const r = await runDigest(admin.firestore(), date, {to, auth: admin.auth()});
         logger.info("dailyActivityDigest", {date, sent: r.sent, of: r.of, errors: r.metrics.errors.length});
         if (r.sent < r.of) throw new Error(`sent ${r.sent} of ${r.of}`);
       } catch (e) {

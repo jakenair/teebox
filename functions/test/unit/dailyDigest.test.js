@@ -34,3 +34,24 @@ test("Monday section", () => {
   assert.deepEqual([w.days, w.newUsers, w.listingViews], [2, 4, 6]);
   assert.match(C.render(M(), {week: w}).html, /Last week \(2 of 7 days on record\)/);
 });
+
+test("team accounts: ours are not customers (2026-11-30)", () => {
+  const team = C.teamFrom([{uid: "jake", email: "x@gmail.com", customClaims: {admin: true}}, {uid: "staff", email: "a@teeboxmarket.com"},
+    {uid: "buyer", email: "b@gmail.com"}, {uid: "flagged", email: "c@gmail.com", customClaims: {metaInternal: true}}], {internalUids: ["cfg1"], internalEmails: ["Dev.Phone@gmail.com"]});
+  assert.deepEqual([...team.uids].sort(), ["cfg1", "flagged", "jake", "staff"]);
+  assert.equal(team.known.has("buyer"), true);
+  const m = C.moneyFrom([{amountCents: 5000, itemCents: 4000, buyerId: "buyer", sellerId: "jake"}, {amountCents: 3500, buyerId: "jake"},
+    {amountCents: 2000, buyerId: "guest_abc", receiptEmail: "someone@teeboxmarket.com"}, {amountCents: 2000, buyerId: "guest_abd", receiptEmail: "devphone@gmail.com"}], team);
+  assert.deepEqual([m.orders, m.gmvCents], [1, 4000]); // a real buyer buying a team-owned listing still counts
+  assert.equal(C.moneyFrom([{amountCents: 3500, buyerId: "jake"}]).orders, 1); // no team list given: unchanged
+  assert.equal(C.teamFrom(null, {}).known, null);
+});
+test("supply rows: payouts sub-line, listings started, standing line (2026-11-30)", () => {
+  const supply = {newListings: 5, newNoPayouts: 5, liveNoPayouts: 0, hiddenAwaitingPayouts: 8, listingStarts: 4, startersWhoListed: 2,
+    byCategory: {clubs: 4}, askCents: 100, sellersListing: 2, highValue: 0, activeListings: 92};
+  const t = C.render(M({supply})).text;
+  for (const s of ["New listings: 5", "From sellers without payouts set up: 5 of 5", "Listings started: 4 people", "2 of them listed",
+    "Live listings whose seller hasn't set up payouts: 0", "Hidden until the seller sets up payouts: 8"]) assert.ok(t.includes(s), s + "\n" + t);
+  const old = C.render(M()).text; // a snapshot from before these fields existed
+  assert.ok(old.includes("From sellers without payouts set up: not available") && !old.includes("Hidden until"));
+});
