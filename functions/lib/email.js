@@ -184,6 +184,14 @@ function getRender() {
   return _renderFn;
 }
 
+/** True when there is at least one recipient and every one is a QA/test address; pure. */
+function allTestRecipients(to) {
+  const list = (Array.isArray(to) ? to : [to]).filter(Boolean);
+  if (!list.length) return false;
+  const {isTestEmail} = require("./testAccounts");
+  return list.every((a) => isTestEmail(a));
+}
+
 /**
  * Check Firestore suppression + preference center + GDPR marketing consent.
  *
@@ -350,6 +358,16 @@ async function sendEmail(opts) {
   const fromAddr = fromOverride || (isMarketingCat ? FROM_MARKETING : FROM);
   const replyToAddr = replyTo || (isMarketingCat ? REPLY_TO_MARKETING : REPLY_TO);
 
+  // 2026-12-01: never send to QA/test addresses (@teeboxqa.dev,
+  // @teeboxtest.invalid, jakenair+qa...@teeboxmarket.com). They cannot receive
+  // mail, and the welcome/verified emails our test scripts trigger were about
+  // 128 of 130 transient bounces in November. Applies to every category.
+  // delivered+...@resend.dev is not a test address here and still sends.
+  if (allTestRecipients(to)) {
+    await recordSend({to, uid, category, template, status: "skipped-test-address"});
+    return {skipped: true, reason: "test-address"};
+  }
+
   // Preference + suppression check.
   const gate = await preflightAllowed({uid, to, category});
   if (!gate.allowed) {
@@ -458,6 +476,7 @@ async function sendEmail(opts) {
 
 module.exports = {
   sendEmail,
+  allTestRecipients, // pure; exported for tests
   preflightAllowed, // read-only marketing gate (stillAvailableRecheck reuses it)
   makeUnsubscribeUrl,
   verifyUnsubscribeToken,
