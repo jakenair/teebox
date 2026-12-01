@@ -55,3 +55,10 @@ test("supply rows: payouts sub-line, listings started, standing line (2026-11-30
   const old = C.render(M()).text; // a snapshot from before these fields existed
   assert.ok(old.includes("From sellers without payouts set up: not available") && !old.includes("Hidden until"));
 });
+
+test("payout outreach row shows only when the list exists (2026-11-30)", () => {
+  const supply = {newListings: 0, byCategory: {}, askCents: 0, sellersListing: 0, highValue: 0, activeListings: 99,
+    payoutOutreach: {label: "Nov 30", contacted: 15, finished: 2}};
+  assert.ok(C.render(M({supply})).text.includes("Sellers emailed about payouts (Nov 30) who finished setup: 2 of 15"));
+  assert.ok(!C.render(M()).text.includes("Sellers emailed about payouts"));
+});

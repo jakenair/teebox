@@ -125,6 +125,16 @@ async function collect(db, date, ctx = {}) {
     safe("metaCfg", async () => { const s = await db.doc("config/meta").get(); return s.exists ? s.data() : {}; }, {}),
   ]);
   const team = teamFrom(authUsers, metaCfg);
+  // 2026-11-30: sellers we emailed about payout setup (opsLists/payoutOutreach:
+  // {label, uids}) and how many have since finished. Absent doc = no row.
+  const outreach = await safe("payoutOutreach", async () => {
+    const s = await db.doc("opsLists/payoutOutreach").get();
+    const uids = s.exists && Array.isArray(s.data().uids) ? s.data().uids.map(String).slice(0, 300) : [];
+    if (!uids.length) return null;
+    const snaps = await db.getAll(...uids.map((id) => db.doc(`users/${id}`)), {fieldMask: ["stripeChargesEnabled"]});
+    return {label: String(s.data().label || "").slice(0, 40), contacted: uids.length,
+      finished: snaps.filter((x) => x.exists && x.get("stripeChargesEnabled") === true).length};
+  }, null);
   const listings = newListings.filter((l) => !isTestListingDoc(l, l.id));
   // Which sellers can't be paid yet (no charge is ever taken from their buyers).
   const liveReal = activeDocs ? activeDocs.filter((l) => !isTestListingDoc(l, l.id)) : null;
@@ -159,6 +169,7 @@ async function collect(db, date, ctx = {}) {
     money: {...moneyFrom(orders, team), refunds: refunds.filter((o) => o.livemode !== false && !teamOrder(o, team)).length},
     supply: {newListings: listings.length, newNoPayouts: payable ? listings.filter(noPay).length : null,
       liveNoPayouts: payable && liveReal ? liveReal.filter(noPay).length : null, hiddenAwaitingPayouts: hiddenAwaiting,
+      payoutOutreach: outreach,
       listingStarts: starters ? starters.length : null, startersWhoListed: starters ? starters.filter((u) => listers.has(u)).length : null,
       byCategory: byCat, askCents: listings.reduce((a, l) => a + Math.round(n(l.ask) * 100), 0),
       sellersListing: new Set(listings.map((l) => l.sellerId)).size, highValue: listings.filter((l) => n(l.ask) >= 300).length, activeListings: active},
@@ -207,7 +218,9 @@ function render(m, x = {}) {
         m.supply.listingStarts ? `${num(m.supply.startersWhoListed)} of them listed` : ""],
       ["Active listings", num(m.supply.activeListings), delta(1, p && p.supply.activeListings)],
       ["Live listings whose seller hasn't set up payouts", num(m.supply.liveNoPayouts), ""],
-      ...(m.supply.hiddenAwaitingPayouts ? [["Hidden until the seller sets up payouts", num(m.supply.hiddenAwaitingPayouts), ""]] : [])]],
+      ...(m.supply.hiddenAwaitingPayouts ? [["Hidden until the seller sets up payouts", num(m.supply.hiddenAwaitingPayouts), ""]] : []),
+      ...(m.supply.payoutOutreach ? [[`Sellers emailed about payouts${m.supply.payoutOutreach.label ? ` (${m.supply.payoutOutreach.label})` : ""} who finished setup`,
+        `${num(m.supply.payoutOutreach.finished)} of ${num(m.supply.payoutOutreach.contacted)}`, ""]] : [])]],
     ["Demand", [["New members", num(m.demand.newUsers), delta(1, p && p.demand.newUsers)], ["Listing views", num(m.demand.listingViews), delta(1, p && p.demand.listingViews)],
       ["Listings viewed", num(m.demand.listingsViewed), ""], ["Conversations started", num(m.demand.conversations), delta(1, p && p.demand.conversations)], ["Saved searches", num(m.demand.savedSearches), ""]]],
     ["Health", [["Orders not shipped after 3 days", num(m.health.ordersUnshippedOver3Days), ""], ["Listings waiting for review", num(m.health.holdsPending), ""], ["Photo flags", num(m.health.flagged), ""],
