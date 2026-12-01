@@ -48,19 +48,67 @@ const ALIASES = {
   "Billy Mayfair": ["Bill Mayfair"],
   "Josele Ballester": ["Jose Luis Ballester"],
   "Sam Bennett": ["Samuel Bennett"],
-  "Haotong Li": ["Li Haotong"],
+  "Haotong Li": ["Li Haotong", "Hao-tong Li"],
   "Cameron Davis": ["Cam Davis"],
   "Cam Davis": ["Cameron Davis"],
   "K.H. Lee": ["Kyoung-Hoon Lee"],
   "Kyoung-Hoon Lee": ["K.H. Lee"],
   "Sam Stevens": ["Samuel Stevens"],
-  "Tom Kim": ["Joohyung Kim"],
+  "Tom Kim": ["Joohyung Kim", "Joo-hyung Kim"],
   "S.H. Kim": ["Seonghyeon Kim"],
   "Si Woo Kim": ["Siwoo Kim"],
   "Matt Fitzpatrick": ["Matthew Fitzpatrick"],
   "Nicolai Hojgaard": ["Nicolai Hoejgaard"],
   "Rasmus Hojgaard": ["Rasmus Hoejgaard"],
+  // 2026-11-30: nicknames, long forms and other spellings that failed in search.
+  "Robert MacIntyre": ["Bob MacIntyre"],
+  "Byeong Hun An": ["Ben An"],
+  "Sungjae Im": ["Sung-jae Im"],
+  "Stephan Jaeger": ["Stephan Jager"],
+  "Joakim Haeggman": ["Joakim Haggman"],
+  "Ludvig Aberg": ["Ludvig Aaberg"],
+  "Fred Couples": ["Freddie Couples"],
+  "Alex Noren": ["Alexander Noren"],
+  "Rafa Cabrera Bello": ["Rafael Cabrera Bello"],
+  "Seve Ballesteros": ["Severiano Ballesteros"],
+  "Nico Echavarria": ["Nicolas Echavarria"],
+  "Thomas Detry": ["Tom Detry"],
+  "Bill Haas": ["Billy Haas"],
+  "Mike Weir": ["Michael Weir"],
+  "Matt Kuchar": ["Matthew Kuchar"],
+  "Tom Hoge": ["Thomas Hoge"],
+  "Dave Stockton": ["David Stockton"],
+  "Abraham Ancer": ["Abe Ancer"],
+  "Jhonattan Vegas": ["Jonathan Vegas", "Jhonny Vegas"],
+  "Jumbo Ozaki": ["Masashi Ozaki"],
+  "Joe Ozaki": ["Naomichi Ozaki"],
+  "Erik van Rooyen": ["Erik VanRooyen"],
+  "Min Woo Lee": ["Minwoo Lee"],
+  "Younghan Song": ["Young-han Song"],
+  "Minkyu Kim": ["Min-kyu Kim"],
+  "Jeunghun Wang": ["Jeung-hun Wang"],
+  "Sangmoon Bae": ["Sang-moon Bae"],
+  "Y.E. Yang": ["Yong-eun Yang"],
+  "K.J. Choi": ["Kyung-ju Choi"],
+  "C.T. Pan": ["Cheng-tsung Pan"],
+  "K.T. Kim": ["Kyung-tae Kim"],
+  "Kevin Yu": ["Yu Chun-an", "Chun-an Yu"],
+  // Nicknames (founder, 2026-11-30). "JT" must list Justin Thomas and
+  // J.T. Poston together: Poston gets "JT Poston" from the initials rule.
+  "Justin Thomas": ["JT"],
+  "Dustin Johnson": ["DJ"],
+  "Colin Montgomerie": ["Monty"],
 };
+
+// Spellings every such name gets without being listed: initials typed with
+// no dots ("JT Poston", "KJ Choi") and apostrophes left out ("Mark OMeara").
+function autoAliases(name) {
+  const out = [];
+  const m = /^((?:[A-Z]\.){2,3}) (.+)$/.exec(name);
+  if (m) out.push(m[1].replace(/\./g, "") + " " + m[2]);
+  if (/[A-Za-z]'[A-Za-z]/.test(name)) out.push(name.replace(/'/g, ""));
+  return out;
+}
 
 const COLS = {
   name: 0, country: 1, college: 2, ncaa: 3, masters: 4, pga: 5, usopen: 6,
@@ -152,8 +200,8 @@ function buildPlayers() {
       problems.push(`${name}: Total majors ${total} != sum of the four majors`);
     }
     if (unk.size) p.unk = [...unk].sort();
-    const aka = ALIASES[name];
-    if (aka) p.aka = aka;
+    const aka = [...new Set([...(ALIASES[name] || []), ...autoAliases(name)])];
+    if (aka.length) p.aka = aka;
     const key = normName(name);
     if (seen.has(key)) problems.push(`duplicate player: ${name} (rows ${seen.get(key)} and ${r + 1})`);
     seen.set(key, r + 1);
