@@ -28,12 +28,18 @@ test("every pinned grid: >= 3 answers per square and a 9-different-player soluti
   }
 });
 
-test("pinned grids are what the generator produces (deterministic)", () => {
-  // 2026-11-08..14 were pinned before the 2026-11-06 college/threshold
-  // change and keep their original grids; later dates are regenerated.
+test("the generator is deterministic; published grids stay as published", () => {
+  // A published grid is kept even when players are added later (the build
+  // never regenerates a pinned date), so the generator run on today's
+  // players need not reproduce it: 2026-11-30 added 18 players and
+  // 2026-11-19 would come out differently. What must hold: the same date and
+  // players always give the same grid, and every pinned grid still passes
+  // (the test above).
   for (const d of Object.keys(S.PINNED).filter((x) => x >= "2026-11-15").slice(0, 10)) {
     const g = core.generateGrid(d, PLAYERS);
-    assert.deepEqual([g.rows, g.cols], [S.PINNED[d].rows, S.PINNED[d].cols], d);
+    const again = core.generateGrid(d, PLAYERS);
+    assert.deepEqual([g.rows, g.cols], [again.rows, again.cols], d);
+    assert.ok(core.checkGrid({date: d, rows: g.rows, cols: g.cols}, PLAYERS).ok, d);
   }
 });
 
