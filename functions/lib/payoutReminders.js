@@ -2,12 +2,14 @@
 /**
  * Payout-setup reminders (r422, founder approval 2026-11-19).
  *
- * Who: a seller with at least one listing waiting on payouts
- *      (status "hidden", hiddenReason "awaiting_payouts").
+ * Who: a seller who can't take payment yet and has a listing buyers can
+ *      see (status "active"; 2026-11-30: listings go live before payouts), or
+ *      an older one still saved as "hidden" / "awaiting_payouts".
  * When: right after the listing saves, then 24h, 3 days and 7 days after the
  *      first one. 4 reminders at most, then stop. Cancelled the moment the
  *      seller is charges-enabled.
- * How:  push first; email (Resend, category payoutReminders, honors
+ * How:  2026-11-30: reminders 1 and 4 go by push AND email. Reminders 2 and
+ *      3 go by push; email (Resend, category payoutReminders, honors
  *      unsubscribe) only when no push was delivered (no valid token / push
  *      category off). No sends 21:00-08:00 in the seller's time zone
  *      (pushPrefs.quietHours.tz when they have one, otherwise Central).
@@ -44,6 +46,8 @@ const PUSH_CATEGORY = "orders"; // seller-ops bucket, default ON, user can turn 
 const LOG_COLLECTION = "payoutReminders";
 const SETUP_URL = "https://teeboxmarket.com/?payouts=setup";
 const SETUP_DEEPLINK = "teebox://payouts/setup";
+// 2026-11-30: reminders 1 and 4 always send the email as well as the push.
+const BOTH_CHANNEL_STAGES = [1, MAX_REMINDERS];
 
 // ── pure helpers ────────────────────────────────────────────────────────
 
@@ -153,12 +157,87 @@ function realViews7d(listing, nowMs) {
   }
 }
 
+/** "Dec 9" in the seller's time zone; "" when there is no usable date. */
+function shortDate(ms, tz) {
+  if (!Number.isFinite(Number(ms)) || Number(ms) <= 0) return "";
+  const fmt = (zone) => new Intl.DateTimeFormat("en-US", {month: "short", day: "numeric", timeZone: zone})
+      .format(new Date(Number(ms)));
+  try { return fmt(tz || DEFAULT_TZ); } catch (_e) { return fmt(DEFAULT_TZ); }
+}
+
 /**
- * Copy for a stage. Plain text, no emoji. `views` is only used when it is a
- * real count at or above VIEW_BADGE_MIN, and never on stage 1.
- * @return {{title:string, body:string, emailIntro:string, viewsUsed:number}}
+ * Copy for a stage (2026-11-30: the listing is live; buyers can't pay yet).
+ * Plain text, no emoji. `views` is only used when it is a real count at or
+ * above VIEW_BADGE_MIN, and never on stage 1. `date` is the day the listing
+ * is hidden ("Dec 9"); without one, every sentence that names it is left out.
+ * `live: false` is a seller whose only waiting listings are older hidden /
+ * awaiting_payouts ones: they keep the r422 "almost live" copy.
+ * @return {{title:string, body:string, emailSubject:string, emailIntro:string, hideLine:string, viewsUsed:number}}
  */
-function copyFor(stage, {label, more = 0, views = 0}) {
+function copyFor(stage, {label, more = 0, views = 0, date = "", live = true}) {
+  if (!live) return legacyCopyFor(stage, {label, more, views});
+  const useViews = stage >= 2 && Number(views) >= VIEW_BADGE_MIN;
+  const hideLine = date ?
+    `If payouts aren't set up by ${date}, we'll hide the listing until you finish. It comes back on its own when you do.` : "";
+  const noDateBody = "Set up payouts so buyers can pay. About 3 minutes.";
+  let c;
+  switch (stage) {
+    case 1:
+      c = {
+        title: `Your ${label} is live`,
+        body: noDateBody,
+        emailSubject: `Your ${label} is live`,
+        emailIntro: `Buyers can see your ${label} now. They can't check out until you set up payouts. ` +
+          "Until then they see \"Seller is finishing setup\" where the Buy button goes.",
+        hideLine,
+      };
+      break;
+    case 2:
+      c = {
+        title: `Buyers can't pay for your ${label} yet`,
+        body: "It's live, but nobody can buy it until payouts are set up.",
+        emailSubject: `Buyers can't pay for your ${label} yet`,
+        emailIntro: `Your ${label} is live, but nobody can buy it until payouts are set up.`,
+        hideLine,
+      };
+      break;
+    case 3:
+      c = {
+        title: `Your ${label} is still waiting on payout setup`,
+        body: "The first buyer who wants it will have to wait for you.",
+        emailSubject: `Still one step left on your ${label}`,
+        emailIntro: `Your ${label} has been live for 3 days. ` +
+          "The first buyer who wants it will have to wait for you to set up payouts.",
+        hideLine,
+      };
+      break;
+    default:
+      c = {
+        title: `Last reminder: set up payouts for your ${label}`,
+        body: date ? `On ${date} we'll hide it until you finish.` : noDateBody,
+        emailSubject: `Last reminder about your ${label}`,
+        emailIntro: date ?
+          `This is the last reminder. If payouts aren't set up by ${date}, we'll hide your ${label} until you finish. ` +
+            "It comes back on its own when you do." :
+          `This is the last reminder. Your ${label} is live, but nobody can buy it until payouts are set up.`,
+        hideLine: "",
+      };
+  }
+  if (useViews) {
+    const n = Number(views);
+    c.title = `${n} people have looked at your ${label}`;
+    // Reminder 4 keeps its body: it is the only push that names the date.
+    if (!(stage >= MAX_REMINDERS && date)) c.body = "They can't pay until you set up payouts.";
+    c.emailSubject = c.title;
+    c.emailIntro = `${n} people have looked at your ${label} in the last 7 days. ` +
+      "They can't pay until you set up payouts.";
+    c.hideLine = hideLine;
+  }
+  return {...c, viewsUsed: useViews ? Number(views) : 0};
+}
+
+/** r422 copy, for a listing that is still hidden / awaiting_payouts. */
+function legacyCopyFor(stage, {label, more = 0, views = 0}) {
   const many = more > 0;
   const name = many ? `${label} and ${more} more` : label;
   const isAre = many ? "are" : "is";
@@ -251,13 +330,31 @@ function defaultDeps() {
   };
 }
 
+// 2026-11-30: a not-ready seller's live listings count, as do older ones
+// still saved hidden / awaiting_payouts. Equality-only queries, no new index.
 async function awaitingListings(db, uid) {
-  const snap = await db.collection("listings")
-      .where("sellerId", "==", uid)
-      .where("status", "==", AWAITING_STATUS)
-      .where("hiddenReason", "==", AWAITING_REASON)
-      .limit(50).get();
-  return snap.docs.map((d) => ({id: d.id, ...d.data()}));
+  const [live, waiting] = await Promise.all([
+    db.collection("listings").where("sellerId", "==", uid).where("status", "==", "active").limit(50).get(),
+    db.collection("listings").where("sellerId", "==", uid).where("status", "==", AWAITING_STATUS)
+        .where("hiddenReason", "==", AWAITING_REASON).limit(50).get(),
+  ]);
+  return [...live.docs, ...waiting.docs].map((d) => ({id: d.id, ...d.data()}));
+}
+
+/**
+ * When this live listing is hidden if payouts still aren't set up: clock
+ * start + 8 days (lib/listFirstCore). 0 when there is no clock (config doc
+ * missing), the listing isn't live, or the day has already passed.
+ */
+async function hideAtMsFor(db, listing, nowMs) {
+  try {
+    if (!listing || listing.status !== "active") return 0;
+    const core = require("./listFirstCore");
+    const at = core.payoutHideAtMs(listing, await core.readClockEpochMs(db));
+    return at && at > nowMs ? at : 0;
+  } catch (_e) {
+    return 0;
+  }
 }
 
 /** Stop all future reminders for a seller. Idempotent; never throws. */
@@ -330,9 +427,13 @@ async function runReminderForSeller(uid, opts = {}) {
   if (!claimed.stage) return {uid, sent: false, reason: claimed.reason};
   const stage = claimed.stage;
 
-  const {listing, views} = pickListing(listings, nowMs);
+  // Name a live listing when there is one (2026-11-30).
+  const liveOnes = listings.filter((l) => l.status === "active");
+  const pool = liveOnes.length ? liveOnes : listings;
+  const {listing, views} = pickListing(pool, nowMs);
   const label = itemLabel(listing);
-  const copy = copyFor(stage, {label, more: listings.length - 1, views});
+  const date = shortDate(await hideAtMsFor(db, listing, nowMs), quietWindowFor(user).tz);
+  const copy = copyFor(stage, {label, more: pool.length - 1, views, date, live: liveOnes.length > 0});
 
   let channel = null;
   let pushRes = null;
@@ -351,14 +452,16 @@ async function runReminderForSeller(uid, opts = {}) {
   } catch (e) {
     pushRes = {sent: 0, skipped: "push-error"};
   }
-  if (pushRes && pushRes.sent > 0) {
-    channel = "push";
-  } else if (pushRes && pushRes.skipped === "quiet-hours") {
+  const pushed = !!(pushRes && pushRes.sent > 0);
+  if (pushed) channel = "push";
+  if (!pushed && pushRes && pushRes.skipped === "quiet-hours") {
     // sendPush's own quiet window (user prefs) disagreed with ours: release
     // the claim and let the next run try again.
     await logRef.set({claim: null}, {merge: true});
     return {uid, sent: false, reason: "quiet-hours-push", stage};
-  } else {
+  }
+  // Reminders 1 and 4: email as well. 2 and 3: email only when no push landed.
+  if (!pushed || BOTH_CHANNEL_STAGES.includes(stage)) {
     const to = (await deps.authEmail(uid)) || user.email || null;
     const Tpl = deps.loadTemplate("PayoutSetupReminder");
     if (to && Tpl) {
@@ -373,7 +476,7 @@ async function runReminderForSeller(uid, opts = {}) {
       } catch (e) {
         emailRes = {skipped: true, reason: "email-error"};
       }
-      if (emailRes && emailRes.sent === true) channel = "email";
+      if (emailRes && emailRes.sent === true) channel = pushed ? "push+email" : "email";
     }
   }
 
@@ -408,8 +511,8 @@ async function runReminderForSeller(uid, opts = {}) {
 module.exports = {
   CADENCE_MS, MAX_REMINDERS, MIN_GAP_MS, CLAIM_STALE_MS, VIEW_BADGE_MIN,
   AWAITING_STATUS, AWAITING_REASON, EMAIL_CATEGORY, PUSH_CATEGORY, LOG_COLLECTION,
-  SETUP_URL, SETUP_DEEPLINK, DEFAULT_TZ,
-  dueStage, isQuietNow, quietWindowFor, localMinutes, itemLabel, copyFor,
+  SETUP_URL, SETUP_DEEPLINK, DEFAULT_TZ, BOTH_CHANNEL_STAGES,
+  dueStage, isQuietNow, quietWindowFor, localMinutes, itemLabel, copyFor, legacyCopyFor, shortDate,
   pickListing, anchorFrom, realViews7d,
   runReminderForSeller, cancelReminders, awaitingListings,
 };

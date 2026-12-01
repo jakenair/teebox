@@ -23,10 +23,8 @@ async function publishHeld(db, FieldValue, uid) {
   snap.docs.forEach((d) => {
     const l = d.data();
     const expired = l.expiresAt && l.expiresAt.toMillis && l.expiresAt.toMillis() < now;
-    if (u.stripeChargesEnabled !== true && !expired) {
-      batch.update(d.ref, {hiddenReason: "awaiting_payouts", updatedAt: FieldValue.serverTimestamp()});
-      return;
-    }
+    // 2026-11-30: a seller who can't take payment yet publishes too
+    // (live before payouts); it can't be bought until charges enable.
     if (!expired) live++;
     batch.update(d.ref, {status: expired ? "expired" : "active", hiddenReason: FieldValue.delete(), hiddenAt: FieldValue.delete(),
       ...(expired ? {} : {publishedAt: FieldValue.serverTimestamp()}), updatedAt: FieldValue.serverTimestamp()});

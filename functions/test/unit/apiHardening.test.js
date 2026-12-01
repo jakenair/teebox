@@ -458,7 +458,9 @@ test("L9 API and CSV listings don't use up the Sell form's daily limit", async (
     const data = {sellerId: "s1", status: "active", ...(source ? {source} : {})};
     await withAdmin(f, () => countListingCreate.run({params: {listingId: "L1"}, data: {data: () => data, ref: f.db.doc("listings/L1")}}));
     assert.equal((f.store.get("users/s1/rateLimits/listingCreate") || {count: 0}).count, n, String(source));
-    assert.equal(f.store.get("listings/L1").hiddenReason, "awaiting_payouts", "the payouts-first rule still runs");
+    // 2026-11-30: live before payouts; an unready seller's active listing stays active.
+    assert.equal(f.store.get("listings/L1").status, "active");
+    assert.equal(f.store.get("listings/L1").hiddenReason, undefined);
   }
 });
 test("L16 one access request a day, however many arrive together", async () => {

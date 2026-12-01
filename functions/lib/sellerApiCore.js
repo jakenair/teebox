@@ -16,7 +16,8 @@
 // (lib/listingCreate + lib/listingSchema), so moderation, photo processing
 // and every create trigger run unchanged. Seller rules that apply:
 //   - consent: the seller ticked 18+ and the Seller Terms themselves (lib/sellerConsent)
-//   - payouts first (r422): unready sellers' listings save hidden/awaiting_payouts
+//   - payouts (2026-11-30): unready sellers' listings are live but can't be bought;
+//     older ones may still be hidden/awaiting_payouts
 //   - daily cap 25 / 200 shared with CSV (lib/listingCreate.bulkCapFor)
 // A seller connected through an approved partner needs no individual approval
 // (founder ruling 2026-11-20); the partner key is the approval.
@@ -807,9 +808,9 @@ async function savePatch(deps, ctx, id, body, newUrls, need, degraded) {
         update.needsReviewAt = FieldValue.serverTimestamp();
       }
       // A listing hidden only for missing photos comes back once it has them
-      // (and its seller is payment-ready; otherwise it waits for payouts).
+      // (2026-11-30: payment-ready or not; live before payouts).
       if (stored && cur.status === "hidden" && cur.hiddenReason === "photos_missing") {
-        if (ctx.user.stripeChargesEnabled === true) { update.status = "active"; update.hiddenReason = FieldValue.delete(); } else update.hiddenReason = "awaiting_payouts";
+        update.status = "active"; update.hiddenReason = FieldValue.delete();
       }
       tx.update(ref, update);
     });

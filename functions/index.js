@@ -289,7 +289,11 @@ exports.createPaymentIntent = onRequest(
       require("./metaCapi")._internal.META_CAPI_TOKEN,
       // r421 guest checkout: live-rate (clubs/bags) guests are quoted from
       // the address at create time, so this function needs the Shippo key.
-      SHIPPO_KEY_FOR_GUEST],
+      SHIPPO_KEY_FOR_GUEST,
+      // 2026-11-30: a refused checkout on a seller who can't take payment
+      // emails that seller "a buyer is waiting" (lib/listFirstCore). Email
+      // only; nothing about the payment uses these.
+      RESEND_KEY, require("./lib/email").UNSUBSCRIBE_SECRET],
     cors: ALLOWED_ORIGINS,
     // Sizing — this is the critical hot path for revenue. Keep one warm
     // instance to eliminate cold-start checkout drop-off at peak.
@@ -566,8 +570,10 @@ exports.createPaymentIntent = onRequest(
           const sSnap = await db.collection("users").doc(String(lp.sellerId || "_")).get();
           const sd = sSnap.exists ? sSnap.data() : {};
           if (!sd.stripeAccountId || !sd.stripeChargesEnabled) {
-            return res.status(409).json({error: "This seller hasn't finished setting up payouts yet. " +
-              "Please come back in a bit, or message them via the listing."});
+            // 2026-11-30: same answer as the main path below (code
+            // seller_not_ready). A guest leaves no interest record; the
+            // seller is still told a buyer is waiting (capped, never throws).
+            return require("./lib/listFirstCore").refuseSellerNotReady(res, {listingId, buyerId: null});
           }
           if (BUY.needsShipFrom(lp) && !BUY.hasShipFrom(sd)) {
             return res.status(409).json({error: NO_SHIP_FROM_MSG, code: "no_ship_from"});
@@ -766,10 +772,12 @@ exports.createPaymentIntent = onRequest(
             "createPaymentIntent: checkout on a non-charges-ready seller (list-first)",
             {listingId, sellerId: reservation.sellerId || null,
               buyerUid: buyerId, guest: isGuest});
-        return res.status(409).json({
-          error: "This seller hasn't finished setting up payouts yet. " +
-            "Please come back in a bit, or message them via the listing.",
-        });
+        // 2026-11-30: 409 + code seller_not_ready. A signed-in buyer's
+        // interest is recorded (they are told when the seller is ready) and
+        // the seller is nudged by in-app, push and email. The nudge can't
+        // change or delay-fail the refusal; no PaymentIntent exists here.
+        return require("./lib/listFirstCore").refuseSellerNotReady(res,
+            {listingId, buyerId: isGuest ? null : buyerId});
       }
 
       // A club or bag is priced from the seller's ship-from address. Without
@@ -1390,6 +1398,8 @@ async function syncConnectAccountStatus(account) {
   };
   const wasChargesEnabled = (userDoc.data() || {}).stripeChargesEnabled === true;
   await userDoc.ref.update(update);
+  // 2026-11-30: keep the public flag buyers read in step (never throws).
+  await require("./lib/listFirstCore").mirrorChargesReady(userDoc.id, update.stripeChargesEnabled);
   logger.info(`Synced Connect status for ${userDoc.id}: ` +
     `charges=${update.stripeChargesEnabled}, payouts=${update.stripePayoutsEnabled}`);
   // r422 "list now, publish after payouts": the webhook is the path that
@@ -1682,6 +1692,8 @@ async function handleAccountDeauthorized(event) {
     stripeAccountDeauthorizedAt:
       admin.firestore.FieldValue.serverTimestamp(),
   });
+  // 2026-11-30: the public flag buyers read goes false too (never throws).
+  await require("./lib/listFirstCore").mirrorChargesReady(usersSnap.docs[0].id, false);
   logger.info(`Cleared Connect state for ${usersSnap.docs[0].id} ` +
     `(account ${accountId} deauthorized)`);
 }
@@ -2586,6 +2598,8 @@ exports.deleteUserAccount = onCall({
     avatarUrl: null,
     deleted: true,
     deletedAt: now,
+    // 2026-11-30: a deleted account can't take payment; public flag off.
+    chargesReady: false,
   }, {merge: true});
 
   // ── 7. Clear the private user doc. We zero out Stripe references and
@@ -5183,7 +5197,9 @@ exports.notifyOnOfferCreated = onDocumentCreated(
 // notifyOnOfferUpdated — push + email buyer on accept/decline/counter
 // ─────────────────────────────────────────────────────────────
 exports.notifyOnOfferUpdated = onDocumentUpdated(
-  {document: "offers/{offerId}", secrets: [RESEND_KEY], ...EMAIL_TRIGGER},
+  // 2026-11-30: UNSUBSCRIBE_SECRET for the seller's "buyer is waiting" email
+  // (lib/listFirstCore, sent through lib/email).
+  {document: "offers/{offerId}", secrets: [RESEND_KEY, require("./lib/email").UNSUBSCRIBE_SECRET], ...EMAIL_TRIGGER},
   async (event) => {
     try {
       const before = event.data.before.data();
@@ -5204,12 +5220,35 @@ exports.notifyOnOfferUpdated = onDocumentUpdated(
       const kind = after.status === "accepted" ? "offer-accepted"
         : after.status === "declined" ? "offer-declined"
         : "offer-countered";
+      // 2026-11-30: an offer accepted by a seller who can't take payment yet
+      // can't be paid. The buyer gets the "waiting" email (no Pay now), their
+      // interest is recorded so they hear the moment the seller is ready, and
+      // the seller is nudged (in-app + push + email) with the accepted
+      // amount. Read fresh; when the read fails the buyer gets the ordinary
+      // email (checkout refuses safely either way).
+      let sellerWaiting = false;
+      if (after.status === "accepted" && after.sellerId) {
+        try {
+          const ss = await db.collection("users").doc(after.sellerId).get();
+          sellerWaiting = !(ss.exists && ss.data().stripeChargesEnabled === true);
+        } catch (_e) {
+          sellerWaiting = false;
+        }
+      }
       await writeNotification(after.buyerId, {
         kind, listingId: after.listingId, offerId: event.params.offerId,
         listingTitle, sellerName,
         amount: Number(after.amount || 0),
         counterAmount: Number(after.counterAmount || 0),
+        ...(sellerWaiting ? {sellerNotReady: true} : {}),
       });
+      if (sellerWaiting) {
+        // Never throws.
+        await require("./lib/listFirstCore").buyerWaiting({
+          listingId: after.listingId, buyerId: after.buyerId,
+          acceptedOffer: {id: event.params.offerId, amount: Number(after.amount || 0)},
+        });
+      }
 
       if (buyer && buyer.email) {
         // Render via canonical <Base/> layout. Template handles the three
@@ -5236,6 +5275,7 @@ exports.notifyOnOfferUpdated = onDocumentUpdated(
             counterAmount: Number(after.counterAmount || 0),
           },
           status: after.status,
+          waiting: sellerWaiting,
         };
         const subject = (OfferUpdatedTpl && OfferUpdatedTpl.subject) ?
           OfferUpdatedTpl.subject(ctx) :
@@ -5941,6 +5981,8 @@ exports.getStripeAccountStatus = onCall(
           stripePayoutsEnabled: false,
           stripeDetailsSubmitted: false,
         }).catch(() => {});
+        // 2026-11-30: public flag off with it (never throws).
+        await require("./lib/listFirstCore").mirrorChargesReady(uid, false);
         return {
           connected: false,
           chargesEnabled: false,
@@ -5958,6 +6000,8 @@ exports.getStripeAccountStatus = onCall(
       stripePayoutsEnabled: !!acct.payouts_enabled,
       stripeDetailsSubmitted: !!acct.details_submitted,
     }).catch(() => {});
+    // 2026-11-30: keep the public flag buyers read in step (never throws).
+    await require("./lib/listFirstCore").mirrorChargesReady(uid, !!acct.charges_enabled);
     // LIST-FIRST: the client calls this on the ?stripe=onboarded return and
     // on every dashboard open, so it's the fastest path to notice a seller
     // just became charges-ready → relist their auto-hidden listings and tell

@@ -62,23 +62,63 @@ test("quiet hours: 21:00-08:00 Central by default; seller tz when they have one"
   assert.equal(pr.isQuietNow({pushPrefs: {quietHours: {tz: "Not/AZone"}}}, at("2026-11-20T03:30:00Z")), true);
 });
 
-test("copy: names the item, no emoji, views only when real and >= badge threshold, never on stage 1", () => {
-  const c1 = pr.copyFor(1, {label: "Scotty Cameron Newport 2", views: 50});
+test("legacy copy (listing still hidden/awaiting_payouts): names the item, views only when real, never on stage 1", () => {
+  const L = (n, o) => pr.copyFor(n, {...o, live: false});
+  const c1 = L(1, {label: "Scotty Cameron Newport 2", views: 50});
   assert.equal(c1.title, "Your Scotty Cameron Newport 2 is almost live");
   assert.equal(c1.body, "Finish payout setup to start selling. About 3 minutes.");
   assert.equal(c1.viewsUsed, 0);
-  assert.match(pr.copyFor(2, {label: "Polo", views: 9}).title, /isn't live yet/);
-  const v = pr.copyFor(3, {label: "Polo", views: 12});
+  assert.match(L(2, {label: "Polo", views: 9}).title, /isn't live yet/);
+  const v = L(3, {label: "Polo", views: 12});
   assert.equal(v.title, "Buyers are already looking at your Polo");
   assert.equal(v.viewsUsed, 12);
-  assert.match(pr.copyFor(4, {label: "Polo"}).title, /^Last reminder: your Polo isn't live$/);
-  assert.match(pr.copyFor(1, {label: "Polo", more: 2}).title, /^Your Polo and 2 more are almost live$/);
-  const all = [1, 2, 3, 4].flatMap((n) => [pr.copyFor(n, {label: "X"}), pr.copyFor(n, {label: "X", views: 20})]);
-  for (const c of all) {
-    for (const t of [c.title, c.body, c.emailIntro]) {
-      assert.ok(!/\p{Extended_Pictographic}/u.test(t), `emoji in: ${t}`);
+  assert.match(L(4, {label: "Polo"}).title, /^Last reminder: your Polo isn't live$/);
+  assert.match(L(1, {label: "Polo", more: 2}).title, /^Your Polo and 2 more are almost live$/);
+});
+
+test("copy 2026-11-30: live listing, exact strings, hide date, no emoji, no em dash", () => {
+  const d = {label: "Polo", date: "Dec 9"};
+  const hide = "If payouts aren't set up by Dec 9, we'll hide the listing until you finish. It comes back on its own when you do.";
+  const c1 = pr.copyFor(1, {...d, views: 50});
+  assert.deepEqual([c1.title, c1.body, c1.emailSubject], ["Your Polo is live", "Set up payouts so buyers can pay. About 3 minutes.", "Your Polo is live"]);
+  assert.equal(c1.emailIntro, "Buyers can see your Polo now. They can't check out until you set up payouts. " +
+    "Until then they see \"Seller is finishing setup\" where the Buy button goes.");
+  assert.equal(c1.hideLine, hide); assert.equal(c1.viewsUsed, 0);
+  const c2 = pr.copyFor(2, d);
+  assert.deepEqual([c2.title, c2.body, c2.emailSubject, c2.emailIntro, c2.hideLine], ["Buyers can't pay for your Polo yet",
+    "It's live, but nobody can buy it until payouts are set up.", "Buyers can't pay for your Polo yet",
+    "Your Polo is live, but nobody can buy it until payouts are set up.", hide]);
+  const c3 = pr.copyFor(3, d);
+  assert.deepEqual([c3.title, c3.body, c3.emailSubject, c3.emailIntro, c3.hideLine], ["Your Polo is still waiting on payout setup",
+    "The first buyer who wants it will have to wait for you.", "Still one step left on your Polo",
+    "Your Polo has been live for 3 days. The first buyer who wants it will have to wait for you to set up payouts.", hide]);
+  const c4 = pr.copyFor(4, d);
+  assert.deepEqual([c4.title, c4.body, c4.emailSubject, c4.emailIntro, c4.hideLine], ["Last reminder: set up payouts for your Polo",
+    "On Dec 9 we'll hide it until you finish.", "Last reminder about your Polo",
+    "This is the last reminder. If payouts aren't set up by Dec 9, we'll hide your Polo until you finish. It comes back on its own when you do.", ""]);
+  // views variant: stage 2+, real count >= badge threshold
+  assert.equal(pr.copyFor(2, {...d, views: 9}).viewsUsed, 0);
+  const v = pr.copyFor(3, {...d, views: 12});
+  assert.deepEqual([v.title, v.body, v.viewsUsed, v.hideLine], ["12 people have looked at your Polo", "They can't pay until you set up payouts.", 12, hide]);
+  assert.equal(pr.copyFor(4, {...d, views: 12}).body, "On Dec 9 we'll hide it until you finish.", "reminder 4 always names the date");
+  // no date: every sentence that names it is gone
+  for (const n of [1, 2, 3, 4]) {
+    for (const views of [0, 20]) {
+      const c = pr.copyFor(n, {label: "X", views});
+      assert.equal(c.hideLine, "");
+      for (const t of [c.title, c.body, c.emailSubject, c.emailIntro]) assert.ok(t && !/we'll hide|undefined| by \./.test(t), t);
     }
   }
+  const all = [1, 2, 3, 4].flatMap((n) => [pr.copyFor(n, d), pr.copyFor(n, {...d, views: 20}), pr.copyFor(n, {label: "X"})]);
+  for (const c of all) {
+    for (const t of [c.title, c.body, c.emailSubject, c.emailIntro, c.hideLine]) {
+      assert.ok(!/\p{Extended_Pictographic}/u.test(t), `emoji in: ${t}`);
+      assert.ok(!t.includes("\u2014"), `em dash in: ${t}`);
+    }
+  }
+  assert.equal(pr.shortDate(Date.parse("2026-12-09T18:00:00Z"), "America/Chicago"), "Dec 9");
+  assert.equal(pr.shortDate(Date.parse("2026-12-10T03:00:00Z"), "America/Chicago"), "Dec 9", "seller's own day");
+  assert.equal(pr.shortDate(0), ""); assert.equal(pr.shortDate(null), "");
 });
 
 test("item label trims long titles at a word", () => {
@@ -161,7 +201,8 @@ test("run: stage 1 by push; re-run is a no-op; email fallback when no push lands
   const db = fakeDb({"users/s1": {}, "listings/L1": awaiting("L1")});
   const {d, calls} = deps(db);
   const r1 = await pr.runReminderForSeller("s1", {deps: d, nowMs: T0 + 60000, trigger: "create"});
-  assert.equal(r1.sent, true); assert.equal(r1.channel, "push"); assert.equal(r1.stage, 1);
+  // 2026-11-30: reminder 1 goes by push and email.
+  assert.equal(r1.sent, true); assert.equal(r1.channel, "push+email"); assert.equal(r1.stage, 1);
   assert.equal(calls.push[0].payload.title, "Your Scotty Cameron Newport 2 is almost live");
   assert.equal(calls.push[0].payload.deepLink, "teebox://payouts/setup");
   assert.equal(calls.push[0].payload.data.listingId, undefined, "no listingId (web click would open the hidden listing)");

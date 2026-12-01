@@ -9,11 +9,14 @@ const clean = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f]/g, "
 /** A short, stable reason for an answer body or error. */
 function reasonOf(body, status) {
   const b = body && typeof body === "object" ? body : {};
+  // 2026-11-30: the unready-seller refusal now carries code seller_not_ready;
+  // its reason in the log stays what it has always been.
+  if (b.code === "seller_not_ready") return "seller_cannot_take_payment";
   if (b.code) return clean(b.code, 60);
   const e = clean(b.error || b.message, 160);
   const known = [[/age-required/i, "age_18_not_confirmed"], [/not authenticated/i, "not_signed_in"], [/valid email/i, "guest_email_missing"],
     [/suspended|not eligible/i, "account_blocked"], [/own listing/i, "own_listing"], [/status: (\w+)/i, "listing_not_available"], [/right now/i, "not_enough_stock"],
-    [/setting up payouts/i, "seller_cannot_take_payment"], [/ship-from/i, "no_ship_from"], [/too many/i, "rate_limited"], [/offer/i, "offer_not_payable"],
+    [/setting up payouts|finishing payout setup/i, "seller_cannot_take_payment"], [/ship-from/i, "no_ship_from"], [/too many/i, "rate_limited"], [/offer/i, "offer_not_payable"],
     [/listing not found/i, "listing_not_found"], [/shipping rate/i, "no_shipping_rate"], [/complete shipping address/i, "address_incomplete"], [/couldn't verify/i, "account_check_failed"]];
   const hit = known.find(([re]) => re.test(e));
   return hit ? hit[1] : (e || `http_${status}`);

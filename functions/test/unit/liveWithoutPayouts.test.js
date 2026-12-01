@@ -1,0 +1,542 @@
+"use strict";
+// Listings live without payout setup (founder, 2026-11-30). A listing is live
+// before its seller can take payment; nothing is ever charged meanwhile; the
+// seller is told a buyer is waiting; after 8 days it is hidden until payouts
+// are set up. Everything runs on the in-memory database; nothing is sent.
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const admin = require("firebase-admin");
+const {fakeFirestore, Timestamp, FieldValue} = require("./helpers/fakeFirestore");
+const FN = path.join(__dirname, "..", "..");
+
+// lib/notify stub: captures every fan-out instead of sending. `boom` makes it throw.
+const sent = [];
+let boom = false;
+const notifyPath = path.join(FN, "lib", "notify.js");
+require.cache[notifyPath] = {id: notifyPath, filename: notifyPath, loaded: true,
+  exports: {notify: async (e) => { if (boom) throw new Error("push service down"); sent.push(e); return {inApp: "written"}; }, writeInApp: async () => {}}};
+
+const core = require(path.join(FN, "lib/listFirstCore"));
+const pr = require(path.join(FN, "lib/payoutReminders"));
+const schema = require(path.join(FN, "lib/listingSchema"));
+const lc = require(path.join(FN, "lib/listingCreate"));
+const hold = require(path.join(FN, "lib/shipFromHold"));
+const {reasonOf} = require(path.join(FN, "lib/checkoutRefusal"));
+const {unbuyableReason} = require(path.join(FN, "lib/buyable"));
+const LF = require(path.join(FN, "listFirst"));
+
+const D = 86400000; const H = 3600000;
+const ts = (ms) => Timestamp.fromMillis(ms);
+const src = (f) => fs.readFileSync(path.join(FN, f), "utf8");
+
+/** Run fn with admin.firestore() / admin.auth() pointed at the fake. */
+async function withAdmin(f, fn, emails = {}) {
+  const keep = ["firestore", "auth"].map((k) => [k, Object.getOwnPropertyDescriptor(admin, k)]);
+  Object.defineProperty(admin, "firestore", {configurable: true, value: Object.assign(() => f.db, {FieldValue, Timestamp})});
+  Object.defineProperty(admin, "auth", {configurable: true, value: () => ({getUser: async (uid) => {
+    if (!emails[uid]) throw new Error("no user");
+    return {uid, email: emails[uid]};
+  }})});
+  try { return await fn(); } finally {
+    for (const [k, was] of keep) { if (was) Object.defineProperty(admin, k, was); else delete admin[k]; }
+  }
+}
+const mkRes = () => ({statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; }});
+const emailFor = (o) => ({to: o.to, template: o.templateName, ctx: o.ctx});
+
+// ── A1: creation ───────────────────────────────────────────────────────────
+const created = (f, id, data) => LF.countListingCreate.run({params: {listingId: id}, data: {data: () => data, ref: f.db.doc("listings/" + id)}});
+
+test("A1 an unready seller's listing saved hidden/awaiting_payouts (older app, API) is made active", async () => {
+  const doc = {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_payouts", title: "Putter", cat: "clubs"};
+  const f = fakeFirestore({"users/s1": {stripeChargesEnabled: false}, "listings/L1": {...doc}});
+  await withAdmin(f, () => created(f, "L1", doc));
+  assert.equal(f.store.get("listings/L1").status, "active");
+  assert.equal("hiddenReason" in f.store.get("listings/L1"), false);
+});
+
+test("A1 an unready seller's active create stays active, a club with no ship-from address included", async () => {
+  const doc = {sellerId: "s1", status: "active", cat: "clubs", title: "Driver"};
+  const f = fakeFirestore({"users/s1": {}, "listings/L1": {...doc}});
+  await withAdmin(f, () => created(f, "L1", doc));
+  assert.equal(f.store.get("listings/L1").status, "active");
+  assert.equal(f.store.get("listings/L1").hiddenReason, undefined);
+});
+
+test("A1 a READY seller is unchanged: a club with no ship-from address is still held", async () => {
+  const doc = {sellerId: "s1", status: "active", cat: "clubs"};
+  const f = fakeFirestore({"users/s1": {stripeChargesEnabled: true}, "listings/L1": {...doc}});
+  await withAdmin(f, () => created(f, "L1", doc));
+  assert.deepEqual([f.store.get("listings/L1").status, f.store.get("listings/L1").hiddenReason], ["hidden", "awaiting_ship_from"]);
+  // and a ready seller's awaiting_payouts create is left for onSellerChargesReady
+  const d2 = {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_payouts"};
+  const f2 = fakeFirestore({"users/s1": {stripeChargesEnabled: true}, "listings/L2": {...d2}});
+  await withAdmin(f2, () => created(f2, "L2", d2));
+  assert.equal(f2.store.get("listings/L2").hiddenReason, "awaiting_payouts");
+});
+
+test("A1 a listing that moved on meanwhile (photos missing, taken down) is never made active", async () => {
+  const ev = {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_payouts"};
+  for (const now of [{status: "hidden", hiddenReason: "photos_missing"}, {status: "removed"}, {status: "flagged"}]) {
+    const f = fakeFirestore({"users/s1": {}, "listings/L1": {sellerId: "s1", ...now}});
+    await withAdmin(f, () => created(f, "L1", ev));
+    assert.equal(f.store.get("listings/L1").status, now.status);
+  }
+  // other hidden reasons at create are not touched either
+  const f = fakeFirestore({"users/s1": {}, "listings/L1": {sellerId: "s1", status: "hidden", hiddenReason: "moderation_hold"}});
+  await withAdmin(f, () => created(f, "L1", {sellerId: "s1", status: "hidden", hiddenReason: "moderation_hold"}));
+  assert.equal(f.store.get("listings/L1").status, "hidden");
+});
+
+test("A1 server-built documents are active for an unready seller; the rules mirror still understands awaiting_payouts", () => {
+  const v = schema.validateListingInput({title: "TaylorMade Qi10 Driver", brand: "TaylorMade", category: "driver", condition: "Very Good",
+    price: 249.99, specs: {model: "Qi10", loft: "10.5", flex: "S", dexterity: "RH"}, photoCount: 2}).value;
+  const FV = {serverTimestamp: () => "ts"}; const TS = {fromMillis: (m) => ({toMillis: () => m})};
+  for (const paymentReady of [true, false, undefined]) {
+    const d = schema.buildListingDoc(v, {uid: "u1", source: "api", FieldValue: FV, Timestamp: TS, nowMs: 1e12, paymentReady});
+    assert.equal(d.status, "active"); assert.equal("hiddenReason" in d, false);
+    assert.deepEqual(schema.rulesCreateCheck(d), []);
+    assert.deepEqual(schema.rulesCreateCheck({...d, status: "hidden", hiddenReason: "awaiting_payouts"}), []);
+  }
+});
+
+test("A1 photos path and ship-from release put an unready seller's listing on sale, not awaiting_payouts", async () => {
+  const url = "https://firebasestorage.googleapis.com/v0/b/teebox-market.firebasestorage.app/o/listings%2Fs1%2FL1%2Fa.jpg?alt=media";
+  const f = fakeFirestore({"listings/L1": {sellerId: "s1", status: "hidden", hiddenReason: "photos_missing", photos: []}});
+  const r = await lc.attachListingPhotos({db: f.db, FieldValue, uid: "s1", listingId: "L1", urls: [url], paymentReady: false});
+  assert.equal(r.ok, true);
+  assert.equal(f.store.get("listings/L1").status, "active");
+  assert.equal("hiddenReason" in f.store.get("listings/L1"), false);
+  const g = fakeFirestore({"users/s1": {shippingFrom: {line1: "1 Main", city: "X", state: "IL", postal_code: "60647"}},
+    "listings/L2": {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_ship_from", cat: "clubs"}});
+  assert.equal(await hold.publishHeld(g.db, FieldValue, "s1"), 1);
+  assert.equal(g.store.get("listings/L2").status, "active");
+  for (const file of ["lib/listingSchema.js", "lib/listingCreate.js", "lib/shipFromHold.js", "lib/sellerApiCore.js", "listFirst.js"]) {
+    assert.doesNotMatch(src(file), /hiddenReason(:| =) ("awaiting_payouts"|AWAITING_REASON)[,;} ]/, file + " still writes awaiting_payouts");
+  }
+});
+
+test("A1 reminder 1 fires for an unready seller's ACTIVE listing, by push and email, with the live copy", async () => {
+  const T0 = Date.parse("2026-12-01T21:00:00Z"); // 15:00 Central
+  const f = fakeFirestore({"users/s1": {}, "config/listFirst": {clockEpochMs: T0 - 30 * D},
+    "listings/L1": {sellerId: "s1", status: "active", title: "Scotty Cameron Newport 2", createdAt: ts(T0)}});
+  const calls = {push: [], email: []};
+  const deps = {db: f.db, sendPush: async (uid, p) => { calls.push.push(p); return {sent: 1}; },
+    sendEmail: async (o) => { calls.email.push(o); return {sent: true}; },
+    loadTemplate: () => Object.assign((ctx) => ctx, {subject: (ctx) => ctx.copy.emailSubject}),
+    authEmail: async () => "seller@example.com", logger: {info() {}, warn() {}}};
+  const r = await pr.runReminderForSeller("s1", {deps, nowMs: T0 + 60000, trigger: "create"});
+  assert.deepEqual([r.sent, r.stage, r.channel], [true, 1, "push+email"]);
+  assert.equal(calls.push[0].title, "Your Scotty Cameron Newport 2 is live");
+  assert.equal(calls.email[0].subject, "Your Scotty Cameron Newport 2 is live");
+  assert.match(calls.email[0].react.copy.hideLine, /^If payouts aren't set up by Dec 9, we'll hide the listing/);
+  // onListingLive still reaches it: an active listing of an unready seller runs the reminder.
+  const t = src("securityEmailTriggers.js");
+  assert.match(t, /const isLive = status === "active"/);
+  assert.match(t, /if \(seller\.stripeChargesEnabled !== true\) \{[\s\S]{0,200}runReminderForSeller\(sellerId, \{trigger: "create"\}\)/);
+});
+
+// ── A2: time limit ─────────────────────────────────────────────────────────
+test("A2 clock starts at the latest of createdAt, publishedAt and the epoch; hidden at 8 days, not at 7d23h", () => {
+  const E = Date.parse("2026-12-01T09:00:00Z");
+  const base = {sellerReady: false, testSeller: false, clockEpochMs: E};
+  const L = (o) => ({status: "active", sellerId: "s1", ...o});
+  // from createdAt (after the epoch)
+  const c = L({createdAt: ts(E + 2 * D)});
+  assert.equal(core.payoutClockStartMs(c, E), E + 2 * D);
+  assert.equal(core.shouldHideForPayouts(c, {...base, nowMs: E + 10 * D - H}), false, "7d23h");
+  assert.equal(core.shouldHideForPayouts(c, {...base, nowMs: E + 10 * D}), true, "8d");
+  // from publishedAt (republished later than it was created)
+  const p = L({createdAt: ts(E + D), publishedAt: ts(E + 5 * D)});
+  assert.equal(core.payoutClockStartMs(p, E), E + 5 * D);
+  assert.equal(core.shouldHideForPayouts(p, {...base, nowMs: E + 13 * D - 1}), false);
+  assert.equal(core.shouldHideForPayouts(p, {...base, nowMs: E + 13 * D}), true);
+  // from the epoch (listing older than the ship date)
+  const o = L({createdAt: ts(E - 90 * D)});
+  assert.equal(core.payoutClockStartMs(o, E), E);
+  assert.equal(core.shouldHideForPayouts(o, {...base, nowMs: E + 8 * D - H}), false);
+  assert.equal(core.shouldHideForPayouts(o, {...base, nowMs: E + 8 * D}), true);
+  assert.equal(core.payoutHideAtMs(o, E), E + 8 * D);
+  assert.equal(core.PAYOUT_HIDE_DAYS, 8);
+});
+
+test("A2 missing epoch hides nothing; a ready seller, a test seller and a non-active listing are never hidden", () => {
+  const E = Date.parse("2026-12-01T09:00:00Z");
+  const old = {status: "active", createdAt: ts(E - 400 * D)};
+  const now = E + 400 * D;
+  for (const bad of [null, undefined, 0, -1, NaN, "1764579600000", {}]) {
+    assert.equal(core.payoutClockStartMs(old, bad), null);
+    assert.equal(core.payoutHideAtMs(old, bad), null);
+    assert.equal(core.shouldHideForPayouts(old, {sellerReady: false, testSeller: false, clockEpochMs: bad, nowMs: now}), false, String(bad));
+  }
+  const ok = {sellerReady: false, testSeller: false, clockEpochMs: E, nowMs: now};
+  assert.equal(core.shouldHideForPayouts(old, ok), true);
+  assert.equal(core.shouldHideForPayouts(old, {...ok, sellerReady: true}), false);
+  assert.equal(core.shouldHideForPayouts(old, {...ok, sellerReady: undefined}), false, "unknown is not 'unready'");
+  assert.equal(core.shouldHideForPayouts(old, {...ok, testSeller: true}), false);
+  assert.equal(core.shouldHideForPayouts(old, {...ok, testSeller: undefined}), false);
+  for (const status of ["pending", "sold", "hidden", "expired", "removed", undefined]) {
+    assert.equal(core.shouldHideForPayouts({...old, status}, ok), false, String(status));
+  }
+  assert.equal(core.shouldHideForPayouts(null, ok), false);
+});
+
+test("A2 the clock epoch comes from config/listFirst.clockEpochMs; missing doc, field or a bad value is null", async () => {
+  assert.equal(await core.readClockEpochMs(fakeFirestore({}).db), null);
+  assert.equal(await core.readClockEpochMs(fakeFirestore({"config/listFirst": {}}).db), null);
+  assert.equal(await core.readClockEpochMs(fakeFirestore({"config/listFirst": {clockEpochMs: "soon"}}).db), null);
+  assert.equal(await core.readClockEpochMs(fakeFirestore({"config/listFirst": {clockEpochMs: 1764579600000}}).db), 1764579600000);
+  assert.equal(await core.readClockEpochMs({collection: () => { throw new Error("down"); }}), null);
+});
+
+test("A2 the sweep hides only overdue listings of unready real sellers, and nothing without the epoch", async () => {
+  const now = Date.now();
+  const seed = () => ({
+    "users/unready": {}, "users/ready": {stripeChargesEnabled: true}, "users/qa": {isTestAccount: true},
+    "listings/old": {sellerId: "unready", status: "active", title: "Old", createdAt: ts(now - 9 * D)},
+    "listings/fresh": {sellerId: "unready", status: "active", title: "Fresh", createdAt: ts(now - 7 * D - 23 * H)},
+    "listings/republished": {sellerId: "unready", status: "active", createdAt: ts(now - 20 * D), publishedAt: ts(now - 2 * D)},
+    "listings/readyOld": {sellerId: "ready", status: "active", createdAt: ts(now - 30 * D)},
+    "listings/qaOld": {sellerId: "qa", status: "active", createdAt: ts(now - 30 * D)},
+  });
+  const none = fakeFirestore(seed());
+  await withAdmin(none, () => LF.hideUnonboardedListings.run({}));
+  for (const id of ["old", "fresh", "republished", "readyOld", "qaOld"]) assert.equal(none.store.get("listings/" + id).status, "active", id);
+
+  sent.length = 0;
+  const f = fakeFirestore({...seed(), "config/listFirst": {clockEpochMs: now - 60 * D}});
+  await withAdmin(f, () => LF.hideUnonboardedListings.run({}), {unready: "u@example.com"});
+  const old = f.store.get("listings/old");
+  assert.deepEqual([old.status, old.hiddenReason, !!old.hiddenAt], ["hidden", "payouts_pending", true]);
+  for (const id of ["fresh", "republished", "readyOld", "qaOld"]) assert.equal(f.store.get("listings/" + id).status, "active", id);
+  const n = sent.filter((e) => e.recipientUid === "unready");
+  assert.equal(n.length, 1);
+  assert.ok(n[0].inApp && n[0].push, "in-app and push to the seller");
+  assert.equal(n[0].inApp.type, "listings_hidden");
+});
+
+// ── A3: reminder channels ──────────────────────────────────────────────────
+test("A3 channels: 1 and 4 push AND email; 2 and 3 push, email only when no push lands", async () => {
+  const T0 = Date.parse("2026-12-01T21:00:00Z");
+  const run = async (stage, push) => {
+    const log = {anchorMs: T0, count: stage - 1, sent: {}};
+    for (let n = 1; n < stage; n++) log.sent[n] = {atMs: T0 + pr.CADENCE_MS[n - 1]};
+    const f = fakeFirestore({"users/s1": {}, "payoutReminders/s1": log,
+      "listings/L1": {sellerId: "s1", status: "active", title: "Polo", createdAt: ts(T0)}});
+    const calls = {push: 0, email: []};
+    const deps = {db: f.db, sendPush: async () => { calls.push++; return push; },
+      sendEmail: async (o) => { calls.email.push(o); return {sent: true}; },
+      loadTemplate: () => Object.assign((ctx) => ctx, {subject: (ctx) => ctx.copy.emailSubject}),
+      authEmail: async () => "seller@example.com", logger: {info() {}, warn() {}}};
+    const r = await pr.runReminderForSeller("s1", {deps, nowMs: T0 + pr.CADENCE_MS[stage - 1] + 60000});
+    assert.equal(r.stage, stage);
+    return {r, calls};
+  };
+  for (const stage of [1, 4]) {
+    const a = await run(stage, {sent: 1});
+    assert.deepEqual([a.r.channel, a.calls.push, a.calls.email.length], ["push+email", 1, 1], "stage " + stage);
+    assert.equal(a.calls.email[0].idempotencyKey, `payout-reminder-s1-${stage}`);
+    assert.equal(a.calls.email[0].category, "payoutReminders");
+    const b = await run(stage, {sent: 0, skipped: "no-tokens"});
+    assert.deepEqual([b.r.channel, b.calls.email.length], ["email", 1]);
+  }
+  for (const stage of [2, 3]) {
+    const a = await run(stage, {sent: 1});
+    assert.deepEqual([a.r.channel, a.calls.email.length], ["push", 0], "stage " + stage);
+    const b = await run(stage, {sent: 0, skipped: "no-tokens"});
+    assert.deepEqual([b.r.channel, b.calls.email.length], ["email", 1], "stage " + stage);
+  }
+  assert.deepEqual(pr.BOTH_CHANNEL_STAGES, [1, 4]);
+});
+
+test("A3 push quiet hours still defer every stage with no email; a ready seller gets nothing", async () => {
+  const T0 = Date.parse("2026-12-01T21:00:00Z");
+  const f = fakeFirestore({"users/s1": {}, "listings/L1": {sellerId: "s1", status: "active", title: "Polo", createdAt: ts(T0)}});
+  let emails = 0;
+  const deps = {db: f.db, sendPush: async () => ({sent: 0, skipped: "quiet-hours"}), sendEmail: async () => { emails++; return {sent: true}; },
+    loadTemplate: () => Object.assign(() => ({}), {subject: () => "s"}), authEmail: async () => "a@b.co", logger: {info() {}, warn() {}}};
+  const r = await pr.runReminderForSeller("s1", {deps, nowMs: T0 + 1000});
+  assert.deepEqual([r.sent, r.reason, emails], [false, "quiet-hours-push", 0]);
+  f.store.set("users/s1", {stripeChargesEnabled: true});
+  assert.equal((await pr.runReminderForSeller("s1", {deps, nowMs: T0 + 2000})).reason, "charges-enabled");
+});
+
+test("A3 the hide date is left out when there is no clock, and for a listing that is not live", async () => {
+  const T0 = Date.parse("2026-12-01T21:00:00Z");
+  const run = async (seed) => {
+    const f = fakeFirestore({"users/s1": {}, ...seed});
+    const calls = [];
+    const deps = {db: f.db, sendPush: async (u, p) => { calls.push(p); return {sent: 1}; }, sendEmail: async (o) => { calls.push(o); return {sent: true}; },
+      loadTemplate: () => Object.assign((ctx) => ctx, {subject: (ctx) => ctx.copy.title}), authEmail: async () => "a@b.co", logger: {info() {}, warn() {}}};
+    await pr.runReminderForSeller("s1", {deps, nowMs: T0 + 1000});
+    return calls;
+  };
+  const noClock = await run({"listings/L1": {sellerId: "s1", status: "active", title: "Polo", createdAt: ts(T0)}});
+  assert.equal(noClock[0].title, "Your Polo is live");
+  assert.equal(noClock[1].react.copy.hideLine, "");
+  const legacy = await run({"config/listFirst": {clockEpochMs: T0 - D},
+    "listings/L1": {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_payouts", title: "Polo", createdAt: ts(T0)}});
+  assert.equal(legacy[0].title, "Your Polo is almost live", "a hidden listing is never called live");
+  // a live listing is named ahead of an older hidden one
+  const mixed = await run({"config/listFirst": {clockEpochMs: T0 - D},
+    "listings/L1": {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_payouts", title: "Old Wedge", createdAt: ts(T0 + 500)},
+    "listings/L2": {sellerId: "s1", status: "active", title: "Polo", createdAt: ts(T0)}});
+  assert.equal(mixed[0].title, "Your Polo is live");
+});
+
+// ── A4: buyer waiting ──────────────────────────────────────────────────────
+const waitingSeed = (o = {}) => ({"users/seller": {stripeAccountId: "acct_1", stripeChargesEnabled: false},
+  "listings/L1": {sellerId: "seller", status: "active", title: "Scotty Cameron Newport 2", photos: ["https://x/p.jpg"], ...o}});
+
+test("A4 the refusal: 409, the contract's message and code, classified as before", async () => {
+  const f = fakeFirestore(waitingSeed());
+  const res = mkRes();
+  sent.length = 0;
+  await withAdmin(f, () => core.refuseSellerNotReady(res, {listingId: "L1", buyerId: "buyer1"}, {emailFor}), {seller: "seller@example.com"});
+  assert.equal(res.statusCode, 409);
+  assert.deepEqual(res.body, {error: "This seller is finishing payout setup, so this can't be bought yet. We've told them a buyer is waiting.",
+    code: "seller_not_ready"});
+  assert.equal(reasonOf(res.body, 409), "seller_cannot_take_payment");
+  assert.equal(reasonOf({error: res.body.error}, 409), "seller_cannot_take_payment", "by message too");
+  assert.equal(reasonOf({error: "This seller hasn't finished setting up payouts yet."}, 409), "seller_cannot_take_payment", "old message");
+  assert.equal(reasonOf({code: "no_ship_from", error: "x"}, 409), "no_ship_from");
+});
+
+test("A4 a signed-in buyer's interest is recorded and the seller gets in-app, push AND email at once", async () => {
+  const f = fakeFirestore(waitingSeed());
+  sent.length = 0;
+  await withAdmin(f, () => core.refuseSellerNotReady(mkRes(), {listingId: "L1", buyerId: "buyer1"}, {emailFor}), {seller: "seller@example.com"});
+  const i = f.store.get("listingInterest/L1_buyer1");
+  assert.deepEqual([i.listingId, i.sellerId, i.buyerId, i.notifiedAt], ["L1", "seller", "buyer1", null]);
+  assert.equal(f.store.get("listings/L1").interestCount, 1);
+  assert.equal(sent.length, 1);
+  const n = sent[0];
+  assert.equal(n.recipientUid, "seller");
+  assert.equal(n.dedupeKey, "interest:L1", "6h per listing");
+  assert.equal(n.inApp.title, "Someone wants your Scotty Cameron Newport 2");
+  assert.equal(n.push.payload.deepLink, "teebox://payouts");
+  assert.deepEqual([n.email.to, n.email.template], ["seller@example.com", "SellerBuyerInterest"]);
+  assert.match(n.email.ctx.setupUrl, /^https:\/\/teeboxmarket\.com\/\?payouts=setup$/);
+  // the same buyer again: nothing new recorded, no second nudge
+  await withAdmin(f, () => core.refuseSellerNotReady(mkRes(), {listingId: "L1", buyerId: "buyer1"}, {emailFor}), {seller: "seller@example.com"});
+  assert.equal(sent.length, 1);
+  assert.equal(f.store.get("listings/L1").interestCount, 1);
+});
+
+test("A4 a throwing nudge, a failing database or a missing listing still returns the same 409", async () => {
+  const want = {error: core.SELLER_NOT_READY_MSG, code: core.SELLER_NOT_READY_CODE};
+  boom = true;
+  try {
+    const f = fakeFirestore(waitingSeed());
+    const res = mkRes();
+    await withAdmin(f, () => core.refuseSellerNotReady(res, {listingId: "L1", buyerId: "buyer1"}, {emailFor}), {seller: "s@example.com"});
+    assert.deepEqual([res.statusCode, res.body], [409, want]);
+  } finally { boom = false; }
+  const res2 = mkRes();
+  await core.refuseSellerNotReady(res2, {listingId: "L1", buyerId: "b"}, {db: {collection: () => { throw new Error("db down"); }}});
+  assert.deepEqual([res2.statusCode, res2.body], [409, want]);
+  const res3 = mkRes();
+  await core.refuseSellerNotReady(res3, {listingId: "L1", buyerId: "b"}, {buyerWaiting: async () => { throw new Error("x"); }});
+  assert.deepEqual([res3.statusCode, res3.body], [409, want]);
+  const res4 = mkRes();
+  await withAdmin(fakeFirestore({}), () => core.refuseSellerNotReady(res4, {listingId: "gone", buyerId: "b"}));
+  assert.deepEqual([res4.statusCode, res4.body], [409, want]);
+  assert.deepEqual(await core.buyerWaiting({listingId: "L1", buyerId: "b"}, {db: null, lookupUser: () => { throw new Error("x"); }}).then((r) => r.ok), false);
+});
+
+test("A4 guests leave no interest record; own listing, a ready seller and a listing off sale do nothing", async () => {
+  sent.length = 0;
+  const f = fakeFirestore(waitingSeed());
+  await withAdmin(f, () => core.refuseSellerNotReady(mkRes(), {listingId: "L1", buyerId: null}, {emailFor}), {seller: "s@example.com"});
+  assert.deepEqual(f.list("listingInterest"), []);
+  assert.equal(sent.length, 1, "the seller is still told");
+  sent.length = 0;
+  const cases = [
+    [waitingSeed(), "seller", "own-listing"],
+    [{...waitingSeed(), "users/seller": {stripeChargesEnabled: true}}, "b", "seller-ready"],
+    [waitingSeed({status: "pending"}), "b", "status:pending"],
+  ];
+  for (const [seed, buyerId, reason] of cases) {
+    const g = fakeFirestore(seed);
+    const r = await withAdmin(g, () => core.buyerWaiting({listingId: "L1", buyerId}, {emailFor}));
+    assert.deepEqual([r.ok, r.reason], [false, reason]);
+    assert.deepEqual(g.list("listingInterest"), []);
+  }
+  assert.equal(sent.length, 0);
+});
+
+test("A4 caps: 3 seller nudges per 24h across listings; interest is still recorded", async () => {
+  sent.length = 0;
+  const seed = {"users/seller": {}};
+  for (let i = 1; i <= 5; i++) seed["listings/L" + i] = {sellerId: "seller", status: "active", title: "Item " + i};
+  const f = fakeFirestore(seed);
+  await withAdmin(f, async () => {
+    for (let i = 1; i <= 5; i++) await core.buyerWaiting({listingId: "L" + i, buyerId: "buyer" + i}, {emailFor});
+  });
+  assert.equal(sent.length, core.SELLER_NUDGE_CAP_PER_DAY);
+  assert.equal(f.list("listingInterest").length, 5);
+});
+
+test("A4 notifySellerInterest uses the same code and keeps its answers", async () => {
+  sent.length = 0;
+  const f = fakeFirestore(waitingSeed());
+  const call = () => withAdmin(f, () => LF.notifySellerInterest.run({auth: {uid: "buyer1"}, data: {listingId: "L1"}}), {seller: "s@example.com"});
+  assert.deepEqual(await call(), {ok: true, interestCount: 1, sellerNudged: true});
+  assert.deepEqual(await call(), {ok: true, duplicate: true, interestCount: 1});
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].push && sent[0].inApp && "email" in sent[0]);
+  const s = src("listFirst.js");
+  assert.match(s, /recordInterestAndNudge\(\{listing, buyerId, seller\}\)/);
+  assert.doesNotMatch(s, /collection\("listingInterest"\)\.doc\(/, "the record lives in one place (listFirstCore)");
+});
+
+test("A4 no PaymentIntent for an unready seller: both refusals return before Stripe is asked for one", () => {
+  const s = src("index.js");
+  const start = s.indexOf("exports.createPaymentIntent = onRequest(");
+  const create = s.indexOf("stripeClient.paymentIntents.create(", start);
+  assert.ok(start > 0 && create > start);
+  const body = s.slice(start, create);
+  // guest price check
+  assert.match(body, /if \(!sd\.stripeAccountId \|\| !sd\.stripeChargesEnabled\) \{[^}]*return require\("\.\/lib\/listFirstCore"\)\.refuseSellerNotReady\(res, \{listingId, buyerId: null\}\);\s*\}/);
+  // main path: fresh read of users/{seller}, rollback, alert, then the refusal
+  assert.match(body, /const sellerSnap = await db\.collection\("users"\)\s*\.doc\(reservation\.sellerId\)\s*\.get\(\);/);
+  assert.match(body, /const stripeChargesEnabled = !!sellerData\.stripeChargesEnabled;/);
+  const gate = body.indexOf("if (!stripeAccountId || !stripeChargesEnabled) {");
+  assert.ok(gate > 0);
+  const block = body.slice(gate, body.indexOf("\n      }\n", gate));
+  assert.ok(block.indexOf("await rollbackReservation();") > 0);
+  assert.ok(block.indexOf("await opsAlert(\"warn\",") > block.indexOf("await rollbackReservation();"));
+  assert.match(block, /return require\("\.\/lib\/listFirstCore"\)\.refuseSellerNotReady\(res,\s*\{listingId, buyerId: isGuest \? null : buyerId\}\);\s*$/);
+  // exactly one place creates a PaymentIntent in this function, and it is after the gate
+  const fnEnd = s.indexOf("\nexports.", start + 10);
+  assert.equal(s.slice(start, fnEnd).split("paymentIntents.create(").length - 1, 1);
+  assert.doesNotMatch(s, /hasn't finished setting up payouts yet/);
+  // the pure rule agrees
+  assert.equal(unbuyableReason({cat: "apparel"}, {stripeChargesEnabled: false}), "seller_not_ready");
+  assert.equal(unbuyableReason({cat: "apparel"}, null), "seller_not_ready");
+  assert.equal(unbuyableReason({cat: "apparel"}, {stripeChargesEnabled: "true"}), "seller_not_ready");
+  assert.equal(unbuyableReason({cat: "apparel"}, {stripeChargesEnabled: true}), null);
+});
+
+// ── A5: offers ─────────────────────────────────────────────────────────────
+test("A5 an offer accepted by an unready seller: buyer's interest recorded, seller nudged with the amount", async () => {
+  sent.length = 0;
+  const f = fakeFirestore(waitingSeed());
+  const go = () => withAdmin(f, () => core.buyerWaiting({listingId: "L1", buyerId: "buyer1", acceptedOffer: {id: "O1", amount: 1200}}, {emailFor}),
+      {seller: "seller@example.com"});
+  const r = await go();
+  assert.equal(r.ok, true);
+  assert.equal(f.store.get("listingInterest/L1_buyer1").notifiedAt, null, "the ready-notification will reach them");
+  const n = sent[0];
+  assert.equal(n.recipientUid, "seller");
+  assert.equal(n.inApp.title, "You accepted $1,200 for your Scotty Cameron Newport 2");
+  assert.equal(n.inApp.body, "Set up payouts so the buyer can pay.");
+  assert.deepEqual([n.push.payload.title, n.push.payload.body], [n.inApp.title, n.inApp.body]);
+  assert.equal(n.email.ctx.acceptedAmount, 1200);
+  assert.equal(n.dedupeKey, "offer-accepted-unready:O1");
+  // a buyer who had already tapped "notify me" still triggers the seller's offer nudge
+  const g = fakeFirestore({...waitingSeed(), "listingInterest/L1_buyer1": {listingId: "L1", sellerId: "seller", buyerId: "buyer1", notifiedAt: null}});
+  sent.length = 0;
+  await withAdmin(g, () => core.buyerWaiting({listingId: "L1", buyerId: "buyer1", acceptedOffer: {id: "O2", amount: 80}}, {emailFor}));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].inApp.title, "You accepted $80 for your Scotty Cameron Newport 2");
+});
+
+test("A5 the offer trigger reads the seller fresh, sends the waiting variant, and leaves ready sellers alone", () => {
+  const s = src("index.js");
+  const a = s.indexOf("exports.notifyOnOfferUpdated = onDocumentUpdated(");
+  const fn = s.slice(a, s.indexOf("\nexports.", a + 10));
+  assert.match(fn, /if \(after\.status === "accepted" && after\.sellerId\) \{/);
+  assert.match(fn, /sellerWaiting = !\(ss\.exists && ss\.data\(\)\.stripeChargesEnabled === true\);/);
+  assert.match(fn, /if \(sellerWaiting\) \{[\s\S]{0,200}buyerWaiting\(\{\s*listingId: after\.listingId, buyerId: after\.buyerId,\s*acceptedOffer: \{id: event\.params\.offerId, amount: Number\(after\.amount \|\| 0\)\}/);
+  assert.match(fn, /waiting: sellerWaiting,/);
+});
+
+const built = (n) => path.join(FN, "emails-build", "transactional", n + ".js");
+const haveBuild = ["OfferUpdated", "BuyerListingAvailable", "SellerBuyerInterest", "PayoutSetupReminder", "ListingLive", "SellerListingsHidden"]
+    .every((n) => fs.existsSync(built(n)) && fs.statSync(built(n)).mtimeMs >= fs.statSync(path.join(FN, "emails", "transactional", n + ".jsx")).mtimeMs);
+const text = async (name, ctx) => {
+  const {render} = require("@react-email/render");
+  const html = await render(require(built(name))(ctx));
+  return html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]+>/g, " ")
+      .replace(/&#x27;|&#39;|’/g, "'").replace(/&quot;|“|”/g, "\"").replace(/&amp;/g, "&").replace(/\s+/g, " ").replace(/ ([.,])/g, "$1");
+};
+const PAYOUT_PARAGRAPH = "Stripe will ask for your name, address, date of birth, the last 4 of your SSN and a bank account. " +
+  "It takes about 3 minutes. Buyers pay through TeeBox and Stripe sends the money to your bank. Nothing is charged to you.";
+
+test("A5/A7 rendered emails: waiting offer has no pay prompt; standard payout paragraph; no payment-hold claim",
+    {skip: !haveBuild && "run `npm run build:emails` first"}, async () => {
+      const Offer = require(built("OfferUpdated"));
+      const ctx = {buyer: {firstName: "Al"}, seller: {displayName: "Bo"}, listing: {id: "L1", title: "Putter"}, offer: {id: "O1", amount: 1200},
+        status: "accepted", waiting: true};
+      assert.equal(Offer.subject(ctx), "Offer accepted on Putter");
+      const w = await text("OfferUpdated", ctx);
+      assert.match(w, /Bo accepted your offer of \$\s?1,200\. They're finishing payout setup, so you can't pay yet\. We'll tell you the moment you can\./);
+      assert.doesNotMatch(w, /Pay now|Open offer|lock it in/);
+      assert.match(await text("OfferUpdated", {...ctx, seller: {}}), /The seller accepted your offer of/);
+      // a ready seller's accepted offer is what it was
+      assert.equal(Offer.subject({...ctx, waiting: false}), "Offer accepted: Putter");
+      assert.match(await text("OfferUpdated", {...ctx, waiting: false}), /Pay now to lock it in[\s\S]*Open offer/);
+      assert.match(await text("OfferUpdated", {...ctx, status: "declined", waiting: true}), /wasn't accepted/);
+
+      const buyer = await text("BuyerListingAvailable", {user: {uid: "u"}, listing: {id: "L1", title: "Putter", ask: 100}});
+      assert.match(buyer, /If an item never arrives or isn't as described, you can open a dispute within 7 days of delivery\./);
+      for (const f of fs.readdirSync(path.join(FN, "emails", "transactional"))) {
+        assert.doesNotMatch(src("emails/transactional/" + f), /held until|payment is held|until the item is delivered/i, f);
+      }
+
+      const Interest = require(built("SellerBuyerInterest"));
+      const sCtx = {user: {uid: "u"}, listing: {title: "Putter"}, interestCount: 1};
+      for (const c of [sCtx, {...sCtx, acceptedAmount: 1200}]) assert.ok((await text("SellerBuyerInterest", c)).includes(PAYOUT_PARAGRAPH));
+      assert.equal(Interest.subject({...sCtx, acceptedAmount: 1200}), "You accepted $1,200 for your Putter");
+      assert.equal(Interest.subject(sCtx), "Someone wants your Putter");
+      for (const stage of [1, 2, 3, 4]) {
+        const t = await text("PayoutSetupReminder", {user: {uid: "u"}, stage, copy: pr.copyFor(stage, {label: "Polo", date: "Dec 9"})});
+        assert.ok(t.includes(PAYOUT_PARAGRAPH), "stage " + stage);
+        assert.match(t, /Set up payouts/);
+        assert.match(t, /Dec 9/);
+        assert.doesNotMatch(t, /quick ID check|publishes automatically/);
+      }
+      const live = await text("ListingLive", {user: {uid: "u"}, listing: {id: "L1", title: "Putter"}, payoutsReady: false, hideDate: "Dec 9"});
+      assert.ok(live.includes(PAYOUT_PARAGRAPH));
+      assert.match(live, /If payouts aren't set up by Dec 9, we'll hide the listing until you finish\. It comes back on its own when you do\./);
+      const hidden = await text("SellerListingsHidden", {user: {uid: "u"}, listings: [{id: "a", title: "Putter"}], days: 8});
+      assert.ok(hidden.includes(PAYOUT_PARAGRAPH));
+      assert.match(hidden, /live on TeeBox for 8 days[\s\S]*it comes back on its own/);
+    });
+
+// ── A6: the public flag ────────────────────────────────────────────────────
+test("A6 mirrorChargesReady writes profiles/{uid}.chargesReady by merge and never throws", async () => {
+  const f = fakeFirestore({"profiles/u1": {displayName: "Al", tier: "pro"}});
+  assert.equal(await core.mirrorChargesReady("u1", true, f.db), true);
+  assert.deepEqual(f.store.get("profiles/u1"), {displayName: "Al", tier: "pro", chargesReady: true});
+  await core.mirrorChargesReady("u1", false, f.db);
+  assert.equal(f.store.get("profiles/u1").chargesReady, false);
+  await core.mirrorChargesReady("u1", "yes", f.db);
+  assert.equal(f.store.get("profiles/u1").chargesReady, false, "only a real true is ready");
+  await core.mirrorChargesReady("u2", true, f.db);
+  assert.deepEqual(f.store.get("profiles/u2"), {chargesReady: true});
+  f.fail(/profiles\/u1/);
+  assert.equal(await core.mirrorChargesReady("u1", true, f.db), false);
+  assert.equal(await core.mirrorChargesReady("", true, f.db), false);
+  assert.deepEqual(f.writes.filter((w) => !w.path.startsWith("profiles/")), [], "nothing but the profile is written");
+});
+
+test("A6 every path that learns the Stripe status keeps the public flag in step", () => {
+  const s = src("index.js");
+  const fnBody = (startMark) => { const a = s.indexOf(startMark); assert.ok(a > 0, startMark); return s.slice(a, s.indexOf("\n}", a)); };
+  const sync = fnBody("async function syncConnectAccountStatus(account) {");
+  assert.match(sync, /await userDoc\.ref\.update\(update\);[\s\S]{0,160}mirrorChargesReady\(userDoc\.id, update\.stripeChargesEnabled\);/);
+  const deauth = fnBody("async function handleAccountDeauthorized(event) {");
+  assert.match(deauth, /stripeChargesEnabled: false,[\s\S]{0,400}mirrorChargesReady\(usersSnap\.docs\[0\]\.id, false\);/);
+  const a = s.indexOf("exports.getStripeAccountStatus = onCall(");
+  const status = s.slice(a, s.indexOf("\nexports.", a + 10));
+  assert.match(status, /mirrorChargesReady\(uid, !!acct\.charges_enabled\);/);
+  assert.match(status, /if \(isOrphan\) \{[\s\S]{0,500}mirrorChargesReady\(uid, false\);/);
+  // account deletion: the anonymised public profile says not ready
+  assert.match(s, /await db\.doc\(`profiles\/\$\{uid\}`\)\.set\(\{\s*displayName: "Deleted user",[\s\S]{0,300}chargesReady: false,\s*\}, \{merge: true\}\);/);
+  // what those functions write to users/{uid} is what it was
+  assert.match(sync, /const update = \{\s*stripeChargesEnabled: !!account\.charges_enabled,\s*stripePayoutsEnabled: !!account\.payouts_enabled,\s*stripeDetailsSubmitted: !!account\.details_submitted,\s*stripeRequirementsCount: [^\n]+\n\s*stripeAccountUpdatedAt: admin\.firestore\.FieldValue\.serverTimestamp\(\),\s*\};/);
+});

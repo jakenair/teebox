@@ -21,7 +21,7 @@ function BuyerListingAvailable({user = {}, listing = {}, sellerName, appUrl}) {
         be purchased now. Grab it before someone else does.
       </P>
       <Button href={url}>View listing</Button>
-      <P muted>Every purchase is protected: your payment is held until the item is delivered.</P>
+      <P muted>If an item never arrives or isn't as described, you can open a dispute within 7 days of delivery.</P>
     </Base>
   );
 }

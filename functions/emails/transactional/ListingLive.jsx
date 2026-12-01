@@ -10,7 +10,7 @@ const {Base, Button, H1, P} = require("../layout/Base");
  * their item is now publicly browsable. Idempotent via
  * listings/{id}.listingLiveEmailedAt timestamp.
  */
-function ListingLive({user = {}, listing = {}, appUrl, payoutsReady = true, setupUrl, moreCount = 0}) {
+function ListingLive({user = {}, listing = {}, appUrl, payoutsReady = true, setupUrl, moreCount = 0, hideDate}) {
   const base = appUrl || "https://teeboxmarket.com";
   const title = listing.title || "your item";
   const ask = Number(listing.ask) || 0;
@@ -20,6 +20,8 @@ function ListingLive({user = {}, listing = {}, appUrl, payoutsReady = true, setu
   if (!payoutsReady) {
     // LIST-FIRST nudge (a): listing is live but the seller hasn't finished
     // Stripe, so buyers see "Seller is finishing setup" instead of Buy.
+    // 2026-11-30: hidden after the time limit, back on its own; `hideDate`
+    // ("Dec 9") names the day when the caller knows it.
     return (
       <Base
         preview={`Your listing "${title}" is live — set up payouts so buyers can purchase.`}
@@ -29,18 +31,23 @@ function ListingLive({user = {}, listing = {}, appUrl, payoutsReady = true, setu
         <H1>Your listing is live</H1>
         <P>
           <strong>{title}</strong>{price ? ` — ${price}` : ""} is now on TeeBox
-          and buyers can see it. One step left: set up payouts so they can
-          actually purchase it. About 3 minutes — name, address, bank, and a
-          quick ID check.
+          and buyers can see it. They can’t check out until you set up
+          payouts. Until then they see “Seller is finishing setup” where the
+          Buy button goes, and we’ll tell you when a buyer is waiting.
+        </P>
+        <P>
+          {hideDate
+            ? `If payouts aren't set up by ${hideDate}, we'll hide the listing until you finish.`
+            : "A listing without payout setup is hidden after 8 days."}
+          {" "}It comes back on its own when you do.
+        </P>
+        <P>
+          Stripe will ask for your name, address, date of birth, the last 4 of
+          your SSN and a bank account. It takes about 3 minutes. Buyers pay
+          through TeeBox and Stripe sends the money to your bank. Nothing is
+          charged to you.
         </P>
         <Button href={setup}>Set up payouts</Button>
-        <P muted>
-          Until then your listing shows “Seller is finishing setup” instead of
-          Buy Now, and we’ll tell you when a buyer asks to be notified.
-          {/* The "paused after 7 days" line was removed 2026-11-09: the
-              hideUnonboardedListings sweep is paused (founder, 2026-11-03).
-              Put it back only if that schedule is resumed. */}
-        </P>
         <P muted><a href={listingUrl}>View your listing</a></P>
       </Base>
     );

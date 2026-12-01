@@ -189,8 +189,9 @@ function buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paym
     condition: value.condition, desc: value.desc, badge: "new",
     specCategory: value.specCategory, specs: value.specs,
     photos: [], sellerId: uid,
-    // r422: an unready seller's listing saves hidden/awaiting_payouts.
-    ...(paymentReady ? {status: "active"} : {status: "hidden", hiddenReason: "awaiting_payouts"}),
+    // 2026-11-30: live at once, payment-ready or not (`paymentReady` no
+    // longer changes the document). Buy stays off until payouts are set up.
+    status: "active",
     createdAt: FieldValue.serverTimestamp(),
     expiresAt: Timestamp.fromMillis(now + EXPIRY_DAYS * 24 * 60 * 60 * 1000),
     quantity: value.quantity, quantitySold: 0,
@@ -218,6 +219,8 @@ function rulesCreateCheck(d, {allowServerSource = true, listingId = null} = {}) 
   const keys = Object.keys(d || {});
   for (const k of CREATE_REQUIRED) if (!keys.includes(k)) f.push("missing:" + k);
   for (const k of keys) if (!CREATE_WHITELIST.includes(k)) f.push("not-allowed:" + k);
+  // awaiting_payouts: no longer built here (2026-11-30); the rules still
+  // accept it from older app builds.
   if (!((d.status === "active" && !("hiddenReason" in d)) ||
       (d.status === "hidden" && d.hiddenReason === "awaiting_payouts"))) f.push("status");
   if ("source" in d && !(d.source === "bingo" || (allowServerSource && SERVER_SOURCES.includes(d.source)))) f.push("source");

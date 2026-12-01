@@ -74,8 +74,8 @@ async function assertSellerCanList({db, auth, uid}) {
   if (!consent.ok) {
     throw new ListingCreateError("failed-precondition", CONFIRM_MESSAGE);
   }
-  // r422 list-first: a seller Stripe hasn't enabled yet still lists, but the
-  // listing saves hidden/awaiting_payouts and publishes when charges enable.
+  // List-first: a seller Stripe hasn't enabled yet still lists. 2026-11-30:
+  // the listing is live at once; it can't be bought until charges enable.
   return {user, cap: bulkCapFor(user), paymentReady: user.stripeChargesEnabled === true};
 }
 
@@ -160,7 +160,8 @@ async function hideIfPhotoless({db, FieldValue, uid, listingId}) {
  * rules now that the real count is known. A listing that ends up short of
  * photos (uploads failed) is taken down (status "hidden", reason
  * "photos_missing") instead of staying live without them. `paymentReady`
- * (a retry of a create whose photos failed) puts such a listing back.
+ * (a retry of a create whose photos failed; either value, 2026-11-30) puts
+ * such a listing back on sale.
  * @return {Promise<{ok: boolean, photos: number, reason?: string}>}
  */
 async function attachListingPhotos({db, FieldValue, uid, listingId, urls, isPhotoUrl, paymentReady}) {
@@ -183,7 +184,7 @@ async function attachListingPhotos({db, FieldValue, uid, listingId, urls, isPhot
       return {ok: false, photos: photos.length, reason: "needs-a-photo"};
     }
     const back = paymentReady !== undefined && l.status === "hidden" && l.hiddenReason === "photos_missing" ?
-      (paymentReady ? {status: "active", hiddenReason: FieldValue.delete()} : {hiddenReason: "awaiting_payouts"}) : {};
+      {status: "active", hiddenReason: FieldValue.delete()} : {};
     tx.update(ref, {photos, ...back, updatedAt: FieldValue.serverTimestamp()});
     return {ok: true, photos: photos.length};
   });

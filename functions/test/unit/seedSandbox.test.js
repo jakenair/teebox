@@ -24,7 +24,9 @@ test("seeds every category with valid listings", () => {
   const Timestamp = {fromMillis: (m) => ({toMillis: () => m})};
   const ls = buildListings({FieldValue: {serverTimestamp: () => "ts"}, Timestamp, nowMs: 1e12});
   assert.deepEqual([...new Set(ls.map((l) => l.doc.specCategory))].sort(), Object.keys(schema.SPECS.categories).sort());
-  for (const st of ["active", "sold", "expired", "hidden"]) assert.ok(ls.some((l) => l.doc.status === st), st);
+  // 2026-11-30: a seller without payouts lists live, so the seed has no hidden/awaiting_payouts listing any more.
+  for (const st of ["active", "sold", "expired"]) assert.ok(ls.some((l) => l.doc.status === st), st);
+  assert.ok(!ls.some((l) => l.doc.hiddenReason === "awaiting_payouts"));
   for (const l of ls) {
     assert.match(l.id, /^[A-Za-z0-9]+$/);
     assert.equal(l.doc.sandboxSeed, true);

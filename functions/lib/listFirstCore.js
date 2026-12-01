@@ -29,14 +29,19 @@ const PAYOUT_SETUP_URL = `${APP_URL}/?payouts=setup`;
 // MUST match listingDailyCap() in firestore.rules.
 const LISTING_DAILY_CAP = 10;
 const RATE_WINDOW_MS = 24 * 60 * 60 * 1000;
-const HIDE_AFTER_DAYS = 7;
-// Day-one fairness: listings that already existed when list-first shipped get
-// a FULL 7-day clock starting at this epoch, not an overnight hide because
-// they happen to be older than 7 days. The sweep measures age from
-// max(createdAt, LIST_FIRST_EPOCH_MS). Set to the deploy day (America/Chicago
-// 04:00 = 09:00Z) — first possible hide of a pre-existing listing is 7 days
-// after this instant.
-const LIST_FIRST_EPOCH_MS = Date.parse("2026-10-20T09:00:00Z");
+// 2026-11-30 (founder): a listing is live before payouts. If payouts still
+// aren't set up 8 days after its clock start (one day after the day-7
+// reminder) it is hidden (payouts_pending) and comes back when the seller
+// finishes. Clock start = max(createdAt, publishedAt, clockEpochMs), where
+// clockEpochMs is config/listFirst.clockEpochMs (set by the founder at ship).
+// No clockEpochMs = nothing is hidden.
+const PAYOUT_HIDE_DAYS = 8;
+const CLOCK_CONFIG_DOC = "config/listFirst";
+// createPaymentIntent's answer for a seller who can't take payment yet. The
+// client keys on `code`.
+const SELLER_NOT_READY_CODE = "seller_not_ready";
+const SELLER_NOT_READY_MSG = "This seller is finishing payout setup, so this can't be bought yet. " +
+  "We've told them a buyer is waiting.";
 // Seller-level ceiling on "Someone wants your [item]" nudges (push+email+
 // in-app), on top of the per-listing 6h dedupe: at most this many per rolling
 // 24h however many listings/buyers are involved. Interest is still RECORDED
@@ -49,6 +54,8 @@ const HIDDEN_REASON = "payouts_pending";
 // isn't charges-enabled yet. Same status ("hidden") as the 7-day pause, so
 // every client build already in the App Store keeps it out of browse,
 // search, category and other people's storefronts; only the reason differs.
+// 2026-11-30: no longer written by the server (listings go live before
+// payouts), but older documents and older app builds still carry it.
 const AWAITING_REASON = "awaiting_payouts";
 
 // Lazy template loader — same tolerant pattern as securityEmailTriggers.
@@ -283,6 +290,24 @@ async function onSellerChargesReady(uid) {
   return out;
 }
 
+/**
+ * Keep the PUBLIC flag buyers read (profiles/{uid}.chargesReady) in step with
+ * users/{uid}.stripeChargesEnabled. Called by every path that learns the
+ * Stripe status (2026-11-30). Merge write; never throws, so it can't fail a
+ * webhook or a callable.
+ */
+async function mirrorChargesReady(uid, ready, db) {
+  if (!uid) return false;
+  try {
+    await (db || admin.firestore()).collection("profiles").doc(String(uid))
+        .set({chargesReady: ready === true}, {merge: true});
+    return true;
+  } catch (e) {
+    logger.warn(`profiles.chargesReady denorm failed for ${uid}`, e && e.message);
+    return false;
+  }
+}
+
 // Rolling-window counter shared by the nudge cap (same storage shape as
 // index.js checkRateLimit: users/{uid}/rateLimits/{key}.hits[]). Fail-open.
 async function rollingLimitAllowed(uid, key, max, windowMs) {
@@ -305,10 +330,181 @@ async function rollingLimitAllowed(uid, key, max, windowMs) {
   }
 }
 
-// Effective "live since" for the auto-hide clock (see LIST_FIRST_EPOCH_MS).
-function hideClockStartMs(listing) {
-  const c = listing && listing.createdAt && listing.createdAt.toMillis ? listing.createdAt.toMillis() : 0;
-  return Math.max(c, LIST_FIRST_EPOCH_MS);
+// ── Time limit (2026-11-30) ─────────────────────────────────────────────
+const tsMs = (v) => (v && typeof v.toMillis === "function" ? Number(v.toMillis()) || 0 : 0);
+const validEpoch = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/** Clock start for the payout time limit, or null without a clock epoch. Pure. */
+function payoutClockStartMs(listing, clockEpochMs) {
+  if (!validEpoch(clockEpochMs)) return null;
+  return Math.max(tsMs(listing && listing.createdAt), tsMs(listing && listing.publishedAt), clockEpochMs);
+}
+
+/** When the listing is hidden if payouts still aren't set up, or null. Pure. */
+function payoutHideAtMs(listing, clockEpochMs) {
+  const start = payoutClockStartMs(listing, clockEpochMs);
+  return start == null ? null : start + PAYOUT_HIDE_DAYS * 86400000;
+}
+
+/**
+ * Should the sweep hide this listing now? Only a live listing of a real
+ * seller who can't take payment, 8 full days after its clock start. Pure.
+ * @param {object} listing
+ * @param {{sellerReady:boolean, testSeller:boolean, clockEpochMs:*, nowMs:number}} o
+ * @return {boolean}
+ */
+function shouldHideForPayouts(listing, {sellerReady, testSeller, clockEpochMs, nowMs}) {
+  if (!listing || listing.status !== "active") return false;
+  if (sellerReady !== false || testSeller !== false) return false;
+  const at = payoutHideAtMs(listing, clockEpochMs);
+  return at != null && Number(nowMs) >= at;
+}
+
+/** config/listFirst.clockEpochMs, or null when the doc or field is missing or bad. Never throws. */
+async function readClockEpochMs(db) {
+  try {
+    const [c, id] = CLOCK_CONFIG_DOC.split("/");
+    const snap = await (db || admin.firestore()).collection(c).doc(id).get();
+    const v = snap.exists ? (snap.data() || {}).clockEpochMs : null;
+    return validEpoch(v) ? v : null;
+  } catch (e) {
+    logger.warn("[listFirst] clock epoch read failed", e && e.message);
+    return null;
+  }
+}
+
+// ── Buyer waiting (2026-11-30) ──────────────────────────────────────────
+const usd = (n) => `$${Number(n || 0).toLocaleString("en-US")}`;
+
+/**
+ * Record that this buyer is waiting on this listing (so onSellerChargesReady
+ * tells them) and nudge the seller by in-app + push + email, all three at
+ * once. One code path for the "notify me" tap (notifySellerInterest), a
+ * refused checkout (createPaymentIntent) and an offer accepted before
+ * payouts. Caller has checked the seller is not charges-enabled.
+ *
+ * Nudge caps (interest itself is always recorded):
+ *   - the same buyer again: no nudge
+ *   - per listing: notify() dedupeKey, 1 fan-out per 6h
+ *   - per seller: SELLER_NUDGE_CAP_PER_DAY per rolling 24h across all listings
+ * `acceptedOffer` ({id, amount}) is the seller's own action: one nudge per
+ * offer, outside those caps. `buyerId` null (guest) records nothing.
+ * @return {Promise<{created:boolean, duplicate:boolean, interestCount:number, sellerNudged:boolean}>}
+ */
+async function recordInterestAndNudge({listing, buyerId, seller, acceptedOffer}, deps = {}) {
+  const db = deps.db || admin.firestore();
+  const send = deps.notify || notify;
+  const mail = deps.emailFor || emailFor;
+  const listingId = listing.id;
+  const listingRef = db.collection("listings").doc(listingId);
+  let created = false;
+  if (buyerId) {
+    const ref = db.collection("listingInterest").doc(`${listingId}_${buyerId}`);
+    created = await db.runTransaction(async (tx) => {
+      const s = await tx.get(ref);
+      if (s.exists) return false;
+      tx.set(ref, {
+        listingId, sellerId: listing.sellerId, buyerId,
+        listingTitle: String(listing.title || "").slice(0, 120),
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        notifiedAt: null,
+      });
+      tx.set(listingRef, {interestCount: admin.firestore.FieldValue.increment(1)}, {merge: true});
+      return true;
+    });
+  }
+  const interestCount = Number(listing.interestCount || 0) + (created ? 1 : 0);
+  const out = {created, duplicate: !!buyerId && !created, interestCount, sellerNudged: false};
+  if (!acceptedOffer) {
+    if (out.duplicate) return out;
+    if (!(await rollingLimitAllowed(listing.sellerId, "interestNudge",
+        SELLER_NUDGE_CAP_PER_DAY, RATE_WINDOW_MS))) {
+      logger.info(`[listFirst] seller nudge cap hit for ${listing.sellerId}; interest recorded only`);
+      return out;
+    }
+  }
+  const title = String(listing.title || "your item").slice(0, 60);
+  const others = interestCount > 1 ? ` (${interestCount} buyers waiting)` : "";
+  const head = acceptedOffer ? `You accepted ${usd(acceptedOffer.amount)} for your ${title}` : `Someone wants your ${title}`;
+  const nudge = await send({
+    recipientUid: listing.sellerId,
+    // One seller nudge per listing per 6h, however many buyers tap.
+    dedupeKey: acceptedOffer ? `offer-accepted-unready:${acceptedOffer.id}` : `interest:${listingId}`,
+    inApp: {
+      type: "buyer_interest",
+      title: head,
+      body: acceptedOffer ? "Set up payouts so the buyer can pay." :
+        `Finish payout setup to sell it${others}. About 3 minutes.`,
+      listingId,
+    },
+    push: {
+      payload: {
+        title: head,
+        body: acceptedOffer ? "Set up payouts so the buyer can pay." :
+          `Finish payout setup to sell it${others} — about 3 minutes.`,
+        deepLink: "teebox://payouts",
+        imageUrl: (listing.photos && listing.photos[0]) || "",
+        kind: "buyer-interest",
+        data: {listingId, kind: "buyer-interest"},
+      },
+      // Buyer-demand signal → same bucket as offers (default ON).
+      category: "offers",
+      opts: {threadId: `listing-${listingId}`},
+    },
+    // Always sent with the push, never as a fallback for it.
+    email: mail({
+      templateName: "SellerBuyerInterest",
+      to: seller.email, uid: listing.sellerId,
+      ctx: {user: seller, listing, interestCount, appUrl: APP_URL, setupUrl: PAYOUT_SETUP_URL,
+        ...(acceptedOffer ? {acceptedAmount: Number(acceptedOffer.amount) || 0} : {})},
+    }),
+  });
+  out.sellerNudged = !(nudge && nudge.skipped);
+  return out;
+}
+
+// "Notify me" taps and refused checkouts: 20/hour/buyer so one account can't
+// ring every seller's phone.
+const interestTapAllowed = (uid) => rollingLimitAllowed(uid, "interestTap", 20, 60 * 60 * 1000);
+
+/**
+ * A buyer reached checkout on a listing whose seller can't take payment:
+ * record their interest (signed-in buyers) and nudge the seller. Re-reads the
+ * listing and the seller, and does nothing if the seller is ready after all.
+ * NEVER throws: the refusal it accompanies must not change.
+ * @param {{listingId:string, buyerId:?string, acceptedOffer:?object}} a buyerId null = guest
+ */
+async function buyerWaiting({listingId, buyerId, acceptedOffer}, deps = {}) {
+  try {
+    const db = deps.db || admin.firestore();
+    const snap = await db.collection("listings").doc(String(listingId)).get();
+    if (!snap.exists) return {ok: false, reason: "listing-gone"};
+    const listing = {id: snap.id, ...snap.data()};
+    if (!listing.sellerId || listing.sellerId === buyerId) return {ok: false, reason: "own-listing"};
+    if (listing.status !== "active") return {ok: false, reason: `status:${listing.status}`};
+    const seller = await (deps.lookupUser || lookupUser)(listing.sellerId);
+    if (seller.stripeChargesEnabled === true) return {ok: false, reason: "seller-ready"};
+    if (!acceptedOffer && buyerId && !(await interestTapAllowed(buyerId))) return {ok: false, reason: "buyer-rate-limit"};
+    const r = await recordInterestAndNudge({listing, buyerId: buyerId || null, seller, acceptedOffer}, deps);
+    logger.info(`[listFirst] buyer waiting on ${listingId} (buyer ${buyerId || "guest"}, n=${r.interestCount}, nudged=${r.sellerNudged})`);
+    return {ok: true, ...r};
+  } catch (e) {
+    try { logger.warn(`[listFirst] buyerWaiting failed for ${listingId}`, e && e.message); } catch (_e) { /* never throws */ }
+    return {ok: false, reason: "error"};
+  }
+}
+
+/**
+ * createPaymentIntent's answer for a seller who can't take payment: tell the
+ * seller a buyer is waiting, then 409 with the code the client keys on. The
+ * answer is the same whatever happens to the nudge. The caller has already
+ * rolled back the reservation; no PaymentIntent exists.
+ */
+async function refuseSellerNotReady(res, {listingId, buyerId}, deps = {}) {
+  try {
+    await (deps.buyerWaiting || buyerWaiting)({listingId, buyerId: buyerId || null}, deps);
+  } catch (_e) { /* the refusal never depends on the nudge */ }
+  return res.status(409).json({error: SELLER_NOT_READY_MSG, code: SELLER_NOT_READY_CODE});
 }
 
 /** Does this new listing use up the Sell form's daily limit? Pure. */
@@ -319,8 +515,12 @@ function countsTowardFormLimit(l) {
 module.exports = {
   countsTowardFormLimit,
   APP_URL, PAYOUT_SETUP_URL,
-  LISTING_DAILY_CAP, RATE_WINDOW_MS, HIDE_AFTER_DAYS, LIST_FIRST_EPOCH_MS,
-  SELLER_NUDGE_CAP_PER_DAY, rollingLimitAllowed, hideClockStartMs,
+  LISTING_DAILY_CAP, RATE_WINDOW_MS, PAYOUT_HIDE_DAYS, CLOCK_CONFIG_DOC,
+  SELLER_NOT_READY_CODE, SELLER_NOT_READY_MSG,
+  SELLER_NUDGE_CAP_PER_DAY, rollingLimitAllowed,
+  payoutClockStartMs, payoutHideAtMs, shouldHideForPayouts, readClockEpochMs,
+  recordInterestAndNudge, interestTapAllowed, buyerWaiting, refuseSellerNotReady,
+  mirrorChargesReady,
   HIDDEN_STATUS, HIDDEN_REASON, AWAITING_REASON,
   emailFor, lookupUser, onSellerChargesReady,
 };

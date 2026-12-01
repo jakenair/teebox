@@ -10,8 +10,9 @@
 //                            — tap to get notified": records interest and
 //                            nudges the seller (push + email + in-app).
 //   hideUnonboardedListings  scheduled daily — hides (not deletes) listings
-//                            older than 7 days whose seller still isn't
-//                            charges-ready, emails "Finish setup to relist";
+//                            whose seller still isn't charges-ready 8 days
+//                            after the listing's clock start (2026-11-30),
+//                            emails "Finish setup to relist";
 //                            ALSO the self-heal pass that relists + notifies
 //                            buyers for sellers who became ready since the
 //                            last run (no onUpdate trigger — the #34 rule).
@@ -24,9 +25,10 @@ const admin = require("firebase-admin");
 const {notify} = require("./lib/notify");
 const {RESEND_API_KEY, UNSUBSCRIBE_SECRET} = require("./lib/email");
 const {
-  APP_URL, PAYOUT_SETUP_URL, RATE_WINDOW_MS, HIDE_AFTER_DAYS,
-  HIDDEN_STATUS, HIDDEN_REASON, AWAITING_REASON, SELLER_NUDGE_CAP_PER_DAY,
-  emailFor, lookupUser, onSellerChargesReady, rollingLimitAllowed, hideClockStartMs,
+  APP_URL, PAYOUT_SETUP_URL, RATE_WINDOW_MS, PAYOUT_HIDE_DAYS,
+  HIDDEN_STATUS, HIDDEN_REASON, AWAITING_REASON,
+  emailFor, lookupUser, onSellerChargesReady, interestTapAllowed, recordInterestAndNudge,
+  shouldHideForPayouts, readClockEpochMs,
   countsTowardFormLimit,
 } = require("./lib/listFirstCore");
 
@@ -83,45 +85,50 @@ exports.countListingCreate = onDocumentCreated(
       } catch (e) {
         logger.error(`countListingCreate failed for ${uid}`, e);
       }
-      // r422 "list now, publish after payouts": current web clients save a
-      // not-yet-payment-ready seller's listing as hidden/awaiting_payouts
-      // themselves. Older builds (every iOS app already in the App Store)
-      // still write status "active", and the create rule lets them (see
-      // legacyUnreadyActiveCreate in firestore.rules) so listing doesn't break
-      // for those sellers. Demote those here, seconds after create. Buy was
-      // never possible meanwhile: createPaymentIntent 409s for an unready
-      // seller. onCreate only; no onUpdate trigger (#34).
-      if (String(d.status || "active") !== "active") return;
+      // 2026-11-30 (founder): a listing is live before payouts are set up.
+      // A seller who can't take payment yet keeps an "active" create as is
+      // (Buy was never possible: createPaymentIntent 409s for an unready
+      // seller). Older app builds and API clients still save such a listing
+      // as hidden/awaiting_payouts; publish those here, seconds after create.
+      // A seller who CAN take payment is unchanged: a club or bag without a
+      // ship-from address is held. onCreate only; no onUpdate trigger (#34).
+      const status = String(d.status || "active");
+      const awaiting = status === HIDDEN_STATUS && d.hiddenReason === AWAITING_REASON;
+      if (status !== "active" && !awaiting) return;
       try {
         const us = await db.collection("users").doc(uid).get();
-        if (us.exists && us.data().stripeChargesEnabled === true) {
+        const ready = us.exists && us.data().stripeChargesEnabled === true;
+        if (ready) {
+          // An awaiting_payouts create by a ready seller is left to
+          // onSellerChargesReady (payoutSetupReminders sweep), as before.
+          if (status !== "active") return;
           // Ready to take payment, but a club or bag still needs an address.
           if (await require("./lib/shipFromHold").holdIfNeeded(db, admin.firestore.FieldValue, event.data.ref, us.data())) {
             logger.info(`[listFirst] held for ship-from ${event.params.listingId} (seller ${uid})`);
           }
           return;
         }
+        if (!awaiting) return; // already live
         const lref = event.data.ref;
-        const demoted = await db.runTransaction(async (tx) => {
+        const promoted = await db.runTransaction(async (tx) => {
           const cur = await tx.get(lref);
-          if (!cur.exists || (cur.data() || {}).status !== "active") return false;
+          const l = cur.exists ? (cur.data() || {}) : null;
+          // Only a listing still in exactly that state: one that was taken
+          // down, held for photos or moderated meanwhile stays where it is.
+          if (!l || l.status !== HIDDEN_STATUS || l.hiddenReason !== AWAITING_REASON) return false;
           tx.update(lref, {
-            status: HIDDEN_STATUS,
-            hiddenReason: AWAITING_REASON,
-            awaitingSince: admin.firestore.FieldValue.serverTimestamp(),
+            status: "active",
+            hiddenReason: admin.firestore.FieldValue.delete(),
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
           return true;
         });
-        if (demoted) logger.info(`[listFirst] legacy active create → awaiting_payouts ${event.params.listingId} (seller ${uid})`);
+        if (promoted) logger.info(`[listFirst] awaiting_payouts create → active ${event.params.listingId} (seller ${uid})`);
       } catch (e) {
-        logger.error(`[listFirst] awaiting demotion failed ${event.params.listingId}`, e);
+        logger.error(`[listFirst] live-before-payouts promotion failed ${event.params.listingId}`, e);
       }
     },
 );
-
-// Interest tap: 20/hour/buyer so one account can't ring every seller's phone.
-const interestTapAllowed = (uid) => rollingLimitAllowed(uid, "interestTap", 20, 60 * 60 * 1000);
 
 // ── notifySellerInterest ───────────────────────────────────────────────
 // data: {listingId}
@@ -155,65 +162,13 @@ exports.notifySellerInterest = onCall(
         throw new HttpsError("resource-exhausted", "Too many requests — try again later.");
       }
 
-      const ref = db.collection("listingInterest").doc(`${listingId}_${buyerId}`);
-      const created = await db.runTransaction(async (tx) => {
-        const s = await tx.get(ref);
-        if (s.exists) return false;
-        tx.set(ref, {
-          listingId, sellerId: listing.sellerId, buyerId,
-          listingTitle: String(listing.title || "").slice(0, 120),
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          notifiedAt: null,
-        });
-        tx.set(lSnap.ref, {interestCount: admin.firestore.FieldValue.increment(1)}, {merge: true});
-        return true;
-      });
-      const interestCount = Number(listing.interestCount || 0) + (created ? 1 : 0);
-      if (!created) return {ok: true, duplicate: true, interestCount};
-
-      const title = String(listing.title || "your item").slice(0, 60);
-      const others = interestCount > 1 ? ` (${interestCount} buyers waiting)` : "";
-      // Nudge caps (interest itself is already recorded above):
-      //   • one buyer re-tapping → `duplicate` return above, no nudge at all
-      //   • per listing: notify() dedupeKey → 1 fan-out per 6h
-      //   • per seller: SELLER_NUDGE_CAP_PER_DAY per rolling 24h across all listings
-      if (!(await rollingLimitAllowed(listing.sellerId, "interestNudge",
-          SELLER_NUDGE_CAP_PER_DAY, RATE_WINDOW_MS))) {
-        logger.info(`[listFirst] seller nudge cap hit for ${listing.sellerId}; interest recorded only`);
-        return {ok: true, interestCount, sellerNudged: false};
-      }
-      const nudge = await notify({
-        recipientUid: listing.sellerId,
-        // One seller nudge per listing per 6h, however many buyers tap.
-        dedupeKey: `interest:${listingId}`,
-        inApp: {
-          type: "buyer_interest",
-          title: `Someone wants your ${title}`,
-          body: `Finish payout setup to sell it${others}. About 3 minutes.`,
-          listingId,
-        },
-        push: {
-          payload: {
-            title: `Someone wants your ${title}`,
-            body: `Finish payout setup to sell it${others} — about 3 minutes.`,
-            deepLink: "teebox://payouts",
-            imageUrl: (listing.photos && listing.photos[0]) || "",
-            kind: "buyer-interest",
-            data: {listingId, kind: "buyer-interest"},
-          },
-          // Buyer-demand signal → same bucket as offers (default ON).
-          category: "offers",
-          opts: {threadId: `listing-${listingId}`},
-        },
-        email: emailFor({
-          templateName: "SellerBuyerInterest",
-          to: seller.email, uid: listing.sellerId,
-          ctx: {user: seller, listing, interestCount, appUrl: APP_URL, setupUrl: PAYOUT_SETUP_URL},
-        }),
-      });
-      const sellerNudged = !(nudge && nudge.skipped);
-      logger.info(`[listFirst] interest recorded ${listingId} by ${buyerId} (n=${interestCount}, nudged=${sellerNudged})`);
-      return {ok: true, interestCount, sellerNudged};
+      // 2026-11-30: record + nudge is shared with a refused checkout and an
+      // offer accepted before payouts (listFirstCore.recordInterestAndNudge).
+      // The seller nudge is in-app + push + email together; caps unchanged.
+      const r = await recordInterestAndNudge({listing, buyerId, seller});
+      if (r.duplicate) return {ok: true, duplicate: true, interestCount: r.interestCount};
+      logger.info(`[listFirst] interest recorded ${listingId} by ${buyerId} (n=${r.interestCount}, nudged=${r.sellerNudged})`);
+      return {ok: true, interestCount: r.interestCount, sellerNudged: r.sellerNudged};
     },
 );
 
@@ -229,35 +184,53 @@ exports.hideUnonboardedListings = onSchedule(
     },
     async () => {
       const db = admin.firestore();
+      const nowMs = Date.now();
       const cutoff = admin.firestore.Timestamp.fromMillis(
-          Date.now() - HIDE_AFTER_DAYS * 86400000);
+          nowMs - PAYOUT_HIDE_DAYS * 86400000);
       const summary = {scanned: 0, hidden: 0, sellersEmailed: 0, healedSellers: 0,
         relisted: 0, buyersNotified: 0};
 
-      // Pass A — hide. Uses the existing (status ASC, createdAt DESC) index.
-      const old = await db.collection("listings")
+      // Pass A — hide (2026-11-30): a live listing whose seller still can't
+      // take payment 8 days after its clock start = max(createdAt,
+      // publishedAt, config/listFirst.clockEpochMs). No clockEpochMs = hide
+      // nothing. Decision: listFirstCore.shouldHideForPayouts. Uses the
+      // existing (status ASC, createdAt DESC) index.
+      const clockEpochMs = await readClockEpochMs(db);
+      if (clockEpochMs == null) {
+        logger.warn("[hideUnonboarded] config/listFirst.clockEpochMs is not set; nothing will be hidden");
+      }
+      const old = clockEpochMs == null ? {size: 0, docs: []} : await db.collection("listings")
           .where("status", "==", "active")
           .where("createdAt", "<", cutoff)
           .orderBy("createdAt", "desc")
           .limit(500).get();
       summary.scanned = old.size;
-      const bySeller = new Map();
-      const hideBefore = Date.now() - HIDE_AFTER_DAYS * 86400000;
+      const candidatesBySeller = new Map();
       old.docs.forEach((d) => {
         const l = d.data() || {};
         if (!l.sellerId) return;
-        // Day-one grace: pre-existing listings count from LIST_FIRST_EPOCH.
-        if (hideClockStartMs(l) > hideBefore) return;
-        if (!bySeller.has(l.sellerId)) bySeller.set(l.sellerId, []);
-        bySeller.get(l.sellerId).push({id: d.id, ref: d.ref, title: l.title || "Untitled"});
+        if (!candidatesBySeller.has(l.sellerId)) candidatesBySeller.set(l.sellerId, []);
+        candidatesBySeller.get(l.sellerId).push({id: d.id, ref: d.ref, title: l.title || "Untitled", l});
       });
-      const sellerIds = [...bySeller.keys()];
-      const userSnaps = sellerIds.length
-        ? await db.getAll(...sellerIds.map((id) => db.collection("users").doc(id)))
+      const candidateIds = [...candidatesBySeller.keys()];
+      const candidateUsers = candidateIds.length
+        ? await db.getAll(...candidateIds.map((id) => db.collection("users").doc(id)))
         : [];
-      const notReady = userSnaps.filter((s) => !(s.exists && s.data().stripeChargesEnabled === true));
-      for (const us of notReady) {
-        const uid = us.id;
+      const bySeller = new Map();
+      const tl = require("./lib/testAccounts");
+      const tctx = tl.adminCtx();
+      for (const us of candidateUsers) {
+        const sellerReady = us.exists && us.data().stripeChargesEnabled === true;
+        if (sellerReady) continue;
+        // 2026-11-16 rule: a QA seller's listings are never swept or emailed.
+        let testSeller = true;
+        try { testSeller = await tl.isTestUid(us.id, tctx); } catch (_e) { testSeller = true; }
+        const rows = (candidatesBySeller.get(us.id) || []).filter((r) =>
+          shouldHideForPayouts(r.l, {sellerReady, testSeller, clockEpochMs, nowMs}));
+        if (rows.length) bySeller.set(us.id, rows);
+      }
+      const sellerIds = [...bySeller.keys()];
+      for (const uid of sellerIds) {
         const rows = bySeller.get(uid) || [];
         if (!rows.length) continue;
         try {
@@ -289,7 +262,7 @@ exports.hideUnonboardedListings = onSchedule(
             push: {
               payload: {
                 title: n === 1 ? `"${String(rows[0].title).slice(0, 40)}" is paused` : `${n} listings paused`,
-                body: "They've been live 7 days without payouts set up. Finish setup (~3 min) to relist.",
+                body: `They've been live ${PAYOUT_HIDE_DAYS} days without payouts set up. Finish setup (~3 min) to relist.`,
                 deepLink: "teebox://payouts",
                 kind: "listings-hidden",
                 data: {kind: "listings-hidden", count: String(n)},
@@ -301,7 +274,7 @@ exports.hideUnonboardedListings = onSchedule(
               templateName: "SellerListingsHidden",
               to: seller.email, uid,
               ctx: {user: seller, listings: rows.map((r) => ({id: r.id, title: r.title})),
-                appUrl: APP_URL, setupUrl: PAYOUT_SETUP_URL, days: HIDE_AFTER_DAYS},
+                appUrl: APP_URL, setupUrl: PAYOUT_SETUP_URL, days: PAYOUT_HIDE_DAYS},
             }),
           });
           if (res && res.email && res.email.sent) summary.sellersEmailed++;
@@ -342,13 +315,19 @@ exports.hideUnonboardedListings = onSchedule(
 );
 
 // ── payoutSetupReminders (r422) ────────────────────────────────────────
-// Every 30 min: every seller with a listing waiting on payouts
-// (hidden/awaiting_payouts) gets whichever reminder is due (right after save,
-// 24h, 3d, 7d; max 4; quiet hours 21-08 seller-local, Central by default),
-// push first, email when no push lands. Sellers who turn out to be
-// charges-enabled are published instead (self-heal for a missed webhook) and
-// their reminders cancelled. The per-seller log (payoutReminders/{uid}) makes
-// every run idempotent. All logic: lib/payoutReminders.js.
+// Every 30 min: every seller who can't take payment yet and has a listing
+// buyers can see gets whichever reminder is due (right after save, 24h, 3d,
+// 7d; max 4; quiet hours 21-08 seller-local, Central by default). Reminders 1
+// and 4 go by push and email, 2 and 3 by push with email when no push lands.
+// Sellers who turn out to be charges-enabled are published / their waiting
+// buyers told instead (self-heal for a missed webhook) and their reminders
+// cancelled. The per-seller log (payoutReminders/{uid}) makes every run
+// idempotent. All logic: lib/payoutReminders.js.
+// 2026-11-30: listings are live before payouts, so the sellers to look at
+// are the owners of (a) older hidden/awaiting_payouts listings, (b) live
+// listings created in the last REMINDER_SCAN_DAYS days and (c) listings with
+// a buyer still waiting to be told.
+const REMINDER_SCAN_DAYS = 9; // last reminder is day 7, plus quiet-hours slack
 exports.payoutSetupReminders = onSchedule(
     {
       schedule: "every 30 minutes",
@@ -362,28 +341,54 @@ exports.payoutSetupReminders = onSchedule(
       const db = admin.firestore();
       const pr = require("./lib/payoutReminders");
       const summary = {sellers: 0, sent: 0, published: 0, skipped: {}};
-      let snap;
+      // heal = a ready seller here means a missed webhook: publish / tell buyers.
+      const heal = new Set();
+      const remind = new Set();
       try {
-        snap = await db.collection("listings")
+        const snap = await db.collection("listings")
             .where("status", "==", HIDDEN_STATUS)
             .where("hiddenReason", "==", AWAITING_REASON)
             .limit(1000).get();
+        snap.docs.forEach((d) => { const s = d.data().sellerId; if (s) { heal.add(s); remind.add(s); } });
       } catch (e) {
         logger.error("[payoutReminders] scan failed", e);
         return;
       }
-      const sellers = [...new Set(snap.docs.map((d) => d.data().sellerId).filter(Boolean))];
+      try {
+        const since = admin.firestore.Timestamp.fromMillis(Date.now() - REMINDER_SCAN_DAYS * 86400000);
+        // Same (status ASC, createdAt DESC) index the hide pass uses.
+        const live = await db.collection("listings")
+            .where("status", "==", "active")
+            .where("createdAt", ">=", since)
+            .orderBy("createdAt", "desc")
+            .limit(1000).get();
+        live.docs.forEach((d) => { const s = d.data().sellerId; if (s) remind.add(s); });
+      } catch (e) {
+        logger.error("[payoutReminders] live scan failed", e);
+      }
+      try {
+        const waiting = await db.collection("listingInterest")
+            .where("notifiedAt", "==", null).limit(500).get();
+        waiting.docs.forEach((d) => { const s = d.data().sellerId; if (s) heal.add(s); });
+      } catch (e) {
+        logger.error("[payoutReminders] waiting-buyer scan failed", e);
+      }
+      const sellers = [...new Set([...heal, ...remind])];
       summary.sellers = sellers.length;
-      const userSnaps = sellers.length ?
-        await db.getAll(...sellers.map((id) => db.collection("users").doc(id))) : [];
+      const userSnaps = [];
+      for (let i = 0; i < sellers.length; i += 100) {
+        userSnaps.push(...await db.getAll(...sellers.slice(i, i + 100).map((id) => db.collection("users").doc(id))));
+      }
       for (const us of userSnaps) {
         const uid = us.id;
         try {
           if (us.exists && us.data().stripeChargesEnabled === true) {
+            if (!heal.has(uid)) continue; // an ordinary ready seller with a new listing
             const r = await onSellerChargesReady(uid);
             summary.published += (r && r.published) || 0;
             continue;
           }
+          if (!remind.has(uid)) continue;
           const r = await pr.runReminderForSeller(uid, {trigger: "schedule"});
           if (r.sent) summary.sent++;
           else summary.skipped[r.reason] = (summary.skipped[r.reason] || 0) + 1;

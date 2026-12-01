@@ -5,6 +5,10 @@
  *
  * Offers UI is hidden in v1 (see OfferCreated.jsx header) — template is
  * migrated for hygiene + readiness.
+ *
+ * 2026-11-30: `waiting` = accepted by a seller who can't take payment yet.
+ * The buyer can't pay, so there is no pay prompt and no button; they are
+ * told when they can (listFirstCore.onSellerChargesReady).
  */
 const React = require("react");
 const {Base, Button, H1, P} = require("../layout/Base");
@@ -16,6 +20,7 @@ function OfferUpdated({
   listing = {},
   offer = {},
   status = "countered",
+  waiting = false,
 }) {
   const buyerFirst = buyer.firstName || buyer.displayName || "there";
   const sellerName = seller.displayName || "The seller";
@@ -26,7 +31,18 @@ function OfferUpdated({
   const offerUrl = `https://teeboxmarket.com/?offer=${offerId}`;
 
   let headline; let bodyP; let preview;
-  if (status === "accepted") {
+  const isWaiting = status === "accepted" && waiting === true;
+  if (isWaiting) {
+    headline = `Offer accepted on ${listingTitle}`;
+    preview = `${sellerName} accepted your offer of $${amount.toLocaleString()}. You can't pay yet.`;
+    bodyP = (
+      <P>
+        {sellerName} accepted your offer of{" "}
+        <strong>${amount.toLocaleString()}</strong>. They're finishing payout
+        setup, so you can't pay yet. We'll tell you the moment you can.
+      </P>
+    );
+  } else if (status === "accepted") {
     headline = `${sellerName} accepted your offer`;
     preview = `Offer accepted on ${listingTitle}. Pay now to lock it in.`;
     bodyP = (
@@ -68,7 +84,7 @@ function OfferUpdated({
       <H1>{headline}</H1>
       <P>Hi {buyerFirst},</P>
       {bodyP}
-      <Button href={offerUrl}>Open offer</Button>
+      {isWaiting ? null : <Button href={offerUrl}>Open offer</Button>}
     </Base>
   );
 }
@@ -77,6 +93,7 @@ module.exports = OfferUpdated;
 module.exports.subject = (ctx) => {
   const t = (ctx.listing && ctx.listing.title) || "your offer";
   const s = ctx.status || "countered";
+  if (s === "accepted" && ctx.waiting === true) return `Offer accepted on ${t}`.slice(0, 50);
   if (s === "accepted") return `Offer accepted: ${t}`.slice(0, 50);
   if (s === "declined") return `Offer declined: ${t}`.slice(0, 50);
   return `Counter offer on ${t}`.slice(0, 50);
