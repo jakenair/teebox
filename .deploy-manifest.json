@@ -43,8 +43,8 @@
     "region": "us-central1"
   },
   "capiRelay": {
-    "sha": "f062b563fc7516eaca8b86197db13f1f9782137e",
-    "at": "2026-11-25",
+    "sha": "ae53cbfda8c4d2fa95202cced4f09cb01d033d85",
+    "at": "2026-12-01",
     "region": "us-central1"
   },
   "checkEmailUsage": {
@@ -114,6 +114,11 @@
   "createSubscriptionCheckout": {
     "at": "2026-08-27",
     "sha": "57dc61d14a11724c23c729c453b763861cf1f185"
+  },
+  "dailyActivityDigest": {
+    "sha": "ae53cbfda8c4d2fa95202cced4f09cb01d033d85",
+    "at": "2026-12-01",
+    "region": "us-central1"
   },
   "dailyBingoMonitor": {
     "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
