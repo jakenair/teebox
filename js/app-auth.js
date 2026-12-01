@@ -75,7 +75,16 @@
   //  in this same module at the auth-init block. Use a one-shot temp.)
   const _capForAppCheck = (typeof window !== 'undefined') ? window.Capacitor : null;
   const _isNativeForAppCheck = !!(_capForAppCheck && _capForAppCheck.isNativePlatform && _capForAppCheck.isNativePlatform());
-  if (!_isNativeForAppCheck) {
+  // Perf B (2026-12-01): web App Check is OFF. Nothing on the backend enforces
+  // it (appCheckOk() returns true in firestore.rules and storage.rules, and no
+  // function requires a token), so the reCAPTCHA Enterprise download protected
+  // nothing and cost every visit up to 346 KB and about 1.6 s of throttled CPU.
+  // !!! web App Check must be switched back on before backend enforcement is
+  // enabled: set this to true (and read step 0 above) BEFORE enforcing in the
+  // Firebase console or in the rules, or every web request will be rejected.
+  // Native builds never ran this block and are unaffected by the flag.
+  const WEB_APP_CHECK_ENABLED = false;
+  if (!_isNativeForAppCheck && WEB_APP_CHECK_ENABLED) {
     // try/catch so an App Check provider hiccup (network blip, key not yet
     // propagated, etc.) doesn't break app boot on day 1 of Phase 1 rollout.
     // Phase 2 will turn on enforcement at the dashboard once the monitor
@@ -487,16 +496,9 @@
       try { window.maybeShowVerifyBanner && window.maybeShowVerifyBanner(user); } catch (_e) {}
       // r349: finish a half-made account (timed-out sign-up) — idempotent.
       try { window.__finishPendingSetup && window.__finishPendingSetup(user); } catch (_e) {}
-      // r350: a signed-in user is a potential buyer — warm Stripe.js (300 KB gz)
-      // at idle so the first Buy Now mounts the Payment Element immediately
-      // instead of paying the download on a slow link. The idle warm in
-      // index.html runs at parse time, when CURRENT_USER is still null for
-      // anyone signing in later; the detail-open warm only helps if the buyer
-      // lingers on a listing first. Guests never pay, so this is the right hook.
-      try {
-        const __warmStripe = () => { try { if (window.__authBusy && window.__authBusy()) { setTimeout(__warmStripe, 3000); return; } if (window.CURRENT_USER && typeof loadStripeJs === 'function') loadStripeJs().catch(() => {}); } catch (_e) {} };
-        (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(__warmStripe, {timeout: 6000});
-      } catch (_e) {}
+      // Perf D (2026-12-01): the idle Stripe.js warm that ran here on every
+      // signed-in load is gone (276 KB on loads where nobody buys). Stripe.js
+      // still loads when a listing opens and when checkout opens.
       // After successful sign-in, replay the gated action (if any) so a
       // guest who clicked Buy / Sell / Like ends up where they intended.
       if (window.__pendingAuthIntent && typeof window.__pendingAuthIntent === 'function') {

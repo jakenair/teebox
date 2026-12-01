@@ -358,6 +358,14 @@ window.tbEvent = function (name, surface) {
 <meta name="apple-itunes-app" content="app-id=6763954448, app-argument=https://teeboxmarket.com/">
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<!-- Perf A (2026-12-01): the Firebase SDK is imported by /js/app-auth.js, which
+     sits at the end of the page, so nothing had opened a connection to its
+     host before that file arrived. Open it now. The SDK modules are NOT
+     preloaded on purpose: measured on the throttled phone profile, a
+     modulepreload up here took bandwidth from this document and first paint
+     moved from 1.03 s to 1.60 s (first cards 2.1 s to 2.6 s) with no earlier
+     sign-in state. -->
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin />
 <!-- Perf: warm the TCP/TLS handshake for the origins the SPA hits first.
      Firestore + Firebase Storage are the critical-path reads on load
      (listings query + photo fetches); the Cloud Functions origin is the
@@ -8975,8 +8983,8 @@ window.tbEvent = function (name, surface) {
      they still downloaded during boot (260KB + 69KB) on a page that needs
      neither to render. Measured on a throttled phone: products did not
      paint until 10.5s. Both are now injected on demand — Stripe by
-     loadStripeJs() when checkout opens (plus an idle warm after the feed
-     paints, so the common path is already loaded), Chart.js by
+     loadStripeJs() when checkout opens (plus a warm when a listing opens,
+     so the common path is already loaded), Chart.js by
      loadChartJs() inside renderRevenueChart on the seller dashboard.
      Integrity + crossorigin are preserved on the injected Chart tag. -->
 <script>
@@ -9210,14 +9218,11 @@ window.tbWalletBadges = async function () {
   show('coBadgeApple', !!(r && r.applePay));
   show('coBadgeGoogle', !!(r && r.googlePay));
 };
-// Warm it once the page is idle so the first Buy Now click is instant.
-// Guests never pay, so only warm for signed-in users; never on native boot.
-try {
-  // r421: web guests pay too (guest checkout), so warm for them as well.
-  const __warm = () => { try { if (window.CURRENT_USER || (window.tbGuestCheckoutEligible && window.tbGuestCheckoutEligible())) loadStripeJs().catch(() => {}); } catch (_e) {} };
-  if (window.__afterFeedPaint) window.__afterFeedPaint(__warm, 8000);
-  else (window.requestIdleCallback || ((f) => setTimeout(f, 3000)))(__warm, {timeout: 8000});
-} catch (_e) {}
+// Perf D (2026-12-01): Stripe.js is no longer warmed on the homepage at idle
+// (276 KB, 1.2 MB parsed, on loads where nobody buys). It still loads when a
+// listing opens (openDetailModal, after the first photo) and when checkout
+// opens (ensureStripeLoaded), exactly as before. The warm that stood here also
+// ran before window.__afterFeedPaint existed, so its feed-paint guard never held.
 
 // Translate a Stripe error into a buyer-friendly sentence. We map the
 // common decline_codes + a handful of error.code values; everything else
