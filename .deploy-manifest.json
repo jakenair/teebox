@@ -116,7 +116,7 @@
     "sha": "57dc61d14a11724c23c729c453b763861cf1f185"
   },
   "dailyActivityDigest": {
-    "sha": "9af2021b8f2e62c08153452694bc51b12d30271c",
+    "sha": "bdadefec7795555286b70787ed9b42e5c2519fe5",
     "at": "2026-12-01",
     "region": "us-central1"
   },
@@ -650,9 +650,9 @@
     "region": "us-central1"
   },
   "resendWebhook": {
-    "at": "2026-09-29",
-    "region": "us-central1",
-    "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
+    "sha": "bdadefec7795555286b70787ed9b42e5c2519fe5",
+    "at": "2026-12-01",
+    "region": "us-central1"
   },
   "reviewRequestScheduler": {
     "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
