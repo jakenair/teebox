@@ -37,11 +37,6 @@ const RATE_WINDOW_MS = 24 * 60 * 60 * 1000;
 // No clockEpochMs = nothing is hidden.
 const PAYOUT_HIDE_DAYS = 8;
 const CLOCK_CONFIG_DOC = "config/listFirst";
-// createPaymentIntent's answer for a seller who can't take payment yet. The
-// client keys on `code`.
-const SELLER_NOT_READY_CODE = "seller_not_ready";
-const SELLER_NOT_READY_MSG = "This seller is finishing payout setup, so this can't be bought yet. " +
-  "We've told them a buyer is waiting.";
 // Seller-level ceiling on "Someone wants your [item]" nudges (push+email+
 // in-app), on top of the per-listing 6h dedupe: at most this many per rolling
 // 24h however many listings/buyers are involved. Interest is still RECORDED
@@ -334,10 +329,46 @@ async function rollingLimitAllowed(uid, key, max, windowMs) {
 const tsMs = (v) => (v && typeof v.toMillis === "function" ? Number(v.toMillis()) || 0 : 0);
 const validEpoch = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
 
+/**
+ * THE clock for a listing waiting on payouts: max(createdAt, publishedAt,
+ * clockEpochMs). The payout reminders and the hide pass both start from it.
+ * Without a usable epoch it is max(createdAt, publishedAt) (the reminders
+ * still run; the hide pass does not, see payoutClockStartMs). 0 = no dates. Pure.
+ */
+function clockStartMs(listing, clockEpochMs) {
+  return Math.max(tsMs(listing && listing.createdAt), tsMs(listing && listing.publishedAt),
+      validEpoch(clockEpochMs) ? clockEpochMs : 0);
+}
+
 /** Clock start for the payout time limit, or null without a clock epoch. Pure. */
 function payoutClockStartMs(listing, clockEpochMs) {
   if (!validEpoch(clockEpochMs)) return null;
-  return Math.max(tsMs(listing && listing.createdAt), tsMs(listing && listing.publishedAt), clockEpochMs);
+  return clockStartMs(listing, clockEpochMs);
+}
+
+/**
+ * Does this listing put its seller in the payout reminders? Live, or still
+ * saved hidden / awaiting_payouts, and not a test listing. Pure.
+ */
+function waitsOnPayouts(listing, listingId) {
+  const l = listing || {};
+  const status = String(l.status || "");
+  if (status !== "active" && !(status === HIDDEN_STATUS && l.hiddenReason === AWAITING_REASON)) return false;
+  return !require("./testAccounts").isTestListingDoc(l, listingId || l.id);
+}
+
+/**
+ * A seller's reminder anchor: the EARLIEST clock start among their listings
+ * that wait on payouts. 0 when none has a date. Pure.
+ */
+function sellerAnchorMs(listings, clockEpochMs) {
+  let a = 0;
+  for (const l of listings || []) {
+    if (!waitsOnPayouts(l, l && l.id)) continue;
+    const t = clockStartMs(l, clockEpochMs);
+    if (t && (!a || t < a)) a = t;
+  }
+  return a;
 }
 
 /** When the listing is hidden if payouts still aren't set up, or null. Pure. */
@@ -379,9 +410,10 @@ const usd = (n) => `$${Number(n || 0).toLocaleString("en-US")}`;
 /**
  * Record that this buyer is waiting on this listing (so onSellerChargesReady
  * tells them) and nudge the seller by in-app + push + email, all three at
- * once. One code path for the "notify me" tap (notifySellerInterest), a
- * refused checkout (createPaymentIntent) and an offer accepted before
- * payouts. Caller has checked the seller is not charges-enabled.
+ * once. One code path for the "notify me" tap (notifySellerInterest; the web
+ * client also calls it when checkout answers seller_not_ready) and an offer
+ * accepted before payouts. createPaymentIntent itself sends nothing. Caller
+ * has checked the seller is not charges-enabled.
  *
  * Nudge caps (interest itself is always recorded):
  *   - the same buyer again: no nudge
@@ -463,15 +495,15 @@ async function recordInterestAndNudge({listing, buyerId, seller, acceptedOffer},
   return out;
 }
 
-// "Notify me" taps and refused checkouts: 20/hour/buyer so one account can't
+// "Notify me" taps: 20/hour/buyer so one account can't
 // ring every seller's phone.
 const interestTapAllowed = (uid) => rollingLimitAllowed(uid, "interestTap", 20, 60 * 60 * 1000);
 
 /**
- * A buyer reached checkout on a listing whose seller can't take payment:
- * record their interest (signed-in buyers) and nudge the seller. Re-reads the
- * listing and the seller, and does nothing if the seller is ready after all.
- * NEVER throws: the refusal it accompanies must not change.
+ * A buyer is waiting on a listing whose seller can't take payment (an offer
+ * accepted before payouts): record their interest and nudge the seller.
+ * Re-reads the listing and the seller, and does nothing if the seller is
+ * ready after all. NEVER throws.
  * @param {{listingId:string, buyerId:?string, acceptedOffer:?object}} a buyerId null = guest
  */
 async function buyerWaiting({listingId, buyerId, acceptedOffer}, deps = {}) {
@@ -494,19 +526,6 @@ async function buyerWaiting({listingId, buyerId, acceptedOffer}, deps = {}) {
   }
 }
 
-/**
- * createPaymentIntent's answer for a seller who can't take payment: tell the
- * seller a buyer is waiting, then 409 with the code the client keys on. The
- * answer is the same whatever happens to the nudge. The caller has already
- * rolled back the reservation; no PaymentIntent exists.
- */
-async function refuseSellerNotReady(res, {listingId, buyerId}, deps = {}) {
-  try {
-    await (deps.buyerWaiting || buyerWaiting)({listingId, buyerId: buyerId || null}, deps);
-  } catch (_e) { /* the refusal never depends on the nudge */ }
-  return res.status(409).json({error: SELLER_NOT_READY_MSG, code: SELLER_NOT_READY_CODE});
-}
-
 /** Does this new listing use up the Sell form's daily limit? Pure. */
 function countsTowardFormLimit(l) {
   return !["csv", "api"].includes(l && l.source);
@@ -516,10 +535,10 @@ module.exports = {
   countsTowardFormLimit,
   APP_URL, PAYOUT_SETUP_URL,
   LISTING_DAILY_CAP, RATE_WINDOW_MS, PAYOUT_HIDE_DAYS, CLOCK_CONFIG_DOC,
-  SELLER_NOT_READY_CODE, SELLER_NOT_READY_MSG,
   SELLER_NUDGE_CAP_PER_DAY, rollingLimitAllowed,
+  clockStartMs, waitsOnPayouts, sellerAnchorMs,
   payoutClockStartMs, payoutHideAtMs, shouldHideForPayouts, readClockEpochMs,
-  recordInterestAndNudge, interestTapAllowed, buyerWaiting, refuseSellerNotReady,
+  recordInterestAndNudge, interestTapAllowed, buyerWaiting,
   mirrorChargesReady,
   HIDDEN_STATUS, HIDDEN_REASON, AWAITING_REASON,
   emailFor, lookupUser, onSellerChargesReady,

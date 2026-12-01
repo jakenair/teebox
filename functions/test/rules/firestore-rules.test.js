@@ -349,7 +349,8 @@ test("r422 update: awaiting listing — owner may attach photos only; cannot pub
   await assertFails(updateDoc(doc(db(u), "listings", "AW1"), {status: "active"}));
 });
 
-test("r422 renew: expired → active needs a payment-ready seller; an unready seller renews to awaiting_payouts", async () => {
+// 2026-11-30: listings are live before payouts, so an unready owner renews to active too.
+test("renew: expired → active for the owner, payment-ready or not; the awaiting_payouts renewal is still accepted", async () => {
   await seed("users", "unready3", {displayName: "U"});
   await seed("users", "ready3", {displayName: "R", stripeChargesEnabled: true});
   const past = new Date(Date.now() - 86400000);
@@ -358,8 +359,15 @@ test("r422 renew: expired → active needs a payment-ready seller; an unready se
   await seed("listings", "EX2", {...listingCreateDoc("ready3"), createdAt: past, status: "expired"});
   const u = testEnv.authenticatedContext("unready3", {email_verified: true});
   const r = testEnv.authenticatedContext("ready3", {email_verified: true});
-  await assertFails(updateDoc(doc(db(u), "listings", "EX1"), {status: "active", expiresAt: future}));
-  await assertSucceeds(updateDoc(doc(db(u), "listings", "EX1"),
+  await seed("listings", "EX3", {...listingCreateDoc("unready3"), createdAt: past, status: "expired"});
+  // every other condition of the renewal still holds for an unready owner
+  await assertFails(updateDoc(doc(db(u), "listings", "EX1"), {status: "active", expiresAt: future, hiddenReason: "awaiting_payouts"}));
+  await assertFails(updateDoc(doc(db(u), "listings", "EX1"), {status: "sold", expiresAt: future}));
+  await assertFails(updateDoc(doc(db(u), "listings", "EX1"), {status: "active", expiresAt: future, ask: 1}));
+  await assertFails(updateDoc(doc(db(r), "listings", "EX1"), {status: "active", expiresAt: future}));
+  await assertSucceeds(updateDoc(doc(db(u), "listings", "EX1"), {status: "active", expiresAt: future}));
+  // older app builds still renew an unready seller's listing this way
+  await assertSucceeds(updateDoc(doc(db(u), "listings", "EX3"),
       {status: "hidden", hiddenReason: "awaiting_payouts", expiresAt: future}));
   await assertSucceeds(updateDoc(doc(db(r), "listings", "EX2"), {status: "active", expiresAt: future}));
   // a 7-day-paused listing stays server-only

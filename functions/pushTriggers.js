@@ -166,7 +166,22 @@ exports.pushOnOfferUpdated = onDocumentUpdated(
       const orig = Number(after.amount || 0);
 
       let title; let body;
-      if (after.status === "accepted") {
+      // 2026-11-30: an offer accepted by a seller who can't take payment yet
+      // can't be paid, so the push doesn't say "Tap to pay". Read fresh; a
+      // failed read keeps the ordinary push (checkout refuses safely).
+      let sellerWaiting = false;
+      if (after.status === "accepted" && after.sellerId) {
+        try {
+          const ss = await admin.firestore().collection("users").doc(after.sellerId).get();
+          sellerWaiting = !(ss.exists && ss.data().stripeChargesEnabled === true);
+        } catch (_e) {
+          sellerWaiting = false;
+        }
+      }
+      if (after.status === "accepted" && sellerWaiting) {
+        title = "Offer accepted";
+        body = "The seller is finishing payout setup. We'll tell you when you can pay.";
+      } else if (after.status === "accepted") {
         title = "Your offer was accepted";
         body = `${sellerName} accepted your $${orig.toLocaleString()} offer. Tap to pay.`;
       } else if (after.status === "declined") {
@@ -192,7 +207,8 @@ exports.pushOnOfferUpdated = onDocumentUpdated(
         },
       }, "offers", {
         // Accepted offers are urgent — first-come-first-served. Decline isn't.
-        urgent: after.status === "accepted",
+        // 2026-11-30: nothing to hurry for while the seller can't be paid.
+        urgent: after.status === "accepted" && !sellerWaiting,
         threadId: `listing-${after.listingId || offerId}`,
       });
     } catch (err) {

@@ -289,11 +289,7 @@ exports.createPaymentIntent = onRequest(
       require("./metaCapi")._internal.META_CAPI_TOKEN,
       // r421 guest checkout: live-rate (clubs/bags) guests are quoted from
       // the address at create time, so this function needs the Shippo key.
-      SHIPPO_KEY_FOR_GUEST,
-      // 2026-11-30: a refused checkout on a seller who can't take payment
-      // emails that seller "a buyer is waiting" (lib/listFirstCore). Email
-      // only; nothing about the payment uses these.
-      RESEND_KEY, require("./lib/email").UNSUBSCRIBE_SECRET],
+      SHIPPO_KEY_FOR_GUEST],
     cors: ALLOWED_ORIGINS,
     // Sizing — this is the critical hot path for revenue. Keep one warm
     // instance to eliminate cold-start checkout drop-off at peak.
@@ -570,10 +566,7 @@ exports.createPaymentIntent = onRequest(
           const sSnap = await db.collection("users").doc(String(lp.sellerId || "_")).get();
           const sd = sSnap.exists ? sSnap.data() : {};
           if (!sd.stripeAccountId || !sd.stripeChargesEnabled) {
-            // 2026-11-30: same answer as the main path below (code
-            // seller_not_ready). A guest leaves no interest record; the
-            // seller is still told a buyer is waiting (capped, never throws).
-            return require("./lib/listFirstCore").refuseSellerNotReady(res, {listingId, buyerId: null});
+            return res.status(409).json({error: "This seller is finishing payout setup, so this can't be bought yet.", code: "seller_not_ready"});
           }
           if (BUY.needsShipFrom(lp) && !BUY.hasShipFrom(sd)) {
             return res.status(409).json({error: NO_SHIP_FROM_MSG, code: "no_ship_from"});
@@ -772,12 +765,7 @@ exports.createPaymentIntent = onRequest(
             "createPaymentIntent: checkout on a non-charges-ready seller (list-first)",
             {listingId, sellerId: reservation.sellerId || null,
               buyerUid: buyerId, guest: isGuest});
-        // 2026-11-30: 409 + code seller_not_ready. A signed-in buyer's
-        // interest is recorded (they are told when the seller is ready) and
-        // the seller is nudged by in-app, push and email. The nudge can't
-        // change or delay-fail the refusal; no PaymentIntent exists here.
-        return require("./lib/listFirstCore").refuseSellerNotReady(res,
-            {listingId, buyerId: isGuest ? null : buyerId});
+        return res.status(409).json({error: "This seller is finishing payout setup, so this can't be bought yet.", code: "seller_not_ready"});
       }
 
       // A club or bag is priced from the seller's ship-from address. Without
@@ -5197,9 +5185,7 @@ exports.notifyOnOfferCreated = onDocumentCreated(
 // notifyOnOfferUpdated — push + email buyer on accept/decline/counter
 // ─────────────────────────────────────────────────────────────
 exports.notifyOnOfferUpdated = onDocumentUpdated(
-  // 2026-11-30: UNSUBSCRIBE_SECRET for the seller's "buyer is waiting" email
-  // (lib/listFirstCore, sent through lib/email).
-  {document: "offers/{offerId}", secrets: [RESEND_KEY, require("./lib/email").UNSUBSCRIBE_SECRET], ...EMAIL_TRIGGER},
+  {document: "offers/{offerId}", secrets: [RESEND_KEY], ...EMAIL_TRIGGER},
   async (event) => {
     try {
       const before = event.data.before.data();

@@ -152,6 +152,8 @@
       window.coEvent && window.coEvent('checkout_blocked', { step: body.quoteOnly ? 'guest_quote' : 'create_payment', status: res.status, reason: String(data.code || data.error || '').slice(0, 120) });
       const e = new Error(data.error || `Payment server error (${res.status})`);
       e.status = res.status;
+      // 2026-11-30: the server's code (seller_not_ready) goes to the caller.
+      e.code = data.code || '';
       throw e;
     }
     return data;
@@ -189,6 +191,16 @@
     btn.textContent = 'Pay ' + fmtC(q.itemCents + (q.shippingCents || 0));
   }
 
+  // 2026-11-30: the seller can't take payment yet. Nothing to retry: the
+  // message, and Pay stays off for this open (busy is never cleared).
+  function sellerNotReady() {
+    if (!G) return;
+    G.busy = true;
+    setCheckoutError("This seller is finishing payout setup, so this can't be bought yet.");
+    const btn = $('payBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Seller is finishing setup'; }
+  }
+
   async function requote(addr) {
     if (!G) return;
     const mine = G; const seq = ++G.quoteSeq;
@@ -204,6 +216,7 @@
       setCheckoutError('');
     } catch (e) {
       if (G !== mine || seq !== G.quoteSeq) return;
+      if (e && e.code === 'seller_not_ready') return sellerNotReady();
       setCheckoutError(e.message || 'Could not price this order. Please try again.');
     } finally {
       if (G === mine && seq === G.quoteSeq) { G.quoting = false; renderGuestTotals(); }
@@ -360,6 +373,7 @@
       fail('Payment was not completed. Please try again.');
     } catch (e) {
       if (e && e.status === 412 && /age-required/.test(e.message)) return fail('Please confirm you’re 18 or older.');
+      if (e && e.code === 'seller_not_ready') { if (G === mine) sellerNotReady(); return; }
       fail((e && e.message) || 'Could not start payment. Try again.');
     }
   }

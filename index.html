@@ -317,7 +317,7 @@ window.tbEvent = function (name, surface) {
       "name": "How do I buy golf clubs on TeeBox?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Create a free account, browse the marketplace by brand or category, and purchase listings directly from verified members. All transactions are secured with Stripe."
+        "text": "Create a free account, browse the marketplace by brand or category, and purchase listings directly from members. All transactions are secured with Stripe."
       }
     },
     {
@@ -333,7 +333,7 @@ window.tbEvent = function (name, surface) {
       "name": "How do I know a seller is trustworthy?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Every seller has a public profile showing their review rating, completed sales count, and buyer feedback. TeeBox verifies identity and payment methods."
+        "text": "Every seller has a public profile showing their review rating, completed sales count, and buyer feedback. A seller's identity and payout details are verified through Stripe before they can take a sale."
       }
     },
     {
@@ -9751,6 +9751,28 @@ function setAgeError(msg) {
   if (el) { el.textContent = msg || ''; el.style.display = msg ? '' : 'none'; }
 }
 
+// 2026-11-30: checkout was refused with code seller_not_ready (signed-in or
+// guest). No payment form and no "Try again". A signed-in buyer is put on the
+// listing's notify list through the same callable as the "Seller is finishing
+// setup" button (js/app-main.js tbNotifySellerInterest), which also tells the
+// seller; only then does the message say so. Never throws.
+async function showSellerNotReady(product, payBtn, payEl) {
+  const base = "This seller is finishing payout setup, so this can't be bought yet.";
+  if (payEl) payEl.style.minHeight = '0';
+  { const ar = document.getElementById('checkoutAgeRow'); if (ar) ar.style.display = 'none'; }
+  { const gr = document.getElementById('guestCoRows'); if (gr) gr.hidden = true; }
+  if (payBtn) { payBtn.disabled = true; payBtn.textContent = 'Seller is finishing setup'; }
+  setCheckoutError(base);
+  if (!window.CURRENT_USER || !product || typeof window.tbNotifySellerInterest !== 'function') return;
+  try {
+    const d = await window.tbNotifySellerInterest(String(product.id));
+    if (!d || !d.ok || d.alreadyBuyable) return;
+    try { localStorage.setItem('tb_interest_' + String(product.id), '1'); } catch (_e) {}
+    if (checkoutProduct !== product) return; // checkout was closed or reopened meanwhile
+    setCheckoutError(base + " We've told them a buyer is waiting, and we'll notify you when it's ready.");
+  } catch (_e) { /* the plain message stays */ }
+}
+
 window.openCheckout = async function(productId, qty, opts) {
   const p = window.PRODUCTS.find(x => String(x.id) === String(productId));
   if (!(opts && (opts.__retry || opts.__tapped))) window.coEvent('buy_tapped', { listingId: String(productId), goes_to: 'other' });
@@ -9944,6 +9966,12 @@ window.openCheckout = async function(productId, qty, opts) {
     } catch (err) {
       if (_paySkel) _paySkel.style.display = 'none';
       if (_payEl0) _payEl0.style.minHeight = '48px';
+      // 2026-11-30: the seller hasn't finished payout setup. Nothing to
+      // retry (postCPI already tracked checkout_blocked with the code).
+      if (err && err.code === 'seller_not_ready') {
+        await showSellerNotReady(checkoutProduct, payBtn, _payEl0);
+        return;
+      }
       window.coEvent('checkout_blocked', { step: 'payment_form', reason: String((err && err.message) || 'unknown').slice(0, 120) });
       setCheckoutError((err && err.message) || 'Could not start payment. Try again.');
       payBtn.disabled = false;
@@ -9992,15 +10020,10 @@ window.openCheckout = async function(productId, qty, opts) {
     if (_payEl0) _payEl0.style.minHeight = '48px';
     { const ce = document.getElementById('card-errors'); if (ce) ce.style.display = ''; }
     // 2026-11-30: the seller hasn't finished payout setup. Nothing to retry:
-    // no payment form, Pay stays disabled. The server already recorded this
-    // buyer's interest and told the seller (checkout_blocked was tracked with
+    // no payment form, Pay stays disabled (checkout_blocked was tracked with
     // reason seller_not_ready where the refusal was read).
     if (err && err.code === 'seller_not_ready') {
-      if (_payEl0) _payEl0.style.minHeight = '0';
-      { const ar = document.getElementById('checkoutAgeRow'); if (ar) ar.style.display = 'none'; }
-      setCheckoutError("This seller is finishing payout setup, so this can't be bought yet. We've told them a buyer is waiting, and we'll notify you when it's ready.");
-      payBtn.disabled = true;
-      payBtn.textContent = 'Seller is finishing setup';
+      await showSellerNotReady(checkoutProduct, payBtn, _payEl0);
       return;
     }
     setCheckoutError(err && err.message || 'Could not start payment. Try again.');

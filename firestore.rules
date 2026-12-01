@@ -332,12 +332,12 @@ service cloud.firestore {
                   && next.diff(prev).affectedKeys().hasOnly(['photos','updatedAt'])))
         && next.sellerId == prev.sellerId
         // Sellers may flip an expired listing back to active when they
-        // touch `expiresAt` (renewal) — r422: only when payment-ready; a
-        // seller who isn't renews it to hidden/awaiting_payouts instead.
-        // All other status transitions are server-only.
+        // touch `expiresAt` (renewal). 2026-11-30: payment-ready or not
+        // (listings are live before payouts; checkout refuses an unready
+        // seller). The hidden/awaiting_payouts renewal stays allowed for
+        // older app builds. All other status transitions are server-only.
         && (next.get('status', 'active') == prev.get('status', 'active')
-            || (prev.get('status', 'active') == 'expired' && next.get('status', 'active') == 'active'
-                && sellerPaymentReady())
+            || (prev.get('status', 'active') == 'expired' && next.get('status', 'active') == 'active')
             || (prev.get('status', 'active') == 'expired' && next.get('status', 'active') == 'hidden'
                 && next.get('hiddenReason', '') == 'awaiting_payouts'))
         // hiddenReason only moves with that expired → awaiting renewal.

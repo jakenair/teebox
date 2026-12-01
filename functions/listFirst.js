@@ -162,8 +162,9 @@ exports.notifySellerInterest = onCall(
         throw new HttpsError("resource-exhausted", "Too many requests — try again later.");
       }
 
-      // 2026-11-30: record + nudge is shared with a refused checkout and an
-      // offer accepted before payouts (listFirstCore.recordInterestAndNudge).
+      // 2026-11-30: record + nudge is shared with an offer accepted before
+      // payouts (listFirstCore.recordInterestAndNudge). The web client also
+      // calls this when checkout answers seller_not_ready.
       // The seller nudge is in-app + push + email together; caps unchanged.
       const r = await recordInterestAndNudge({listing, buyerId, seller});
       if (r.duplicate) return {ok: true, duplicate: true, interestCount: r.interestCount};
@@ -316,18 +317,20 @@ exports.hideUnonboardedListings = onSchedule(
 
 // ── payoutSetupReminders (r422) ────────────────────────────────────────
 // Every 30 min: every seller who can't take payment yet and has a listing
-// buyers can see gets whichever reminder is due (right after save, 24h, 3d,
-// 7d; max 4; quiet hours 21-08 seller-local, Central by default). Reminders 1
-// and 4 go by push and email, 2 and 3 by push with email when no push lands.
-// Sellers who turn out to be charges-enabled are published / their waiting
-// buyers told instead (self-heal for a missed webhook) and their reminders
-// cancelled. The per-seller log (payoutReminders/{uid}) makes every run
-// idempotent. All logic: lib/payoutReminders.js.
-// 2026-11-30: listings are live before payouts, so the sellers to look at
-// are the owners of (a) older hidden/awaiting_payouts listings, (b) live
-// listings created in the last REMINDER_SCAN_DAYS days and (c) listings with
-// a buyer still waiting to be told.
-const REMINDER_SCAN_DAYS = 9; // last reminder is day 7, plus quiet-hours slack
+// buyers can see gets whichever reminder is due (at their anchor, then 24h,
+// 3d, 7d; max 4; quiet hours 21-08 seller-local, Central by default).
+// Reminders 1 and 4 go by push and email, 2 and 3 by push with email when no
+// push lands. Sellers who turn out to be charges-enabled are published /
+// their waiting buyers told instead (self-heal for a missed webhook) and
+// their reminders cancelled. The per-seller log (payoutReminders/{uid}) makes
+// every run idempotent. All logic: lib/payoutReminders.js.
+// 2026-11-30: listings are live before payouts, so the scan no longer goes
+// by listing age. It reads every live listing (and the older hidden /
+// awaiting_payouts ones), groups them by seller, and keeps the sellers who
+// can't take payment: a listing made three weeks ago counts like one made
+// today. The anchor is the earliest clock start among a seller's listings
+// (listFirstCore.sellerAnchorMs, the hide pass's clock).
+// The sweep itself is lib/payoutReminders.runReminderSweep.
 exports.payoutSetupReminders = onSchedule(
     {
       schedule: "every 30 minutes",
@@ -338,64 +341,15 @@ exports.payoutSetupReminders = onSchedule(
       secrets: EMAIL_SECRETS,
     },
     async () => {
-      const db = admin.firestore();
-      const pr = require("./lib/payoutReminders");
-      const summary = {sellers: 0, sent: 0, published: 0, skipped: {}};
-      // heal = a ready seller here means a missed webhook: publish / tell buyers.
-      const heal = new Set();
-      const remind = new Set();
-      try {
-        const snap = await db.collection("listings")
-            .where("status", "==", HIDDEN_STATUS)
-            .where("hiddenReason", "==", AWAITING_REASON)
-            .limit(1000).get();
-        snap.docs.forEach((d) => { const s = d.data().sellerId; if (s) { heal.add(s); remind.add(s); } });
-      } catch (e) {
-        logger.error("[payoutReminders] scan failed", e);
-        return;
-      }
-      try {
-        const since = admin.firestore.Timestamp.fromMillis(Date.now() - REMINDER_SCAN_DAYS * 86400000);
-        // Same (status ASC, createdAt DESC) index the hide pass uses.
-        const live = await db.collection("listings")
-            .where("status", "==", "active")
-            .where("createdAt", ">=", since)
-            .orderBy("createdAt", "desc")
-            .limit(1000).get();
-        live.docs.forEach((d) => { const s = d.data().sellerId; if (s) remind.add(s); });
-      } catch (e) {
-        logger.error("[payoutReminders] live scan failed", e);
-      }
-      try {
-        const waiting = await db.collection("listingInterest")
-            .where("notifiedAt", "==", null).limit(500).get();
-        waiting.docs.forEach((d) => { const s = d.data().sellerId; if (s) heal.add(s); });
-      } catch (e) {
-        logger.error("[payoutReminders] waiting-buyer scan failed", e);
-      }
-      const sellers = [...new Set([...heal, ...remind])];
-      summary.sellers = sellers.length;
-      const userSnaps = [];
-      for (let i = 0; i < sellers.length; i += 100) {
-        userSnaps.push(...await db.getAll(...sellers.slice(i, i + 100).map((id) => db.collection("users").doc(id))));
-      }
-      for (const us of userSnaps) {
-        const uid = us.id;
-        try {
-          if (us.exists && us.data().stripeChargesEnabled === true) {
-            if (!heal.has(uid)) continue; // an ordinary ready seller with a new listing
-            const r = await onSellerChargesReady(uid);
-            summary.published += (r && r.published) || 0;
-            continue;
-          }
-          if (!remind.has(uid)) continue;
-          const r = await pr.runReminderForSeller(uid, {trigger: "schedule"});
-          if (r.sent) summary.sent++;
-          else summary.skipped[r.reason] = (summary.skipped[r.reason] || 0) + 1;
-        } catch (e) {
-          logger.warn(`[payoutReminders] seller ${uid} failed`, e && e.message);
-        }
-      }
+      const tl = require("./lib/testAccounts");
+      const tctx = tl.adminCtx();
+      const summary = await require("./lib/payoutReminders").runReminderSweep({
+        // A ready seller with something still held back: publish / tell buyers
+        // (cancels their reminders first).
+        onSellerReady: onSellerChargesReady,
+        // 2026-11-16 rule: a QA seller is never reminded.
+        isTestUid: (uid) => tl.isTestUid(uid, tctx),
+      });
       logger.info("[payoutReminders] done", summary);
     },
 );

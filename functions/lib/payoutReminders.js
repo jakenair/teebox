@@ -2,12 +2,20 @@
 /**
  * Payout-setup reminders (r422, founder approval 2026-11-19).
  *
- * Who: a seller who can't take payment yet and has a listing buyers can
- *      see (status "active"; 2026-11-30: listings go live before payouts), or
- *      an older one still saved as "hidden" / "awaiting_payouts".
- * When: right after the listing saves, then 24h, 3 days and 7 days after the
- *      first one. 4 reminders at most, then stop. Cancelled the moment the
- *      seller is charges-enabled.
+ * Who: ANY seller who can't take payment yet and has a non-test listing
+ *      buyers can see (status "active"; 2026-11-30: listings go live before
+ *      payouts), or an older one still saved as "hidden" / "awaiting_payouts".
+ *      How old the listing is doesn't matter.
+ * When: at the seller's anchor, then 24h, 3 days and 7 days after it. 4
+ *      reminders at most, then stop. Cancelled the moment the seller is
+ *      charges-enabled. The anchor is the EARLIEST clock start among those
+ *      listings, clock start = max(createdAt, publishedAt,
+ *      config/listFirst.clockEpochMs): the same clock the hide pass uses
+ *      (lib/listFirstCore.clockStartMs), so the listing is hidden one day
+ *      after reminder 4.
+ *      A seller who already used up four reminders gets the sequence once
+ *      more when their anchor has moved later (the clock epoch was set, or
+ *      their old listings are gone and a new one is live): see needsNewCycle.
  * How:  2026-11-30: reminders 1 and 4 go by push AND email. Reminders 2 and
  *      3 go by push; email (Resend, category payoutReminders, honors
  *      unsubscribe) only when no push was delivered (no valid token / push
@@ -48,6 +56,9 @@ const SETUP_URL = "https://teeboxmarket.com/?payouts=setup";
 const SETUP_DEEPLINK = "teebox://payouts/setup";
 // 2026-11-30: reminders 1 and 4 always send the email as well as the push.
 const BOTH_CHANNEL_STAGES = [1, MAX_REMINDERS];
+// A used-up log starts over only when the seller's anchor is later than the
+// log's by more than this (never for timestamp noise).
+const NEW_CYCLE_MIN_SHIFT_MS = HOUR;
 
 // ── pure helpers ────────────────────────────────────────────────────────
 
@@ -93,6 +104,44 @@ function dueStage(log, nowMs) {
   const last = lastSentMs(log);
   if (last && nowMs - last < MIN_GAP_MS) return {stage: null, reason: "min-gap"};
   return {stage: due, supersede: open.filter((n) => n !== due)};
+}
+
+/**
+ * Should a seller whose log is used up (4 sent, or done) get the sequence
+ * again? Only when the anchor computed from their listings now is later than
+ * the log's anchor by more than an hour. Never for a log that is cancelled,
+ * still in progress, without an anchor, or inside its skipUntilMs window. Pure.
+ */
+function needsNewCycle(log, anchorMs, nowMs) {
+  if (!log || log.cancelledAtMs) return false;
+  if (log.skipUntilMs && Number(nowMs) < Number(log.skipUntilMs)) return false;
+  if (!(Number(log.count || 0) >= MAX_REMINDERS || log.doneAtMs)) return false;
+  const was = Number(log.anchorMs);
+  const is = Number(anchorMs);
+  if (!Number.isFinite(was) || !Number.isFinite(is) || is <= 0) return false;
+  return is - was > NEW_CYCLE_MIN_SHIFT_MS;
+}
+
+/** The log as it is after a new cycle starts: old data kept under `previous`. Pure. */
+function newCycleLog(log, anchorMs, nowMs) {
+  const cycle = Number(log.cycle || 1);
+  return {
+    anchorMs: Number(anchorMs), sent: {}, skipped: {}, count: 0, doneAtMs: null,
+    cycle: cycle + 1, cycleStartedAtMs: nowMs,
+    previous: {cycle, anchorMs: log.anchorMs == null ? null : log.anchorMs, sent: log.sent || {}, skipped: log.skipped || {},
+      count: Number(log.count || 0), doneAtMs: log.doneAtMs || null},
+  };
+}
+
+/**
+ * Cheap check for the schedule: could this seller be due anything now? True
+ * for a seller with no log yet, one who needs a new cycle, or one with a
+ * stage due. Quiet hours and claims are decided later. Pure.
+ */
+function mayBeDue(log, anchorMs, nowMs) {
+  if (!log || !Number.isFinite(Number(log.anchorMs))) return true;
+  if (needsNewCycle(log, anchorMs, nowMs)) return true;
+  return dueStage(log, nowMs).stage != null;
 }
 
 /** Minutes since local midnight in `tz` (falls back to Central on a bad tz). */
@@ -299,13 +348,11 @@ function pickListing(listings, nowMs) {
   return {listing: newest.l, views: 0};
 }
 
-function anchorFrom(listings, nowMs) {
-  let a = 0;
-  for (const l of listings || []) {
-    const t = (l.awaitingSince && l.awaitingSince.toMillis && l.awaitingSince.toMillis()) ||
-      (l.createdAt && l.createdAt.toMillis && l.createdAt.toMillis()) || 0;
-    if (t && (!a || t < a)) a = t;
-  }
+// 2026-11-30: the earliest clock start among the seller's waiting listings
+// (lib/listFirstCore.sellerAnchorMs, the hide pass's clock). Now when no
+// listing has a usable date.
+function anchorFrom(listings, nowMs, clockEpochMs) {
+  const a = require("./listFirstCore").sellerAnchorMs(listings, clockEpochMs);
   return a && a <= nowMs ? a : nowMs;
 }
 
@@ -331,14 +378,16 @@ function defaultDeps() {
 }
 
 // 2026-11-30: a not-ready seller's live listings count, as do older ones
-// still saved hidden / awaiting_payouts. Equality-only queries, no new index.
+// still saved hidden / awaiting_payouts. Test listings never do. Equality-only
+// queries, no new index.
 async function awaitingListings(db, uid) {
   const [live, waiting] = await Promise.all([
     db.collection("listings").where("sellerId", "==", uid).where("status", "==", "active").limit(50).get(),
     db.collection("listings").where("sellerId", "==", uid).where("status", "==", AWAITING_STATUS)
         .where("hiddenReason", "==", AWAITING_REASON).limit(50).get(),
   ]);
-  return [...live.docs, ...waiting.docs].map((d) => ({id: d.id, ...d.data()}));
+  const {waitsOnPayouts} = require("./listFirstCore");
+  return [...live.docs, ...waiting.docs].map((d) => ({id: d.id, ...d.data()})).filter((l) => waitsOnPayouts(l, l.id));
 }
 
 /**
@@ -346,11 +395,11 @@ async function awaitingListings(db, uid) {
  * start + 8 days (lib/listFirstCore). 0 when there is no clock (config doc
  * missing), the listing isn't live, or the day has already passed.
  */
-async function hideAtMsFor(db, listing, nowMs) {
+function hideAtMsFor(listing, nowMs, clockEpochMs) {
   try {
     if (!listing || listing.status !== "active") return 0;
     const core = require("./listFirstCore");
-    const at = core.payoutHideAtMs(listing, await core.readClockEpochMs(db));
+    const at = core.payoutHideAtMs(listing, clockEpochMs);
     return at && at > nowMs ? at : 0;
   } catch (_e) {
     return 0;
@@ -398,41 +447,58 @@ async function runReminderForSeller(uid, opts = {}) {
   const listings = await awaitingListings(db, uid);
   if (!listings.length) return {uid, sent: false, reason: "no-awaiting-listings"};
   if (isQuietNow(user, nowMs)) return {uid, sent: false, reason: "quiet-hours"};
+  // One clock for the anchor and the hide date (the schedule passes it in).
+  const clockEpochMs = Object.prototype.hasOwnProperty.call(opts, "clockEpochMs") ?
+    opts.clockEpochMs : await require("./listFirstCore").readClockEpochMs(db);
+  const anchorNow = anchorFrom(listings, nowMs, clockEpochMs);
 
   // Claim the stage (transaction) so concurrent producers can't both send.
   const claimed = await db.runTransaction(async (tx) => {
     const s = await tx.get(logRef);
-    const log = s.exists ? (s.data() || {}) : {};
+    let log = s.exists ? (s.data() || {}) : {};
     const patch = {};
+    // A seller who used up the old four reminders and whose anchor has moved
+    // later starts the sequence over, once. update(): whole fields are
+    // replaced, so the old `sent` / `skipped` entries don't survive a merge.
+    let fresh = null;
+    if (s.exists && needsNewCycle(log, anchorNow, nowMs)) {
+      fresh = newCycleLog(log, anchorNow, nowMs);
+      log = {...log, ...fresh};
+    }
+    const write = (o) => {
+      if (fresh) tx.update(logRef, {...fresh, ...o});
+      else if (Object.keys(o).length) tx.set(logRef, o, {merge: true});
+    };
     if (!Number.isFinite(Number(log.anchorMs))) {
-      log.anchorMs = anchorFrom(listings, nowMs);
+      log.anchorMs = anchorNow;
       patch.anchorMs = log.anchorMs;
       patch.createdAtMs = nowMs;
     }
     if (log.claim && log.claim.atMs && nowMs - Number(log.claim.atMs) < CLAIM_STALE_MS) {
-      if (Object.keys(patch).length) tx.set(logRef, patch, {merge: true});
+      write(patch);
       return {stage: null, reason: "claimed-elsewhere"};
     }
     const d = dueStage(log, nowMs);
     if (!d.stage) {
-      if (Object.keys(patch).length) tx.set(logRef, patch, {merge: true});
+      write(patch);
       return d;
     }
     const skipped = {};
     (d.supersede || []).forEach((n) => { skipped[n] = {atMs: nowMs, reason: "superseded"}; });
-    tx.set(logRef, {...patch, claim: {stage: d.stage, atMs: nowMs, trigger},
-      ...(Object.keys(skipped).length ? {skipped} : {})}, {merge: true});
-    return {stage: d.stage};
+    write({...patch, claim: {stage: d.stage, atMs: nowMs, trigger},
+      ...(Object.keys(skipped).length ? {skipped} : {})});
+    return {stage: d.stage, cycle: Number(log.cycle || 1), newCycle: !!fresh};
   });
   if (!claimed.stage) return {uid, sent: false, reason: claimed.reason};
   const stage = claimed.stage;
+  const cycle = claimed.cycle || 1;
 
   // Name a live listing when there is one (2026-11-30).
   const liveOnes = listings.filter((l) => l.status === "active");
   const pool = liveOnes.length ? liveOnes : listings;
   const {listing, views} = pickListing(pool, nowMs);
   const label = itemLabel(listing);
-  const date = shortDate(await hideAtMsFor(db, listing, nowMs), quietWindowFor(user).tz);
+  const date = shortDate(hideAtMsFor(listing, nowMs, clockEpochMs), quietWindowFor(user).tz);
   const copy = copyFor(stage, {label, more: pool.length - 1, views, date, live: liveOnes.length > 0});
 
   let channel = null;
@@ -471,7 +537,8 @@ async function runReminderForSeller(uid, opts = {}) {
         emailRes = await deps.sendEmail({
           to, uid, react: Tpl(ctx), subject: Tpl.subject(ctx),
           category: EMAIL_CATEGORY, template: "PayoutSetupReminder",
-          idempotencyKey: `payout-reminder-${uid}-${stage}`,
+          // A later cycle is a new email, not a repeat of cycle 1's.
+          idempotencyKey: cycle > 1 ? `payout-reminder-${uid}-c${cycle}-${stage}` : `payout-reminder-${uid}-${stage}`,
         });
       } catch (e) {
         emailRes = {skipped: true, reason: "email-error"};
@@ -495,7 +562,7 @@ async function runReminderForSeller(uid, opts = {}) {
       }, {merge: true});
     });
     deps.logger.info(`[payoutReminders] sent stage ${stage} to ${uid} via ${channel} (${trigger})`);
-    return {uid, sent: true, stage, channel, title: copy.title};
+    return {uid, sent: true, stage, channel, title: copy.title, cycle, ...(claimed.newCycle ? {newCycle: true} : {})};
   }
   // No channel reached the seller (no token AND no email / unsubscribed).
   // Record it so the stage isn't retried every 30 minutes forever.
@@ -508,11 +575,137 @@ async function runReminderForSeller(uid, opts = {}) {
   return {uid, sent: false, reason: "no-channel", stage};
 }
 
+const SWEEP_SCAN_LIMIT = 2000;
+
+/**
+ * The scheduled pass (payoutSetupReminders, every 30 min). Finds every seller
+ * who can't take payment and has a listing that waits on payouts, whatever
+ * the listing's age, and sends whichever reminder is due.
+ *
+ * Reads per run: every live listing (up to SWEEP_SCAN_LIMIT) and every hidden
+ * / awaiting_payouts listing (up to 1000), as projections; up to 500 open
+ * listingInterest rows; one users doc per distinct seller found; one
+ * payoutReminders doc per seller who can't take payment; config/listFirst.
+ * Only a seller with a reminder actually due costs more (runReminderForSeller).
+ *
+ * @param {{nowMs?:number, deps?:object, onSellerReady?:function, isTestUid?:function}} opts
+ *   onSellerReady(uid): a charges-enabled seller who still has an
+ *   awaiting_payouts listing or a waiting buyer (missed webhook).
+ *   isTestUid(uid): QA sellers are never reminded; an error counts as QA.
+ * @return {Promise<object>} summary for the log
+ */
+async function runReminderSweep(opts = {}) {
+  const deps = opts.deps || defaultDeps();
+  const db = deps.db;
+  const nowMs = opts.nowMs || Date.now();
+  const core = require("./listFirstCore");
+  const summary = {scanned: 0, sellers: 0, unready: 0, sent: 0, published: 0, readyHandled: 0,
+    testSkipped: 0, notDue: 0, skipped: {}};
+  // heal = a ready seller here means a missed webhook: publish / tell buyers.
+  const heal = new Set();
+  // seller uid -> their listings that wait on payouts (ids and dates only).
+  const bySeller = new Map();
+  const add = (d, extra) => {
+    const l = {id: d.id, ...(d.data() || {}), ...extra};
+    if (!l.sellerId || !core.waitsOnPayouts(l, d.id)) return;
+    if (!bySeller.has(l.sellerId)) bySeller.set(l.sellerId, []);
+    bySeller.get(l.sellerId).push(l);
+  };
+  const FIELDS = ["sellerId", "createdAt", "publishedAt", "isTest", "isTestListing"];
+  try {
+    const snap = await db.collection("listings")
+        .where("status", "==", AWAITING_STATUS)
+        .where("hiddenReason", "==", AWAITING_REASON)
+        .select(...FIELDS)
+        .limit(1000).get();
+    summary.scanned += snap.size;
+    snap.docs.forEach((d) => {
+      const sid = (d.data() || {}).sellerId;
+      if (sid) heal.add(sid);
+      add(d, {status: AWAITING_STATUS, hiddenReason: AWAITING_REASON});
+    });
+  } catch (e) {
+    deps.logger.error("[payoutReminders] scan failed", e);
+    return {...summary, error: "scan-failed"};
+  }
+  try {
+    // Every live listing, whatever its age. Single-field index only.
+    const live = await db.collection("listings")
+        .where("status", "==", "active")
+        .select(...FIELDS)
+        .limit(SWEEP_SCAN_LIMIT).get();
+    summary.scanned += live.size;
+    if (live.size >= SWEEP_SCAN_LIMIT) {
+      deps.logger.warn(`[payoutReminders] live scan hit its limit (${SWEEP_SCAN_LIMIT}); some sellers were not looked at`);
+    }
+    live.docs.forEach((d) => add(d, {status: "active"}));
+  } catch (e) {
+    deps.logger.error("[payoutReminders] live scan failed", e);
+  }
+  try {
+    const waiting = await db.collection("listingInterest")
+        .where("notifiedAt", "==", null).limit(500).get();
+    waiting.docs.forEach((d) => { const sid = d.data().sellerId; if (sid) heal.add(sid); });
+  } catch (e) {
+    deps.logger.error("[payoutReminders] waiting-buyer scan failed", e);
+  }
+  const sellers = [...new Set([...heal, ...bySeller.keys()])];
+  summary.sellers = sellers.length;
+  const getAll = async (col, ids) => {
+    const out = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      out.push(...await db.getAll(...ids.slice(i, i + 100).map((id) => db.collection(col).doc(id))));
+    }
+    return out;
+  };
+  const userSnaps = await getAll("users", sellers);
+  const unready = [];
+  for (const us of userSnaps) {
+    if (us.exists && us.data().stripeChargesEnabled === true) {
+      // Ready: never reminded. One with a listing still held back or a buyer
+      // still waiting is published / its buyers told, and its log cancelled.
+      if (!heal.has(us.id)) continue;
+      try {
+        const r = opts.onSellerReady ? await opts.onSellerReady(us.id) : await cancelReminders(us.id, "charges-enabled", deps);
+        summary.published += (r && r.published) || 0;
+        summary.readyHandled++;
+      } catch (e) {
+        deps.logger.warn(`[payoutReminders] seller ${us.id} failed`, e && e.message);
+      }
+    } else if (bySeller.has(us.id)) {
+      unready.push(us.id);
+    }
+  }
+  summary.unready = unready.length;
+  const clockEpochMs = await core.readClockEpochMs(db);
+  const logSnaps = unready.length ? await getAll(LOG_COLLECTION, unready) : [];
+  for (const ls of logSnaps) {
+    const uid = ls.id;
+    try {
+      const anchor = core.sellerAnchorMs(bySeller.get(uid), clockEpochMs);
+      // Nothing due and no new cycle: no further reads for this seller.
+      if (!mayBeDue(ls.exists ? ls.data() : null, anchor, nowMs)) { summary.notDue++; continue; }
+      let testSeller = false;
+      if (opts.isTestUid) {
+        try { testSeller = await opts.isTestUid(uid); } catch (_e) { testSeller = true; }
+      }
+      if (testSeller) { summary.testSkipped++; continue; }
+      const r = await runReminderForSeller(uid, {trigger: "schedule", clockEpochMs, nowMs, deps});
+      if (r.sent) summary.sent++;
+      else summary.skipped[r.reason] = (summary.skipped[r.reason] || 0) + 1;
+    } catch (e) {
+      deps.logger.warn(`[payoutReminders] seller ${uid} failed`, e && e.message);
+    }
+  }
+  return summary;
+}
+
 module.exports = {
   CADENCE_MS, MAX_REMINDERS, MIN_GAP_MS, CLAIM_STALE_MS, VIEW_BADGE_MIN,
   AWAITING_STATUS, AWAITING_REASON, EMAIL_CATEGORY, PUSH_CATEGORY, LOG_COLLECTION,
   SETUP_URL, SETUP_DEEPLINK, DEFAULT_TZ, BOTH_CHANNEL_STAGES,
+  NEW_CYCLE_MIN_SHIFT_MS, needsNewCycle, newCycleLog, mayBeDue,
   dueStage, isQuietNow, quietWindowFor, localMinutes, itemLabel, copyFor, legacyCopyFor, shortDate,
   pickListing, anchorFrom, realViews7d,
-  runReminderForSeller, cancelReminders, awaitingListings,
+  runReminderForSeller, runReminderSweep, SWEEP_SCAN_LIMIT, cancelReminders, awaitingListings,
 };

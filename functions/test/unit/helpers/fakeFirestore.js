@@ -50,6 +50,7 @@ function fakeFirestore(seed = {}) {
       orderBy: (f) => query(c, {...st, order: [...st.order, f]}),
       startAfter: (...a) => query(c, {...st, after: a}),
       limit: (n) => query(c, {...st, limit: n}),
+      select: () => query(c, st),
       get: async () => {
         const depth = c.split("/").length + 1;
         let rows = [...store.keys()].filter((p) => p.startsWith(c + "/") && p.split("/").length === depth).map(snap);

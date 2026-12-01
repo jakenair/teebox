@@ -6685,9 +6685,11 @@ async function renewListing(listingId) {
     const expiresAt = new Date(Date.now() + 182 * 24 * 60 * 60 * 1000);
     // 2026-11-30: a renewal goes back to active whether or not the seller is
     // payment-ready (live, not buyable until payouts). The read only picks
-    // the toast. Until firestore.rules allow expired -> active for a
-    // not-ready seller, that write is refused, so fall back to the r422
-    // hidden/awaiting_payouts renewal instead of failing the renew.
+    // the toast. firestore.rules in this branch allow expired -> active for
+    // a not-ready seller, but the web ships on its own: until those rules
+    // are deployed the write is refused, so fall back to the r422
+    // hidden/awaiting_payouts renewal instead of failing the renew. Dead
+    // code once the rules are live; safe to delete then.
     let ready = window.STRIPE_CHARGES_ENABLED === true;
     let prevStatus = '';
     try {
@@ -7803,6 +7805,21 @@ async function payOffer(offerId, listingId, agreedAmount) {
       if (!window.PRODUCTS.some(x => String(x.id) === String(p.id))) window.PRODUCTS.push(p);
     }
     if (p.status === 'sold') { showToast('This item has already sold.'); return; }
+    // 2026-11-30: every pay action on an offer comes through here (the Pay
+    // button and an accepted counter). While the seller hasn't finished
+    // payout setup (public profiles.chargesReady), say so and don't open
+    // checkout. A failed or missing read goes on to checkout as before; the
+    // server refuses safely.
+    if (p.sellerId) {
+      let _waiting = false;
+      try {
+        const { getFirestore: gfP, doc: docP, getDocFromServer } =
+          await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+        const ps = await getDocFromServer(docP(gfP(), 'profiles', String(p.sellerId)));
+        _waiting = !!(ps.exists() && ps.data().chargesReady !== true);
+      } catch (_e) { _waiting = false; }
+      if (_waiting) { showToast('Accepted. Waiting on the seller’s payout setup.'); return; }
+    }
     // Close any open offer modals before the checkout sheet opens.
     document.querySelectorAll('.info-backdrop.open').forEach(b => b.classList.remove('open'));
     window.openCheckout(String(listingId), 1, { offerId: String(offerId), offerAmount: Number(agreedAmount) || undefined });
@@ -7937,7 +7954,8 @@ async function acceptOffer(offerId, listingId, buyerId, amount) {
   if (!window.CURRENT_USER || !offerId) return;
   // 2026-11-30: a seller without payouts can accept; the buyer pays once
   // payout setup is done (the server tells both sides).
-  const _acceptText = ownerPayoutsUnready(window.SHOP_DATA && window.SHOP_DATA.profile)
+  const _sellerUnready = ownerPayoutsUnready(window.SHOP_DATA && window.SHOP_DATA.profile);
+  const _acceptText = _sellerUnready
     ? 'Accept this offer? The buyer can pay as soon as you set up payouts. We’ll remind you.'
     : `Accept this $${Number(amount).toLocaleString()} offer? The buyer will be able to pay this price right away — the listing stays live until someone pays.`;
   if (!confirm(_acceptText)) return;
@@ -7950,12 +7968,18 @@ async function acceptOffer(offerId, listingId, buyerId, amount) {
       respondedAt: serverTimestamp(),
     });
     invalidateNotifCache();
-    showToast('Offer accepted. The buyer can pay now — we notified them.', 'success');
+    // 2026-11-30: an unready seller's buyer can't pay yet, so neither the
+    // toast nor the chat message says they can.
+    showToast(_sellerUnready
+      ? 'Offer accepted. The buyer can pay as soon as you set up payouts.'
+      : 'Offer accepted. The buyer can pay now — we notified them.', 'success');
     // Let the buyer know it's ready to pay (in-app chat context, best-effort).
     // The buyer's own "My Offers" now shows a Pay button; this is just a nudge.
     if (listingId && buyerId) {
       try {
-        await openChatForListingAsSeller(listingId, buyerId, `Your $${Number(amount).toLocaleString()} offer is accepted — open "My Offers" to pay and I'll ship it out.`);
+        await openChatForListingAsSeller(listingId, buyerId, _sellerUnready
+          ? `Your $${Number(amount).toLocaleString()} offer is accepted. I'm finishing payout setup, and TeeBox will tell you when you can pay.`
+          : `Your $${Number(amount).toLocaleString()} offer is accepted — open "My Offers" to pay and I'll ship it out.`);
       } catch (_e) { /* fallback: just toast */ }
     }
     renderSellerOffers();
@@ -14034,6 +14058,16 @@ window.__ensureVerifiedClaimFresh = async function() {
 // notified". Guests sign in first (replay lands back here). Server records
 // listingInterest/{listingId}_{uid}, nudges the seller, and notifies this
 // buyer when the seller becomes charges-ready. Idempotent per buyer+listing.
+// 2026-11-30: the callable itself, shared by the button below and by a
+// checkout the server refused with seller_not_ready (index.html). Signed-in
+// callers only; throws what the callable throws.
+window.tbNotifySellerInterest = async (listingId) => {
+  const { getFunctions, httpsCallable } =
+    await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
+  const fn = httpsCallable(getFunctions(), 'notifySellerInterest');
+  const res = await fn({ listingId: String(listingId) });
+  return (res && res.data) || {};
+};
 A['notify-seller-setup']     = async () => {
   const pid = currentDetailId;
   if (!pid) return;
@@ -14042,11 +14076,7 @@ A['notify-seller-setup']     = async () => {
   const prev = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = 'One sec…'; }
   try {
-    const { getFunctions, httpsCallable } =
-      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
-    const fn = httpsCallable(getFunctions(), 'notifySellerInterest');
-    const res = await fn({ listingId: String(pid) });
-    const d = (res && res.data) || {};
+    const d = await window.tbNotifySellerInterest(pid);
     if (d.alreadyBuyable) {
       // Seller finished while the buyer was looking — reload the card as buyable.
       showToast('Good news — this is buyable now.', 'success');
