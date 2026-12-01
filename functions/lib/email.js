@@ -207,8 +207,16 @@ async function preflightAllowed({uid, to, category}) {
   // (Matches original behavior — change here would affect order
   // confirmation deliverability and isn't in scope for this commit.)
   if (isTransactional(category)) return {allowed: true};
-  if (!uid) return {allowed: true}; // no uid, no prefs to check
   const db = admin.firestore();
+  // 2026-11-30: an address that bounced or complained is suppressed under a
+  // key made from the address, with or without an account.
+  try {
+    const key = typeof to === "string" ? require("./bounceHandling").addrKey(to) : "";
+    if (key && (await db.collection("emailSuppressions").doc(key).get()).exists) {
+      return {allowed: false, reason: "suppressed"};
+    }
+  } catch (_e) { /* fail open on read error */ }
+  if (!uid) return {allowed: true}; // no uid, no prefs to check
   try {
     const supSnap = await db.collection("emailSuppressions").doc(uid).get();
     if (supSnap.exists) return {allowed: false, reason: "suppressed"};

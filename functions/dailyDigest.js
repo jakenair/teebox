@@ -71,6 +71,11 @@ exports.dailyActivityDigest = onSchedule(
         if (!to.length) throw new Error("DIGEST_RECIPIENTS is not set");
         const r = await runDigest(admin.firestore(), date, {to, auth: admin.auth()});
         logger.info("dailyActivityDigest", {date, sent: r.sent, of: r.of, errors: r.metrics.errors.length});
+        // 2026-11-30: a day with over 5% of mail bouncing gets an alert.
+        if (core.bounceAlert(r.metrics)) {
+          await opsAlert("warn", "Email bounce rate above 5%", {date, sent: r.metrics.health.emailsSent,
+            bounced: r.metrics.health.emailsBounced, complaints: r.metrics.health.emailsComplained});
+        }
         if (r.sent < r.of) throw new Error(`sent ${r.sent} of ${r.of}`);
       } catch (e) {
         await opsAlert("warn", "Daily digest did not go out", {date, error: String(e && e.message || e)});

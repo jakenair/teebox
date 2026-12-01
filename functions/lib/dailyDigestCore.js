@@ -183,6 +183,13 @@ async function collect(db, date, ctx = {}) {
   };
 }
 
+/** True when a day's bounces are worth an alert: 20+ sent and over 5% bounced; pure. */
+function bounceAlert(m) {
+  const sent = n(m && m.health && m.health.emailsSent);
+  const b = n(m && m.health && m.health.emailsBounced);
+  return sent >= 20 && b / sent > 0.05;
+}
+
 /** Seven snapshots → totals; pure. */
 function weekly(days) {
   const s = (f) => days.reduce((a, d) => a + n(f(d)), 0);
@@ -225,7 +232,8 @@ function render(m, x = {}) {
       ["Listings viewed", num(m.demand.listingsViewed), ""], ["Conversations started", num(m.demand.conversations), delta(1, p && p.demand.conversations)], ["Saved searches", num(m.demand.savedSearches), ""]]],
     ["Health", [["Orders not shipped after 3 days", num(m.health.ordersUnshippedOver3Days), ""], ["Listings waiting for review", num(m.health.holdsPending), ""], ["Photo flags", num(m.health.flagged), ""],
       ["Reports", num(m.health.reports), ""], ["New $300 and up to look at", num(m.health.highValueToSee), ""],
-      ["Emails sent (UTC day)", num(m.health.emailsSent), ""], ["Bounced / complaints", `${num(m.health.emailsBounced)} / ${num(m.health.emailsComplained)}`, ""]]],
+      ["Emails sent (UTC day)", num(m.health.emailsSent), ""], ["Bounced / complaints", `${num(m.health.emailsBounced)} / ${num(m.health.emailsComplained)}`,
+        n(m.health.emailsSent) ? `${Math.round(1000 * n(m.health.emailsBounced) / n(m.health.emailsSent)) / 10}% of sent bounced` : ""]]],
   ];
   if (x.week) {
     const w = x.week, l = x.lastWeek || null;
@@ -247,5 +255,5 @@ function render(m, x = {}) {
   return {subject, html, text};
 }
 
-module.exports = {teamFrom, teamOrder,
+module.exports = {teamFrom, teamOrder, bounceAlert,
   TZ, ctDate, ctMidnight, addDays, dayWindow, isMonday, moneyFrom, collect, weekly, render};

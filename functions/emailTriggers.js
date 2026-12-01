@@ -211,45 +211,14 @@ exports.resendWebhook = onRequest(
         }
 
         switch (type) {
-          case "email.bounced": {
-            // Hard bounces only → suppress.
-            const hard = !bounceType || /hard|invalid|undeliverable/i.test(String(bounceType));
-            if (hard && uid) {
-              await db.collection("users").doc(uid).set(
-                  {emailSuppressed: true, emailSuppressedAt: admin.firestore.FieldValue.serverTimestamp()},
-                  {merge: true},
-              );
-              await db.collection("emailSuppressions").doc(uid).set({
-                uid,
-                email,
-                reason: "hard-bounce",
-                bounceType: bounceType || null,
-                at: admin.firestore.FieldValue.serverTimestamp(),
-              });
-            } else {
-              logger.info("soft bounce — logged only", {bounceType});
-            }
-            break;
-          }
+          // 2026-11-30: bounces and complaints go through lib/bounceHandling
+          // (Resend's "Permanent" was never recognised as a hard bounce here).
+          case "email.bounced":
           case "email.complained": {
-            if (uid) {
-              await db.collection("users").doc(uid).set(
-                  {emailSuppressed: true},
-                  {merge: true},
-              );
-              await db.collection("emailSuppressions").doc(uid).set({
-                uid,
-                email,
-                reason: "complaint",
-                at: admin.firestore.FieldValue.serverTimestamp(),
-              });
-              await db.collection("complaints").doc(uid).set({
-                uid,
-                email,
-                at: admin.firestore.FieldValue.serverTimestamp(),
-                payload: data,
-              });
-            }
+            const out = await require("./lib/bounceHandling").handleDeliveryFailure(
+                db, admin.firestore.FieldValue.serverTimestamp(), {type, data});
+            logger.info("resendWebhook: delivery failure", {type, action: out.action, kind: out.kind || null,
+              softCount: out.softCount == null ? null : out.softCount, hasUid: !!out.uid});
             break;
           }
           case "email.delivered":
