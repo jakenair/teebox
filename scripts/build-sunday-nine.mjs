@@ -50,6 +50,7 @@ const ALIASES = {
   "Sam Bennett": ["Samuel Bennett"],
   "Haotong Li": ["Li Haotong"],
   "Cameron Davis": ["Cam Davis"],
+  "Cam Davis": ["Cameron Davis"],
   "K.H. Lee": ["Kyoung-Hoon Lee"],
   "Kyoung-Hoon Lee": ["K.H. Lee"],
   "Sam Stevens": ["Samuel Stevens"],
@@ -219,7 +220,11 @@ function main() {
 
   mkdirSync(OUT_DIR, {recursive: true});
   mkdirSync(FN_DATA, {recursive: true});
-  const playersJson = JSON.stringify({version: 1, count: players.length, players});
+  // The day the sheet was last checked against results (scripts/audit-sunday-nine.mjs).
+  // Shown under the rules so players know how current the records are.
+  const asOfPath = resolve(ROOT, "data/sunday-nine/as-of.json");
+  const asOf = existsSync(asOfPath) ? JSON.parse(readFileSync(asOfPath, "utf8")).date : undefined;
+  const playersJson = JSON.stringify({version: 1, count: players.length, asOf, players});
   const gridsJson = JSON.stringify({version: 1, epoch: SUNDAY_NINE_EPOCH, grids}, null, 1);
   writeFileSync(resolve(OUT_DIR, "players.json"), playersJson);
   writeFileSync(gridsPath, gridsJson);

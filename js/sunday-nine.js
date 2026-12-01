@@ -110,11 +110,12 @@ async function loadData() {
     loadSchedule(),
   ]);
   if (!pr.ok || !gr.ok) throw new Error('sunday-nine data ' + pr.status + '/' + gr.status);
-  const players = (await pr.json()).players;
+  const pj = await pr.json();
+  const players = pj.players;
   const pinned = (await gr.json()).grids;
   let logos = {};
   try { if (lr && lr.ok) logos = (await lr.json()).logos || {}; } catch (_) {}
-  S.data = { players, byId: Object.fromEntries(players.map((p) => [p.id, p])), pinned, logos, schedule, scheduleAt: Date.now() };
+  S.data = { players, asOf: pj.asOf || '', byId: Object.fromEntries(players.map((p) => [p.id, p])), pinned, logos, schedule, scheduleAt: Date.now() };
   return S.data;
 }
 
@@ -351,6 +352,10 @@ function render() {
     : R.id === 'v2'
     ? 'Name a pro who fits <strong>both</strong> the row and the column. One guess per square: right is a birdie, wrong is a double bogey. Each player only once.'
     : 'Name a pro who fits <strong>both</strong> the row and the column. Nine holes, par 27. First guess right is a birdie. Three guesses per square, and each player only once.';
+  // How current the player records are (players.json asOf, set at build).
+  if (sub && S.data && /^\d{4}-\d{2}-\d{2}$/.test(S.data.asOf || '')) {
+    sub.insertAdjacentText('beforeend', ' Player records are current through ' + prettyDate(S.data.asOf) + '.');
+  }
   // Strike-limit rules: one golf ball per miss allowed; each miss greys one.
   const sw = document.getElementById('s9Strikes');
   sw.hidden = !strikes;
