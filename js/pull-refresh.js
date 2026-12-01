@@ -234,9 +234,26 @@
     if (!s || s.__tbPtr) return;
     s.__tbPtr = true;
     s.addEventListener('touchstart', onStart, { passive: true });
-    s.addEventListener('touchmove', onMove, { passive: false });
     s.addEventListener('touchend', onEnd, { passive: true });
     s.addEventListener('touchcancel', onEnd, { passive: true });
+    // Perf G (2026-12-01): the touchmove handler has to be non-passive to own
+    // a pull (preventDefault), and a non-passive touchmove makes every touch
+    // scroll wait on JavaScript. A pull can only start with the scroller at
+    // the top, so the handler is attached only there (or while a pull is in
+    // progress) and removed once the feed is scrolled. It is in place before
+    // the touch starts, so the pull itself behaves exactly as before.
+    s.addEventListener('scroll', syncMoveListener, { passive: true });
+    syncMoveListener();
+  }
+  let moveAttached = false;
+  function syncMoveListener() {
+    const s = scroller();
+    if (!s) return;
+    const want = atTop() || !!(g && g.pulling);
+    if (want === moveAttached) return;
+    moveAttached = want;
+    if (want) s.addEventListener('touchmove', onMove, { passive: false });
+    else s.removeEventListener('touchmove', onMove);
   }
 
   // ── Foreground refresh ────────────────────────────────────────────────

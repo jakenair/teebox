@@ -1823,7 +1823,15 @@ async function openDetailModal(id) {
     // r448: the first photo loads the 800px copy; tap still opens the original.
     const firstSmall = (window.variantImgUrl && p.photos && photos[0] === window.safeImgUrl(p.photos[0]))
       ? window.variantImgUrl(p, 0, 'w800') : '';
-    window.buildIgSwiper(galleryEl, photos, p.name || '', firstSmall);
+    // Perf E: photos 2 onward use the 1200px copy and the thumbnail strip the
+    // 400px copy (both loaded the original). Only where the index still lines
+    // up with p.photos; '' keeps the original.
+    const lined = (i) => !!(p.photos && photos[i] === window.safeImgUrl(p.photos[i]));
+    const small = {
+      slides: photos.map((_u, i) => (i > 0 && lined(i)) ? tbSmallPhoto(p, i, 'w1200') : ''),
+      thumbs: photos.map((_u, i) => lined(i) ? tbSmallPhoto(p, i, 'w400') : ''),
+    };
+    window.buildIgSwiper(galleryEl, photos, p.name || '', firstSmall, small);
   }
   // Phase 3: heart with count on the detail photo too (same button, same
   // toggle); double-tap keeps working alongside it.
@@ -2062,7 +2070,20 @@ window.setMainPhoto = function() {};
 // - Tap on any slide opens the existing lightbox at the right index
 // - Photo count badge ("3/5") in the top-right
 // - 1 photo: no dots, no arrows, no badge — just the image
-window.buildIgSwiper = function(container, urls, alt, firstSmall) {
+// Perf E (2026-12-01): a pre-generated smaller copy of photo `idx` (w400 /
+// w800 / w1200 in photoVariants, written by optimizeListingPhoto), or '' when
+// the listing has none. Unlike variantImgUrl it returns exactly the size asked
+// for and never the original: the caller keeps the original as the fallback
+// for a copy that fails to load.
+function tbSmallPhoto(d, idx, size) {
+  try {
+    const v = d && d.photoVariants && d.photoVariants[String(idx || 0)];
+    return (v && v[size] && window.safeImgUrl && window.safeImgUrl(v[size])) || '';
+  } catch (_e) { return ''; }
+}
+// `small` (optional): { slides: [...], thumbs: [...] }, a smaller copy per
+// photo index ('' = use the original). The lightbox always opens `urls`.
+window.buildIgSwiper = function(container, urls, alt, firstSmall, small) {
   container.textContent = '';
   if (!urls || !urls.length) return;
   const single = urls.length < 2;
@@ -2092,9 +2113,12 @@ window.buildIgSwiper = function(container, urls, alt, firstSmall) {
     slide.className = 'ig-slide';
     slide.setAttribute('data-idx', String(i));
     const img = document.createElement('img');
-    if (i === 0 && firstSmall && firstSmall !== url) {
+    // Perf E: photos 2 onward load their 1200px copy; same fallback to the
+    // original as the first photo if the copy fails.
+    const slideSmall = i === 0 ? firstSmall : (small && small.slides && small.slides[i]);
+    if (slideSmall && slideSmall !== url) {
       img.addEventListener('error', () => { img.src = url; }, { once: true });
-      img.src = firstSmall;
+      img.src = slideSmall;
     } else img.src = url;
     img.alt = alt || '';
     img.loading = i === 0 ? 'eager' : 'lazy';
@@ -2137,7 +2161,12 @@ window.buildIgSwiper = function(container, urls, alt, firstSmall) {
       th.className = 'ig-thumb' + (i === 0 ? ' active' : '');
       th.setAttribute('aria-label', `Go to photo ${i + 1} of ${urls.length}`);
       const timg = document.createElement('img');
-      timg.src = url;
+      // Perf E: the strip shows the 400px copy, original on failure.
+      const thumbSmall = small && small.thumbs && small.thumbs[i];
+      if (thumbSmall && thumbSmall !== url) {
+        timg.addEventListener('error', () => { timg.src = url; }, { once: true });
+        timg.src = thumbSmall;
+      } else timg.src = url;
       timg.alt = '';
       timg.loading = 'lazy';
       timg.draggable = false;
@@ -3625,10 +3654,13 @@ async function hydrateInboxThumbs(convs) {
         if (snap.exists()) {
           const d = snap.data();
           const raw = d.photos && d.photos[0];
-          const photo = raw
+          const orig = raw
             ? (window.safeImgUrl ? window.safeImgUrl(raw) : String(raw))
             : '';
-          __inboxListingCache.set(id, { photo: photo, cat: d.cat || d.listingCat || '', title: d.title || '' });
+          // Perf E: a 44px thumbnail loads the 400px copy, not the original
+          // (photoOrig is the fallback if the copy fails to load).
+          const photo = (orig && tbSmallPhoto(d, 0, 'w400')) || orig;
+          __inboxListingCache.set(id, { photo: photo, photoOrig: orig, cat: d.cat || d.listingCat || '', title: d.title || '' });
         } else {
           // Listing deleted / not found -> gray placeholder (no icon).
           __inboxListingCache.set(id, null);
@@ -3659,6 +3691,21 @@ async function hydrateInboxThumbs(convs) {
         el.innerHTML = '';
         el.style.backgroundImage = `url("${entry.photo.replace(/"/g, '%22')}")`;
         el.setAttribute('data-thumb-state', 'photo');
+        // Perf E: a background image has no error event, so probe the 400px
+        // copy once (same URL, one download); if it fails, show the original
+        // from now on.
+        if (entry.photoOrig && entry.photoOrig !== entry.photo) {
+          const small = entry.photo, probe = new Image();
+          probe.onerror = () => {
+            if (entry.photo !== small) return;
+            entry.photo = entry.photoOrig;
+            body.querySelectorAll('[data-inbox-thumb][data-thumb-state="photo"]').forEach((t) => {
+              if ((t.getAttribute('data-listing-id') || '') === id) t.removeAttribute('data-thumb-state');
+            });
+            applyInboxThumb();
+          };
+          probe.src = small;
+        }
       } else if (entry === null) {
         // Listing deleted / not found -> plain gray placeholder, no icon.
         if (el.getAttribute('data-thumb-state') === 'gone') return;
@@ -4067,11 +4114,13 @@ async function fetchNotifUnreadMessages() {
       if (ls.exists()) {
         const d = ls.data() || {};
         const raw = d.photos && d.photos[0];
-        const photo = raw
+        const orig = raw
           ? (window.safeImgUrl ? window.safeImgUrl(raw) : String(raw))
           : '';
+        // Perf E: same 400px thumbnail as hydrateInboxThumbs (shared cache).
+        const photo = (orig && tbSmallPhoto(d, 0, 'w400')) || orig;
         __inboxListingCache.set(c.listingId, {
-          photo, cat: d.cat || d.listingCat || '', title: d.title || '',
+          photo, photoOrig: orig, cat: d.cat || d.listingCat || '', title: d.title || '',
         });
         if (d.title) c.listingTitle = d.title;
       }
@@ -7036,8 +7085,11 @@ async function loadOrdersList() {
     if (!lid || lmap[lid]) continue;
     const cached = (window.PRODUCTS || []).find(p => String(p.id) === String(lid));
     if (cached) {
+      // Perf E: there is no w200 copy, so this used to load the original. Ask
+      // for the 400px copy; photoOrig is the fallback if it fails to load.
+      const orig = window.safeImgUrl ? window.safeImgUrl(cached.photos && cached.photos[0]) : null;
       lmap[lid] = { title: cached.name || cached.title || '', cat: cached.cat,
-                    photo: window.variantImgUrl ? window.variantImgUrl(cached, 0, 'w200') : null };
+                    photo: tbSmallPhoto(cached, 0, 'w400') || orig, photoOrig: orig };
     } else missing.push(lid);
   }
   if (missing.length) {
@@ -7049,7 +7101,10 @@ async function loadOrdersList() {
         catch { return null; }
       }));
       for (const f of fetched) {
-        if (f) lmap[f.lid] = { title: f.d.title || '', cat: f.d.cat, photo: (Array.isArray(f.d.photos) && f.d.photos[0]) || null };
+        if (f) {
+          const orig = (Array.isArray(f.d.photos) && f.d.photos[0]) || null;
+          lmap[f.lid] = { title: f.d.title || '', cat: f.d.cat, photo: tbSmallPhoto(f.d, 0, 'w400') || orig, photoOrig: orig };
+        }
       }
     } catch (_e) { /* fall back to order-ref titles */ }
   }
@@ -7096,7 +7151,7 @@ async function loadOrdersList() {
     const L = lmap[o.listingId] || {};
     const ref = String(o.id || '').slice(0, 6).toUpperCase();
     const thumb = L.photo
-      ? `<img class="order-thumb" src="${window.safeAttr(L.photo)}" alt="" loading="lazy" decoding="async" />`
+      ? `<img class="order-thumb" src="${window.safeAttr(L.photo)}"${L.photoOrig && L.photoOrig !== L.photo ? ` data-orig="${window.safeAttr(L.photoOrig)}"` : ''} alt="" loading="lazy" decoding="async" />`
       : `<span class="order-thumb placeholder">${window.CATEGORY_ICON(L.cat || '')}</span>`;
     const placed = (o.createdAt && typeof o.createdAt.toDate === 'function')
       ? o.createdAt.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
@@ -7114,6 +7169,11 @@ async function loadOrdersList() {
       ${msgSellerBtn}
     </div>`;
   }).join('');
+  // Perf E: a 400px copy that fails to load falls back to the original
+  // (listener, not an inline onerror: the CSP sets script-src-attr 'none').
+  document.getElementById('ordersBody').querySelectorAll('img.order-thumb[data-orig]').forEach((img) => {
+    img.addEventListener('error', () => { img.src = img.dataset.orig; }, { once: true });
+  });
 }
 
 // Build the public tracking URL for a carrier+number pair so the buyer's
@@ -16251,10 +16311,19 @@ document.addEventListener('click', (ev) => {
 // Wire the filter bar.
 const sortSel = document.getElementById('sortMode');
 if (sortSel) sortSel.addEventListener('change', () => { window.__filter.sort = sortSel.value; buildProducts(); });
+// Perf G (2026-12-01): the price boxes rebuilt the whole grid on every
+// keystroke. The filter value still updates at once; the rebuild waits until
+// typing has paused for 150 ms. The delayed rebuild reads the filter as it is
+// then, so it stays correct if sort, condition or Clear rebuilt in between.
+let __priceFilterTimer = 0;
+const buildProductsAfterTyping = () => {
+  clearTimeout(__priceFilterTimer);
+  __priceFilterTimer = setTimeout(() => { __priceFilterTimer = 0; buildProducts(); }, 150);
+};
 const fmin = document.getElementById('filterMin');
-if (fmin) fmin.addEventListener('input', () => { const v = parseFloat(fmin.value); window.__filter.min = isNaN(v) ? null : v; buildProducts(); });
+if (fmin) fmin.addEventListener('input', () => { const v = parseFloat(fmin.value); window.__filter.min = isNaN(v) ? null : v; buildProductsAfterTyping(); });
 const fmax = document.getElementById('filterMax');
-if (fmax) fmax.addEventListener('input', () => { const v = parseFloat(fmax.value); window.__filter.max = isNaN(v) ? null : v; buildProducts(); });
+if (fmax) fmax.addEventListener('input', () => { const v = parseFloat(fmax.value); window.__filter.max = isNaN(v) ? null : v; buildProductsAfterTyping(); });
 document.querySelectorAll('#filterCondition .condition-pill').forEach(btn => {
   btn.addEventListener('click', () => {
     const c = btn.dataset.cond;
