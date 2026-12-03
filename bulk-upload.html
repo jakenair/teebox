@@ -77,6 +77,7 @@
   .mapgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 16px; margin-top: 12px; }
   .mapgrid label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 700; min-width: 0; }
   th.sel, td.sel { width: 1%; }
+  td.ttl { min-width: 180px; }
   @media (max-width: 600px) { h1 { font-size: 1.6rem; } .card { padding: 16px; } }
 </style>
 </head>
@@ -637,7 +638,7 @@ function renderImport() {
     if (preset === "ebay-report" && !r.refuse && blank(r.input.description)) line(st, "note", "No description in this file (optional).");
     if (r.aiFilled.length) line(st, "ai", "AI filled: " + r.aiFilled.join(", "));
     const n = r.check && r.check.normalized;
-    tr.append(selTd, td(String(r.rowNumber), "num"), td(r.input.title || "(no title)"), catTd, td(r.input.condition || ""),
+    tr.append(selTd, td(String(r.rowNumber), "num"), td(r.input.title || "(no title)", "ttl"), catTd, td(r.input.condition || ""),
       td(n ? "$" + Number(n.ask).toLocaleString() : (r.input.price || ""), "num"),
       td(`${r.files.length + r.photoUrls.length}` + (r.photoUrls.length ? ` (${r.photoUrls.length} link${r.photoUrls.length > 1 ? "s" : ""})` : ""), "num"), st);
     t.appendChild(tr);
@@ -672,7 +673,8 @@ function commonSpecFields(sel) {
 }
 function fillChoices(sel) {
   const list = [
-    { v: "category", label: "Category", options: Object.keys(SPECS.categories) },
+    { v: "category", label: "Category", options: Object.keys(SPECS.categories),
+      names: Object.fromEntries(Object.entries(SPECS.categories).map(([k, c]) => [k, c.label || k])) },
     { v: "condition", label: "Condition", options: SPECS.conditions },
     { v: "brand", label: "Brand" },
     { v: "quantity", label: "Quantity" },
@@ -711,7 +713,7 @@ function renderFillValue(choices) {
   let el;
   if (c.options) {
     el = document.createElement("select");
-    for (const v of ["", ...c.options]) { const o = document.createElement("option"); o.value = v; o.textContent = v || "Choose " + c.label.toLowerCase(); el.appendChild(o); }
+    for (const v of ["", ...c.options]) { const o = document.createElement("option"); o.value = v; o.textContent = v ? (c.names && c.names[v]) || v : "Choose " + c.label.toLowerCase(); el.appendChild(o); }
   } else {
     el = document.createElement("input"); el.type = "text"; el.className = "fill"; el.placeholder = c.label;
     if (c.v === "quantity") el.inputMode = "numeric";
