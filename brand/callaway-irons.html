@@ -467,14 +467,34 @@
       }).join('');
     }
 
+    // 2026-12-03: match on the listing's real category id. The old keyword
+    // match compared "drivers" with "driver" and "irons" with "iron-set", so
+    // pages showed "no listings yet" when there were some, and "Golf Shoes"
+    // matched any title containing "golf".
+    const CATEGORY_RULES = {
+      "Drivers": { cats: ["driver"] },
+      "Irons": { cats: ["iron-set", "single-iron"] },
+      "Putters": { cats: ["putter"] },
+      "Wedges": { cats: ["wedge"] },
+      "Wedges (Vokey)": { cats: ["wedge"], words: ["vokey"] },
+      "Golf Shoes": { cats: ["shoes"] },
+      "Golf Balls": { cats: ["balls"] },
+      "Pro V1 Golf Balls": { cats: ["balls"], words: ["pro v1", "prov1"] },
+      "Gloves": { cats: ["accessories", "apparel", "other"], words: ["glove"] },
+      "Headwear": { cats: ["apparel", "accessories", "other"], words: ["hat", "cap", "visor", "beanie", "headwear"] },
+      "Polos": { cats: ["apparel"], words: ["polo"] },
+      "Quarter Zips": { cats: ["apparel"], words: ["quarter zip", "quarter-zip", "1/4 zip", "1/4-zip", "pullover"] }
+    };
     function matchesCategory(v) {
       if (!CATEGORY) return true;
-      const cat = (v.category || v.cat || '').toString().toLowerCase();
-      const title = (v.title || '').toString().toLowerCase();
-      const c = CATEGORY.toLowerCase();
-      // simple match: category field equals or title contains category keyword
-      const keywords = c.split(/\s|\//).filter(Boolean);
-      return keywords.some(k => cat.includes(k) || title.includes(k));
+      const rule = CATEGORY_RULES[CATEGORY];
+      // The kind of item is stored as specCategory (older listings: category);
+      // listings without either fall back to the browse category (v.cat).
+      const cat = (v.specCategory || v.category || v.cat || '').toString().toLowerCase();
+      const text = ((v.title || '') + ' ' + Object.values(v.specs || {}).join(' ')).toLowerCase();
+      if (!rule) return cat === CATEGORY.toLowerCase();
+      if (!rule.cats.includes(cat)) return false;
+      return !rule.words || rule.words.some(w => text.includes(w));
     }
 
     (async () => {
