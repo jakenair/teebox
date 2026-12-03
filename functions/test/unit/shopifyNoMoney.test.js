@@ -47,7 +47,15 @@ test("no double-sale refund function exists (design section 5 is not approved)",
   assert.equal(existsSync(path.join(FN, "lib", "doubleSaleCore.js")), false);
 });
 
-test("functions/index.js does not load Shopify sync yet", () => {
+test("functions/index.js exports ONLY the phase-1 sign-in and webhook functions", () => {
   const index = readFileSync(path.join(FN, "index.js"), "utf8");
-  assert.ok(!/require\(\s*["']\.\/shopifySync["']\s*\)/.test(index), "shopifySync is exported; check the flag and the SHOPIFY_TOKEN_KEY secret first");
+  const lines = index.split("\n").filter((l) => /shopifySync|shopify[A-Z]\w*/.test(l) && !/^\s*\/\//.test(l));
+  assert.deepEqual(lines, ['{ const {shopifyAuth, shopifyWebhook} = require("./shopifySync"); Object.assign(exports, {shopifyAuth, shopifyWebhook}); }'],
+      "only shopifyAuth and shopifyWebhook may be exported");
+  assert.ok(!/Object\.assign\(exports,\s*require\(\s*["']\.\/shopifySync["']\s*\)\)/.test(index), "never export the whole module");
+});
+
+test("index.js loads with the Shopify exports and nothing else from shopifySync", () => {
+  const m = require(path.join(FN, "shopifySync.js"));
+  assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyGetStatus", "shopifyWebhook"]);
 });

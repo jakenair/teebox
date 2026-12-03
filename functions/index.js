@@ -8473,6 +8473,13 @@ Object.assign(exports, require("./sellerApi"));
 // Seller bulk upload (CSV / XLSX), 2026-12 build. Same listing rules, daily
 // caps and moderation as every other listing (lib/listingCreate). No payment code.
 Object.assign(exports, require("./bulkListings"));
+
+// Shopify sync, phase 1 (owner GO 2026-12-03, test store only). Only the
+// sign-in (OAuth) and webhook endpoints are exported; every other Shopify
+// function stays unexported. Both refuse any shop not in
+// config/shopifySync.testShops (lib/shopify/config.js). shopifyAuth needs the
+// SHOPIFY_TOKEN_KEY secret; shopifyWebhook needs none. No payment code.
+{ const {shopifyAuth, shopifyWebhook} = require("./shopifySync"); Object.assign(exports, {shopifyAuth, shopifyWebhook}); }
 // Turns the Seller API off at $100 of cloud spend. See budgetGuard.js.
 Object.assign(exports, require("./budgetGuard"));
 Object.assign(exports, require("./photoGapAudit"));

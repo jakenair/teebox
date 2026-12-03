@@ -7,11 +7,11 @@
 //   shopifyDisconnect       (callable) seller disconnects
 //   shopifyGetStatus        (callable) the Connected tools card (never tokens)
 //
-// OFF: lib/shopify/config.js SHOPIFY_SYNC_ENABLED is false, so every endpoint
-// answers "not available" before reading or writing anything. This file is
-// NOT exported from functions/index.js yet (see the phase-1 report): exporting
-// it would make the next full functions deploy create these functions and
-// require the SHOPIFY_TOKEN_KEY secret to exist.
+// TEST STORE ONLY: SHOPIFY_SYNC_ENABLED is on but SHOPIFY_SYNC_OPEN is off, so
+// every endpoint refuses any shop not in config/shopifySync.testShops (registry
+// row "registered") and any account not in testUids. functions/index.js
+// exports ONLY shopifyAuth and shopifyWebhook; the callables below are not
+// exported yet.
 //
 // Secrets: SHOPIFY_TOKEN_KEY (32-byte token sealing key) by defineSecret, bound
 // only here. Each Shopify app's client secret is read at run time from Secret
