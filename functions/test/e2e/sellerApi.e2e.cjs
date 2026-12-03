@@ -206,8 +206,9 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
       r.status === 403 && r.body.error.code === "seller_consent_required" && /tick both boxes yourself/.test(r.body.error.message) &&
       (await listingsOf(s3)).length === 0, r.body);
   r = await api("POST", "/v1/listings", {pk: acme.key, ck: c2.key, body: DRIVER()});
-  check("3n seller without payouts -> 201 but status awaiting_payouts (r422 list-first)", r.status === 201 &&
-      r.body.listing.status === "awaiting_payouts" && r.body.listing.quantity_available === 0, r.body);
+  // 2026-12-02 (r452): a seller without payouts lists live; checkout refuses the sale until payouts are set up.
+  check("3n seller without payouts -> 201 and live (r452: listings are live before payouts)", r.status === 201 &&
+      r.body.listing.status === "active" && r.body.listing.quantity_available === 1, r.body);
   const L2id = r.body.listing.id;
 
   // Real wiring for a real public photo (SSRF-guarded fetcher)
@@ -458,15 +459,26 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   r = await api("GET", "/v1/me", P);
   const r2 = await api("GET", "/v1/me", {pk: rot.key, ck: again.key});
   check("8f connecting the same tool again replaces the old connection key", r.status === 401 && r2.status === 200 && again.replaced === 1, r.body);
-  const P2 = {pk: rot.key, ck: again.key};
+  // 8g (2026-12-02): a connection whose slot is gone (made before slots
+  // existed) must still be retired by the next connect. Found in the sandbox:
+  // the old key kept working beside the new one.
+  await db.doc(`apiConnectionSlots/${s1}_${acme.partnerId}`).delete();
+  const third = await keys.createConnection(d, {uid: s1, partnerId: acme.partnerId, ...AGREE});
+  const oldAfter = await api("GET", "/v1/me", {pk: rot.key, ck: again.key});
+  const newAfter = await api("GET", "/v1/me", {pk: rot.key, ck: third.key});
+  const stillActive = (await db.collection("apiConnections").where("uid", "==", s1).where("partnerId", "==", acme.partnerId).where("status", "==", "active").get()).docs.map((x) => x.id);
+  check("8g a new connection retires the old one even when its slot is gone",
+      oldAfter.status === 401 && newAfter.status === 200 && third.replaced === 1 && stillActive.length === 1 && stillActive[0] === third.connectionId,
+      {old: oldAfter.status, fresh: newAfter.status, replaced: third.replaced, active: stillActive.length});
+  const P2 = {pk: rot.key, ck: third.key};
 
   // ── I. Limits ─────────────────────────────────────────────────────────────
   await db.doc(`users/${s1}/rateLimits/bulkListingCreate`).set({count: 25, cap: 25, resetAt: TS.fromMillis(Date.now() + 3600e3)});
   r = await api("POST", "/v1/listings", {...P2, body: DRIVER({title: "Over the cap driver"})});
   check("9a daily cap reached -> 429 daily_limit_reached with resets_at", r.status === 429 && r.body.error.code === "daily_limit_reached" && r.body.error.resets_at, r.body);
   const minute = Math.floor(Date.now() / 60000);
-  await db.doc(`apiRate/c_${again.connectionId}_${minute}`).set({n: 120});
-  await db.doc(`apiRate/c_${again.connectionId}_${minute + 1}`).set({n: 120});
+  await db.doc(`apiRate/c_${third.connectionId}_${minute}`).set({n: 120});
+  await db.doc(`apiRate/c_${third.connectionId}_${minute + 1}`).set({n: 120});
   r = await api("GET", "/v1/me", P2);
   check("9b per-seller rate limit -> 429 rate_limited with Retry-After", r.status === 429 && r.body.error.code === "rate_limited" &&
       Number(r.headers.get("retry-after")) > 0, r.body);

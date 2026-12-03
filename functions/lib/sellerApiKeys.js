@@ -259,6 +259,8 @@ async function createConnection({db, FieldValue, Timestamp, cfg, nowMs}, {uid, p
   const h = hashKey(key);
   const ref = db.collection("apiConnections").doc();
   const slotRef = db.doc(`apiConnectionSlots/${uid}_${pid}`);
+  const candidateIds = (await db.collection("apiConnections")
+      .where("uid", "==", uid).where("partnerId", "==", pid).where("status", "==", "active").get()).docs.map((c) => c.id);
   const out = await db.runTransaction(async (tx) => {
     const [pSnap, slotSnap, uSnap] = await Promise.all([
       tx.get(db.doc(`apiPartners/${pid}`)), tx.get(slotRef), tx.get(db.doc(`users/${uid}`))]);
@@ -269,16 +271,24 @@ async function createConnection({db, FieldValue, Timestamp, cfg, nowMs}, {uid, p
     const fresh = !(now - (Number(slot.windowStart) || 0) < 864e5);
     const count = fresh ? 0 : Number(slot.count) || 0;
     if (count >= CONNECTS_PER_DAY) throw new ApiError(429, "too_many_connections", "You've connected this tool too many times today. Try again tomorrow.");
-    const oldRef = slot.connectionId ? db.doc(`apiConnections/${slot.connectionId}`) : null;
-    const old = oldRef ? await tx.get(oldRef) : null;
-    const replaces = !!(old && old.exists && old.data().status === "active");
+    // One live connection per seller per tool: connecting again replaces the
+    // old key. 2026-12-02: found by asking the database for EVERY active
+    // connection of this seller and tool, not only the one the slot names. A
+    // connection made before slots existed (or whose slot was lost) used to
+    // stay active next to the new one, so its key kept working.
+    // The candidates are listed outside the transaction (the sandbox database
+    // guard only allows document reads inside one) and each is re-read here,
+    // so only one that is still active is retired.
+    const ids = new Set(candidateIds);
+    if (slot.connectionId) ids.add(String(slot.connectionId));
+    const actives = (await Promise.all([...ids].map((id) => tx.get(db.doc(`apiConnections/${id}`)))))
+        .filter((c) => c.exists && c.data().status === "active" && c.data().uid === uid && c.data().partnerId === pid);
     const partnerName = pSnap.data().name || pid;
-    // One live connection per seller per tool: connecting again replaces the old key.
-    if (replaces) {
-      tx.update(oldRef, {status: "revoked", revokedAt: FieldValue.serverTimestamp(), revokedReason: "replaced"});
-      tx.delete(db.doc(`apiKeys/${old.data().keyHash}`));
+    for (const old of actives) {
+      tx.update(old.ref, {status: "revoked", revokedAt: FieldValue.serverTimestamp(), revokedReason: "replaced"});
+      if (old.data().keyHash) tx.delete(db.doc(`apiKeys/${old.data().keyHash}`));
       tx.set(db.collection("apiConsents").doc(), {event: "revoked", uid, partnerId: pid, partnerName: old.data().partnerName || pid,
-        connectionId: oldRef.id, method: "replaced_by_new_connection", at: FieldValue.serverTimestamp()});
+        connectionId: old.id, method: "replaced_by_new_connection", at: FieldValue.serverTimestamp()});
     }
     tx.set(ref, {uid, partnerId: pid, partnerName, status: "active",
       mode: cfg.mode, keyHash: h, keyLast4: last4(key), createdAt: FieldValue.serverTimestamp(),
@@ -291,7 +301,7 @@ async function createConnection({db, FieldValue, Timestamp, cfg, nowMs}, {uid, p
       createdAt: FieldValue.serverTimestamp()});
     tx.set(slotRef, {connectionId: ref.id, count: count + 1, windowStart: fresh ? now : slot.windowStart,
       updatedAt: FieldValue.serverTimestamp()});
-    return {partnerName, replaced: replaces ? 1 : 0};
+    return {partnerName, replaced: actives.length};
   });
   return {connectionId: ref.id, partnerId: pid, partnerName: out.partnerName, key, replaced: out.replaced};
 }
