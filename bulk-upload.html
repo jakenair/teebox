@@ -77,7 +77,7 @@
   .mapgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 16px; margin-top: 12px; }
   .mapgrid label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 700; min-width: 0; }
   th.sel, td.sel { width: 1%; }
-  td.ttl { min-width: 180px; }
+  td.ttl { min-width: 180px; } td.chk { min-width: 240px; }
   input.fill.price { width: 7.5em; }
   @media (max-width: 600px) { h1 { font-size: 1.6rem; } .card { padding: 16px; } }
 </style>
@@ -667,7 +667,7 @@ function renderImport() {
     const selTd = td("", "sel"); selTd.appendChild(box);
     const catTd = td(r.input.category || "");
     if (r.categoryGuessed && !r.refuse) line(catTd, "warn", "suggested");
-    const st = document.createElement("td");
+    const st = document.createElement("td"); st.className = "chk";
     const tri = triage(r);
     if (states[i] === "ready") line(st, "ok", "Ready");
     if (tri.need.length) line(st, "warn", "Needs info: " + tri.need.join(", "));
