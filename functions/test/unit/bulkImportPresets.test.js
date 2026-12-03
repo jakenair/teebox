@@ -154,6 +154,23 @@ test("eBay template (Seller Hub headers): photos, conditions, for-parts, auction
   assert.equal(byTitle(res, "Cleveland").category, "wedge");
 });
 
+test("eBay template: only Add rows are imported; End, Revise and other actions are skipped and counted", () => {
+  const res = T.convert("ebay-template", grid("ebay-template-sellerhub.csv"));
+  assert.deepEqual(skipped(res), {"End/Revise": 2});
+  assert.ok(!res.rows.some((r) => /Mizuno Pro 225|Vokey SM9/.test(r.title)));
+  assert.deepEqual(T.skippedLines(res.skipped), ["2 rows skipped: End/Revise"]);
+  assert.deepEqual(T.skippedLines([{reason: "End/Revise", count: 12}, {reason: "draft products", count: 1}]),
+    ["12 rows skipped: End/Revise", "1 draft products"]);
+  assert.deepEqual(T.skippedLines([{reason: "End/Revise", count: 1}]), ["1 row skipped: End/Revise"]);
+  const head = ["*Action(SiteID=US|Country=US|Currency=USD|Version=1193)", "Title", "PicURL", "ConditionID", "StartPrice", "Quantity"];
+  const row = (action, title) => [action, title, "https://i.ebayimg.com/x.jpg", "4000", "50", "1"];
+  const mixed = T.convert("ebay-template", [head,
+    row("Add", "A putter"), row("add", "B putter"), row("Add(SiteID=US|Country=US)", "C putter"), row("", "D putter"),
+    row("End", "E"), row("Revise", "F"), row("Relist", "G"), row("VerifyAdd", "H"), row("Delete", "I")]);
+  assert.deepEqual(mixed.rows.map((r) => r.title), ["A putter", "B putter", "C putter", "D putter"]);
+  assert.deepEqual(skipped(mixed), {"End/Revise": 5});
+});
+
 test("eBay template: an auction with no Buy It Now price gets no price (never the start bid)", () => {
   const head = ["Action", "Title", "Start price", "Quantity", "Item photo URL", "Condition ID", "Format", "Buy It Now price"];
   const res = T.convert("ebay-template", [head, ["Add", "Ping Anser Putter", "9.99", "1", "https://i.ebayimg.com/x.jpg", "4000", "Auction", ""]]);

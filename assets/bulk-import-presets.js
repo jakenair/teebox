@@ -32,6 +32,7 @@
   ];
   const MAX_PHOTOS = 10;
   const FOR_PARTS_MESSAGE = "TeeBox doesn't accept for-parts items.";
+  const SKIP_NOT_ADD = "End/Revise"; // shown as "12 rows skipped: End/Revise"
 
   const s = (v) => String(v == null ? "" : v).trim();
   const lc = (v) => s(v).toLowerCase();
@@ -229,6 +230,10 @@
     const v = (cells, key) => g.val(cells, ...EBAY_T[key]);
     for (const cells of grid.slice(1)) {
       if (/^#?info\b/i.test(s(cells[0]))) continue; // "#INFO" comment rows in Seller Hub files
+      // Only "Add" rows are new listings ("Add(SiteID=US|...)" counts as Add).
+      // End, Revise and every other action are skipped (owner decision 2026-12-03).
+      const action = v(cells, "action");
+      if (action && !/^add(\s*\(.*\))?$/i.test(action)) { skip(res, SKIP_NOT_ADD); continue; }
       if (/^variation$/i.test(v(cells, "relationship"))) { skip(res, "variation rows (list each variation as its own row)"); continue; }
       const title = v(cells, "title");
       if (!title) { skip(res, "rows with no title"); continue; }
@@ -384,6 +389,12 @@
     throw new Error("Unknown import type.");
   }
 
-  return {PRESETS, GENERIC_FIELDS, FOR_PARTS_MESSAGE, detect, convert, isGeneric, suggestMapping, siblingColumns,
+  /** Skip reasons as one line each, e.g. "12 rows skipped: End/Revise", "1 draft products". */
+  function skippedLines(skipped) {
+    return (skipped || []).map((x) => x.reason === SKIP_NOT_ADD ?
+      `${x.count} row${x.count === 1 ? "" : "s"} skipped: ${SKIP_NOT_ADD}` : `${x.count} ${x.reason}`);
+  }
+
+  return {PRESETS, GENERIC_FIELDS, FOR_PARTS_MESSAGE, SKIP_NOT_ADD, skippedLines, detect, convert, isGeneric, suggestMapping, siblingColumns,
     suggestCategory, ebayCondition, htmlToText, normHeader};
 });

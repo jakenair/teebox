@@ -48,6 +48,9 @@ write("ebay-template-sellerhub.csv", EBAY_SH, [
   {"Action": "Add", "Custom label (SKU)": "EB-003", "Category ID": "115280", "Title": "Titleist TSR2 Driver Head Only Cracked Face", "Start price": "40.00", "Quantity": "1", "Item photo URL": ep("c1"), "Condition ID": "7000", "Description": "For parts.", "Format": "FixedPrice", "Duration": "GTC"},
   {"Action": "Add", "Custom label (SKU)": "EB-004", "Category ID": "181150", "Title": "FootJoy Pro SL Golf Shoes Mens 10.5 White", "Start price": "9.99", "Quantity": "1", "Item photo URL": ep("d1"), "Condition ID": "1000", "Description": "New in box.", "Format": "Auction", "Duration": "Days_7", "Buy It Now price": "89.00"},
   {"Action": "Add", "Custom label (SKU)": "EB-005", "Category ID": "115280", "Title": "Cleveland RTX 6 ZipCore Wedge 56 Degree", "Start price": "79.00", "Quantity": "1", "Item photo URL": ep("e1"), "Condition ID": "6000", "Description": "Plays fine.", "Format": "FixedPrice", "Duration": "GTC"},
+  // End and Revise rows are not new listings: skipped and counted ("2 rows skipped: End/Revise").
+  {"Action": "End", "Custom label (SKU)": "EB-006", "Title": "Mizuno Pro 225 Irons 4-PW", "Start price": "699.00", "Quantity": "1", "Item photo URL": ep("h1"), "Condition ID": "4000", "Format": "FixedPrice", "Duration": "GTC"},
+  {"Action": "Revise", "Custom label (SKU)": "EB-007", "Title": "Titleist Vokey SM9 Wedge 60", "Start price": "99.00", "Quantity": "1", "Item photo URL": ep("i1"), "Condition ID": "5000", "Format": "FixedPrice", "Duration": "GTC"},
 ]);
 
 // eBay File Exchange (legacy) header names, with the metadata-carrying Action header.
