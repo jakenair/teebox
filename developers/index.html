@@ -9,64 +9,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <link rel="canonical" href="https://teeboxmarket.com/developers/" />
 <!-- Tables between gen: markers come from scripts/gen-seller-api-docs.mjs. Don't edit them by hand. -->
-<style>
-  :root {
-    --green-900: #0b1a0e; --green-700: #1f4827; --green-600: #2d5e36; --green-50: #f1f6f2;
-    --gold-500: #c5a253; --gold-50: #faf6ea;
-    --gray-900: #1a1a1a; --gray-700: #4a4a4a; --gray-500: #6b6b6b; --gray-200: #e5e5e5; --gray-100: #f5f5f5;
-    --white: #fff; --radius-md: 10px; --radius-sm: 6px;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; scroll-padding-top: 16px; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    color: var(--gray-900); background: var(--white); line-height: 1.6; font-size: 16px; }
-  header { background: var(--green-900); color: var(--white); padding: calc(env(safe-area-inset-top, 0px) + 24px) 16px 24px; }
-  .bar { max-width: 1120px; margin: 0 auto; display: flex; gap: 16px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
-  .logo { font-family: Georgia, "Times New Roman", serif; font-size: 1.5rem; font-weight: 900; color: var(--white); text-decoration: none; }
-  .logo span { color: var(--gold-500); }
-  .bar .right { color: var(--white); font-size: 0.95rem; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 32px 16px 64px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
-  nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 16px; }
-  nav a { color: var(--green-600); text-decoration: none; font-size: 0.95rem; display: inline-block; padding: 4px 0; }
-  nav a:hover, main a:hover { text-decoration: underline; }
-  h1, h2 { font-family: Georgia, "Times New Roman", serif; color: var(--green-900); line-height: 1.25; text-wrap: balance; }
-  h1 { font-size: 2rem; margin-bottom: 12px; }
-  h2 { font-size: 1.4rem; color: var(--green-700); margin: 48px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--gray-200); }
-  h3 { font-size: 1.05rem; margin: 32px 0 8px; }
-  main p, main li { color: var(--gray-700); max-width: 70ch; }
-  main p { margin-bottom: 12px; }
-  main ul, main ol { padding-left: 22px; margin-bottom: 12px; }
-  main li { margin-bottom: 6px; }
-  main a { color: var(--green-600); }
-  code { font-family: var(--mono); font-size: 0.88em; background: var(--gray-100); border-radius: var(--radius-sm); padding: 1px 5px; overflow-wrap: anywhere; }
-  pre { background: var(--green-900); color: #e9efe9; border-radius: var(--radius-md); padding: 16px; overflow-x: auto; margin: 0 0 16px; }
-  pre code { background: none; padding: 0; font-size: 0.85rem; line-height: 1.55; overflow-wrap: normal; white-space: pre; }
-  .ex { position: relative; }
-  .ex button { position: absolute; top: 8px; right: 8px; border: 1px solid rgba(255,255,255,0.35); background: var(--green-900); color: var(--white);
-    font: inherit; font-size: 0.8rem; border-radius: 50px; padding: 4px 12px; cursor: pointer; }
-  .ex pre { padding-top: 44px; }
-  .ex button:focus-visible, a:focus-visible { outline: 2px solid var(--gold-500); outline-offset: 2px; }
-  .note { background: var(--gold-50); border: 1px solid var(--gold-500); border-radius: var(--radius-md); padding: 12px 16px; margin: 0 0 16px; max-width: 74ch; }
-  .note p:last-child { margin-bottom: 0; }
-  .rule { background: var(--green-50); border: 1px solid var(--green-600); border-radius: var(--radius-md); padding: 12px 16px; margin: 0 0 16px; max-width: 74ch; }
-  .rule p:last-child { margin-bottom: 0; }
-  .scroll { overflow-x: auto; margin: 0 0 16px; border: 1px solid var(--gray-200); border-radius: var(--radius-md); }
-  .scroll td code { white-space: nowrap; }
-  table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
-  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--gray-200); min-width: 72px; }
-  tr:last-child td { border-bottom: 0; }
-  th { background: var(--gray-100); }
-  .verb { font-family: var(--mono); font-weight: 700; color: var(--green-700); }
-  footer { border-top: 1px solid var(--gray-200); padding: 24px 16px; text-align: center; color: var(--gray-500); font-size: 0.9rem; }
-  footer a { color: var(--green-600); }
-  @media (min-width: 900px) {
-    .wrap { grid-template-columns: 200px minmax(0, 1fr); gap: 48px; }
-    nav { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; }
-    nav ul { flex-direction: column; gap: 2px; }
-  }
-  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-</style>
+<link rel="stylesheet" href="/developers/dev.css" />
 </head>
 <body>
 <header><div class="bar">
@@ -76,6 +19,9 @@
 <div class="wrap">
 <nav aria-label="Sections"><ul>
   <li><a href="#status">Status</a></li>
+  <li><a href="#apply">Apply for access</a></li>
+  <li><a href="/developers/partners/">Partner Kit</a></li>
+  <li><a href="/developers/terms/">Terms</a></li>
   <li><a href="#quickstart">Quickstart</a></li>
   <li><a href="#auth">Keys</a></li>
   <li><a href="#endpoints">Endpoints</a></li>
@@ -93,11 +39,11 @@
 <h1>TeeBox Seller API</h1>
 <p>Build a listing tool that posts, updates and ends golf listings on TeeBox for the sellers who connect it. JSON over HTTPS.</p>
 
-<div class="note" id="status"><p><strong>The sandbox is open.</strong> We issue test keys by hand: <a href="/support.html">contact us</a> with your tool's name. The live API is not open yet, so live keys are refused.</p></div>
+<div class="note" id="status"><p><strong>Live access by approval — <a href="#apply">apply below</a>.</strong> The sandbox is open. We issue test keys by hand when you apply. New to TeeBox? Start with the <a href="/developers/partners/">Partner Kit</a>. Use of the API is covered by the <a href="/developers/terms/">Seller API Terms</a>.</p></div>
 <!-- gen:urls -->
 <div class="scroll"><table><thead><tr><th>Environment</th><th>Base URL</th><th>Keys</th><th>Status</th></tr></thead><tbody>
 <tr><td>Sandbox</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_test_...</code> <code>sk_conn_test_...</code></td><td>Open, keys on request</td></tr>
-<tr><td>Live</td><td><code>https://api.teeboxmarket.com/v1</code></td><td><code>pk_live_...</code> <code>sk_conn_live_...</code></td><td>Not open yet</td></tr>
+<tr><td>Live</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_live_...</code> <code>sk_conn_live_...</code></td><td>By approval</td></tr>
 </tbody></table></div>
 <!-- /gen:urls -->
 <p>Your keys choose the environment: test keys always use the sandbox, live keys always use live. The sandbox holds only fake sellers and listings, kept apart from the real ones.</p>
@@ -324,7 +270,7 @@ curl "$TEEBOX/me" \
 <tr><td>403</td><td><code>seller_disabled</code></td><td>The seller's account can't list. Stop syncing it.</td></tr>
 <tr><td>403</td><td><code>seller_consent_required</code></td><td>The seller must confirm 18+ and the Seller Terms in TeeBox. Show them the message.</td></tr>
 <tr><td>403</td><td><code>seller_email_unverified</code></td><td>The seller must verify their email in TeeBox.</td></tr>
-<tr><td>403</td><td><code>live_not_open</code></td><td>The live API isn't open yet. Use your test keys.</td></tr>
+<tr><td>403</td><td><code>live_not_open</code></td><td>Live access is switched off right now. Use your test keys and try live again later.</td></tr>
 <tr><td>404</td><td><code>not_found</code></td><td>That endpoint doesn't exist.</td></tr>
 <tr><td>404</td><td><code>listing_not_found</code></td><td>The listing was removed. Delist it on your side.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>Use a method the endpoint supports.</td></tr>
@@ -350,9 +296,28 @@ curl "$TEEBOX/me" \
 
 <h2 id="not">What it doesn't do</h2>
 <p>There are no endpoints for payments, payouts, refunds, transfers, orders, buyers or messages, and none are planned for version 1. Sellers handle sales in TeeBox.</p>
+
+<h2 id="apply">Apply for API access</h2>
+<p>Tell us about your tool. We read every application and reply by email, usually within two business days. Approved tools get sandbox keys first, then a live partner key.</p>
+<form class="form" id="apply-form" novalidate>
+  <div><label for="ap-tool">Tool name</label><input type="text" id="ap-tool" name="tool" maxlength="80" autocomplete="off" required><div class="err" id="er-tool"></div></div>
+  <div><label for="ap-company">Company <span class="hint">(legal name)</span></label><input type="text" id="ap-company" name="company" maxlength="120" autocomplete="organization" required><div class="err" id="er-company"></div></div>
+  <div><label for="ap-website">Website</label><input type="url" id="ap-website" name="website" maxlength="200" inputmode="url" autocomplete="url" placeholder="https://" required><div class="err" id="er-website"></div></div>
+  <div><label for="ap-name">Your name</label><input type="text" id="ap-name" name="name" maxlength="80" autocomplete="name" required><div class="err" id="er-name"></div></div>
+  <div><label for="ap-email">Contact email</label><input type="email" id="ap-email" name="email" maxlength="200" autocomplete="email" required><div class="err" id="er-email"></div></div>
+  <div><label for="ap-sellers">Sellers you expect to connect in the first year</label><select id="ap-sellers" name="sellers" required>
+    <option value="">Choose one</option><option>1-10</option><option>11-50</option><option>51-250</option><option>251-1,000</option><option>More than 1,000</option>
+  </select><div class="err" id="er-sellers"></div></div>
+  <div><label for="ap-use">How will your tool use the API?</label><textarea id="ap-use" name="useCase" maxlength="1000" required></textarea><div class="err" id="er-useCase"></div></div>
+  <div class="hp" aria-hidden="true"><label for="ap-cu">Company URL</label><input type="text" id="ap-cu" name="company_url" tabindex="-1" autocomplete="off"></div>
+  <div><label class="check"><input type="checkbox" id="ap-terms" name="acceptTerms"><span>I accept the <a href="/developers/terms/" target="_blank" rel="noopener">Seller API Terms</a> (version 2026-12-03), including the Partner API Terms and the Sandbox agreement, for the company named above, and I have authority to bind it.</span></label><div class="err" id="er-acceptTerms"></div></div>
+  <button class="btn" type="submit" id="ap-send">Apply</button>
+  <p class="form-msg" id="ap-msg" role="alert"></p>
+</form>
+<p class="done" id="ap-done" role="status" tabindex="-1"></p>
 </main>
 </div>
-<footer><a href="/">TeeBox</a> &middot; <a href="/support.html">Support</a> &middot; <a href="/terms.html">Terms</a> &middot; <a href="/privacy.html">Privacy</a></footer>
+<footer><a href="/">TeeBox</a> &middot; <a href="/developers/partners/">Partner Kit</a> &middot; <a href="/developers/terms/">Seller API Terms</a> &middot; <a href="/support.html">Support</a> &middot; <a href="/terms.html">Terms</a> &middot; <a href="/privacy.html">Privacy</a></footer>
 <script>
   // Copy buttons, added only when the clipboard is available.
   if (navigator.clipboard) document.querySelectorAll('.ex').forEach(function (ex) {
@@ -365,6 +330,64 @@ curl "$TEEBOX/me" \
     });
     ex.appendChild(b);
   });
+</script>
+<script type="module">
+// Apply form (2026-12-03): calls applyForApiAccess. No sign-in needed.
+const TERMS_VERSION = '2026-12-03';
+const form = document.getElementById('apply-form');
+const $ = (id) => document.getElementById(id);
+let callFn = null;
+async function fn() {
+  if (callFn) return callFn;
+  const [{initializeApp}, {getFunctions, httpsCallable}] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js')]);
+  const app = initializeApp({apiKey: 'AIzaSyAQ7vikZutCQfAaXybQnJcfgnlqpXxHTr4', authDomain: 'teebox-market.firebaseapp.com',
+    projectId: 'teebox-market', appId: '1:982122063122:web:416617dcacf912c907bfcb'}, 'developers-apply');
+  callFn = httpsCallable(getFunctions(app, 'us-central1'), 'applyForApiAccess');
+  return callFn;
+}
+const FIELDS = ['tool', 'company', 'website', 'name', 'email', 'sellers', 'useCase', 'acceptTerms'];
+function clearErrors() { FIELDS.forEach((f) => { $('er-' + f).textContent = ''; }); $('ap-msg').textContent = ''; }
+function local(d) {
+  const e = {};
+  if (d.tool.length < 2) e.tool = "Enter your tool's name.";
+  if (d.company.length < 2) e.company = "Enter your company's legal name.";
+  if (!d.website) e.website = "Enter your tool's website.";
+  if (d.name.length < 2) e.name = 'Enter your name.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) e.email = 'Enter a contact email address.';
+  if (!d.sellers) e.sellers = 'Pick roughly how many sellers you expect to connect.';
+  if (d.useCase.length < 20) e.useCase = 'Tell us in a sentence or two how your tool will use the API.';
+  if (!d.acceptTerms) e.acceptTerms = 'Accept the Seller API Terms to apply.';
+  return e;
+}
+form.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  clearErrors();
+  const v = (n) => (form.elements[n].value || '').trim();
+  const d = {tool: v('tool'), company: v('company'), website: v('website'), name: v('name'), email: v('email'),
+    sellers: v('sellers'), useCase: v('useCase'), company_url: v('company_url'),
+    acceptTerms: form.elements.acceptTerms.checked, termsVersion: TERMS_VERSION};
+  const errs = local(d);
+  const first = Object.keys(errs)[0];
+  if (first) {
+    Object.entries(errs).forEach(([f, m]) => { $('er-' + f).textContent = m; });
+    (form.elements[first] || form.elements.acceptTerms).focus();
+    return;
+  }
+  const btn = $('ap-send'); btn.disabled = true; btn.textContent = 'Sending';
+  try {
+    await (await fn())(d);
+    form.hidden = true;
+    $('ap-done').textContent = 'Thanks. Your application is in. We will reply to ' + d.email + ' by email.';
+    $('ap-done').focus();
+  } catch (e) {
+    const field = e && e.details && e.details.field;
+    if (field && $('er-' + field)) { $('er-' + field).textContent = e.message; (form.elements[field] || btn).focus(); }
+    else $('ap-msg').textContent = (e && e.code === 'functions/resource-exhausted') ? e.message
+      : 'That did not send. Try again, or email support@teeboxmarket.com.';
+  } finally { btn.disabled = false; btn.textContent = 'Apply'; }
+});
 </script>
 </body>
 </html>

@@ -198,7 +198,9 @@ async function recheck({db, auth, nowMs}, ctx, tx) {
 /**
  * Issue a partner (admin only; scripts/api-partner.cjs). Returns the key ONCE.
  */
-async function createPartner({db, FieldValue, cfg}, {partnerId, name, contactEmail}) {
+// testOnly (2026-12-03): a partner only test accounts can see and connect to,
+// for checking Connected tools on live without showing a QA tool to sellers.
+async function createPartner({db, FieldValue, cfg}, {partnerId, name, contactEmail, testOnly}) {
   if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(String(partnerId || ""))) throw new Error("partnerId: lowercase letters, digits, dashes (2-40)");
   if (!name) throw new Error("name required");
   const ref = db.doc(`apiPartners/${partnerId}`);
@@ -207,7 +209,7 @@ async function createPartner({db, FieldValue, cfg}, {partnerId, name, contactEma
   const h = hashKey(key);
   const batch = db.batch();
   batch.set(ref, {name: String(name).slice(0, 80), contactEmail: String(contactEmail || "").slice(0, 200),
-    status: "active", mode: cfg.mode, keyHash: h, keyLast4: last4(key),
+    status: "active", mode: cfg.mode, keyHash: h, keyLast4: last4(key), testOnly: testOnly === true,
     createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()});
   batch.set(db.doc(`apiKeys/${h}`), {kind: "partner", partnerId, createdAt: FieldValue.serverTimestamp()});
   await batch.commit();
@@ -247,7 +249,7 @@ const CONNECTS_PER_DAY = 10; // per seller per tool
  * transaction on the seller's slot for this tool, so parallel calls can't
  * leave two working keys; capped per day.
  */
-async function createConnection({db, FieldValue, Timestamp, cfg, nowMs}, {uid, partnerId, consent, method}) {
+async function createConnection({db, FieldValue, Timestamp, cfg, nowMs}, {uid, partnerId, consent, method, tester}) {
   let agreed;
   try { agreed = checkConsent(consent, method); } catch (_e) {
     throw new ApiError(400, "consent_required", "Review what this tool can do and agree before connecting it.");
@@ -265,6 +267,7 @@ async function createConnection({db, FieldValue, Timestamp, cfg, nowMs}, {uid, p
     const [pSnap, slotSnap, uSnap] = await Promise.all([
       tx.get(db.doc(`apiPartners/${pid}`)), tx.get(slotRef), tx.get(db.doc(`users/${uid}`))]);
     if (!pSnap.exists || pSnap.data().status !== "active") throw new ApiError(404, "partner_not_found", "That tool isn't available to connect.");
+    if (pSnap.data().testOnly === true && tester !== true) throw new ApiError(404, "partner_not_found", "That tool isn't available to connect.");
     const user = uSnap.exists ? uSnap.data() : {};
     if (user.banned === true || isSuspended(user, now)) throw new ApiError(403, "seller_disabled", "This account can't connect tools.");
     const slot = slotSnap.exists ? slotSnap.data() : {};
@@ -346,10 +349,12 @@ async function listConnections({db, auth, FieldValue, notifyDisconnected}, {uid}
   }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-/** Active partners a seller can connect to. */
-async function listPartners({db}) {
+/** Active partners a seller can connect to. Test-only partners only for test accounts. */
+async function listPartners({db}, opts) {
+  const tester = !!(opts && opts.tester === true);
   const snap = await db.collection("apiPartners").where("status", "==", "active").get();
-  return snap.docs.map((d) => ({partnerId: d.id, name: d.data().name || d.id}))
+  return snap.docs.filter((d) => tester || d.data().testOnly !== true)
+      .map((d) => ({partnerId: d.id, name: d.data().name || d.id}))
       .sort((a, b) => a.name.localeCompare(b.name));
 }
 

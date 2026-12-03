@@ -22,7 +22,7 @@
   {"status": 403, "code": "seller_disabled", "fix": "The seller's account can't list. Stop syncing it."},
   {"status": 403, "code": "seller_consent_required", "fix": "The seller must confirm 18+ and the Seller Terms in TeeBox. Show them the message."},
   {"status": 403, "code": "seller_email_unverified", "fix": "The seller must verify their email in TeeBox."},
-  {"status": 403, "code": "live_not_open", "fix": "The live API isn't open yet. Use your test keys."},
+  {"status": 403, "code": "live_not_open", "fix": "Live access is switched off right now. Use your test keys and try live again later."},
   {"status": 404, "code": "not_found", "fix": "That endpoint doesn't exist."},
   {"status": 404, "code": "listing_not_found", "fix": "The listing was removed. Delist it on your side."},
   {"status": 405, "code": "method_not_allowed", "fix": "Use a method the endpoint supports."},

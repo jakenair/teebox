@@ -89,7 +89,7 @@ const environments = {
   forMode: (mode) => {
     if (mode === "live") {
       if (!config.liveEnabled()) {
-        throw new keys.ApiError(403, "live_not_open", "The live API isn't open yet. Use your test keys.");
+        throw new keys.ApiError(403, "live_not_open", "Live access is switched off right now. Use your test keys and try live again later.");
       }
       return liveDeps();
     }
@@ -147,11 +147,21 @@ const emailToolDisconnected = (c) => emailOwner(c.uid, "ToolDisconnected",
 
 const CALLABLE = {region: REGION, memory: "256MiB", timeoutSeconds: 30};
 
+// A QA account (lib/testAccounts.js) also sees and may connect test-only
+// partners, so Connected tools can be checked on live without a QA tool
+// showing to real sellers (2026-12-03).
+async function isTester(req) {
+  const ta = require("./lib/testAccounts");
+  const uid = req.auth.uid;
+  if (ta.TEST_UID_RE.test(String(uid)) || ta.isTestEmail(req.auth.token && req.auth.token.email)) return true;
+  try { return ta.isTestUserDoc((await admin.firestore().doc(`users/${uid}`).get()).data()); } catch (_e) { return false; }
+}
+
 exports.listApiPartners = onCall(CALLABLE, async (req) => {
   signedIn(req);
   const {CONSENT} = require("./lib/sellerApiConsent");
   try {
-    return {open: config.liveEnabled(), partners: await keys.listPartners({db: admin.firestore()}),
+    return {open: config.liveEnabled(), partners: await keys.listPartners({db: admin.firestore()}, {tester: await isTester(req)}),
       consent: {version: CONSENT.version, allows: CONSENT.allows, never: CONSENT.never}};
   } catch (e) { throw toHttps(e); }
 });
@@ -168,7 +178,7 @@ exports.createApiConnection = onCall({...CALLABLE, secrets: [RESEND_API_KEY]}, a
   const d = {db: admin.firestore(), FieldValue: admin.firestore.FieldValue, Timestamp: admin.firestore.Timestamp, cfg: config.resolve("live")};
   try {
     const r = await keys.createConnection(d, {uid, partnerId: String((req.data || {}).partnerId || ""),
-      consent: (req.data || {}).consent, method: "connected_tools_screen"});
+      consent: (req.data || {}).consent, method: "connected_tools_screen", tester: await isTester(req)});
     logger.info("createApiConnection", {uid, partnerId: r.partnerId, connectionId: r.connectionId, replaced: r.replaced});
     // Tell the account owner, so a connection they didn't make is noticed.
     try {

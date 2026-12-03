@@ -98,10 +98,11 @@ test("listing fields, statuses and input fields match the code", () => {
   assert.deepEqual(Object.keys(spec.components.schemas.ListingUpdate.properties), core.PATCH_FIELDS);
 });
 
-test("the page: sandbox open and live marked not open, no emoji, no real-looking keys, no money endpoints", () => {
+test("the page: sandbox open and live by approval, no emoji, no real-looking keys, no money endpoints", () => {
   assert.match(html, /The sandbox is open/);
-  assert.match(html, /The live API is not open yet/);
-  assert.equal(config.LIVE_API_ENABLED, false);
+  assert.match(html, /Live access by approval/);
+  assert.doesNotMatch(html, /live API is not open yet/i);
+  assert.equal(config.LIVE_API_ENABLED, true);
   assert.doesNotMatch(html, /(?![©®™])\p{Extended_Pictographic}/u);
   for (const t of [html, JSON.stringify(spec), JSON.stringify(errors)]) assert.doesNotMatch(t, /(pk|sk_conn)_(live|test)_[0-9A-Za-z]{43}/);
   for (const p of Object.keys(spec.paths)) assert.doesNotMatch(p, /order|pay|refund|transfer|stripe|buyer/i);

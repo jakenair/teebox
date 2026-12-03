@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seller API partners · TeeBox</title>
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://us-central1-teebox-market.cloudfunctions.net https://*.run.app; frame-src https://teebox-market.firebaseapp.com https://apis.google.com; object-src 'none'; base-uri 'self'">
+<meta name="referrer" content="no-referrer">
+<style>
+  :root { --green-900: #0b1a0e; --green-700: #1f4827; --gold-500: #c5a253; --cream: #faf8f3; --ink: #1d2420; --muted: #5d665f; --line: #e3e0d6; --bad: #a3321f; --bad-bg: #fbecea; --ok: #2d6a3a; --ok-bg: #e9f3eb; --warn: #7a5712; --warn-bg: #fdf4e1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--cream); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 16px; line-height: 1.5; }
+  header { background: var(--green-900); padding: 18px 16px; }
+  header .in, main { max-width: 860px; margin: 0 auto; }
+  header .in { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  header .logo { font-family: Georgia, "Times New Roman", serif; font-size: 1.6rem; font-weight: 900; color: #fff; text-decoration: none; letter-spacing: -0.5px; }
+  header .logo span { color: var(--gold-500); }
+  header .back { color: rgba(255,255,255,.85); font-size: .9rem; font-weight: 600; text-decoration: none; }
+  main { padding: 28px 16px 64px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 1.9rem; margin: 0 0 6px; letter-spacing: -0.5px; }
+  h2 { font-family: Georgia, "Times New Roman", serif; font-size: 1.35rem; margin: 32px 0 12px; }
+  .lede { color: var(--muted); margin: 0 0 20px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+  .card h3 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: .9rem; margin: 4px 0; overflow-wrap: anywhere; }
+  .use { margin: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .state { display: inline-block; font-size: .8rem; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+  .state.ok { background: var(--ok-bg); color: var(--ok); }
+  .state.bad { background: var(--bad-bg); color: var(--bad); }
+  label { display: block; font-size: .9rem; font-weight: 600; margin: 10px 0 4px; }
+  input[type=text] { width: 100%; max-width: 320px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+  textarea { width: 100%; min-height: 60px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+  button { min-height: 44px; padding: 0 20px; border-radius: 50px; border: 1px solid var(--green-700); background: var(--green-700); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .ghost { background: #fff; color: var(--green-700); }
+  .danger { background: #fff; color: var(--bad); border-color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--gold-500); outline-offset: 2px; }
+  .note { padding: 12px 14px; border-radius: 10px; margin: 0 0 16px; background: var(--ok-bg); color: var(--ok); }
+  .note.bad { background: var(--bad-bg); color: var(--bad); }
+  .note:empty { display: none; }
+  .reveal { border: 2px solid var(--gold-500); background: #fffdf6; }
+  .reveal code { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem; background: #f5f3ec; padding: 12px; border-radius: 8px; overflow-wrap: anywhere; margin: 10px 0; user-select: all; }
+  .reveal:empty { display: none; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<header><div class="in"><a class="logo" href="/">Tee<span>Box</span></a><a class="back" href="/developers/">Seller API docs</a></div></header>
+<main>
+  <h1>Seller API partners</h1>
+  <p class="lede">Approving an application issues a live partner key. It is shown here once and never stored. Send it to the partner over a secure channel.</p>
+  <p class="note" id="note" role="status" aria-live="polite"></p>
+  <section class="card reveal" id="reveal" aria-live="polite"></section>
+  <div id="body"></div>
+</main>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js';
+import { initializeAuth, browserLocalPersistence, browserPopupRedirectResolver, onAuthStateChanged, GoogleAuthProvider, OAuthProvider, EmailAuthProvider, signInWithPopup, reauthenticateWithPopup, reauthenticateWithCredential } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js';
+import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
+const app = initializeApp({
+    apiKey: "AIzaSyAQ7vikZutCQfAaXybQnJcfgnlqpXxHTr4",
+    authDomain: "teebox-market.firebaseapp.com",
+    projectId: "teebox-market",
+    storageBucket: "teebox-market.firebasestorage.app",
+    messagingSenderId: "982122063122",
+    appId: "1:982122063122:web:416617dcacf912c907bfcb"
+  });
+// Same store as the main site, so the admin stays signed in to TeeBox.
+const auth = initializeAuth(app, { persistence: browserLocalPersistence, popupRedirectResolver: browserPopupRedirectResolver }), fns = getFunctions(app, 'us-central1');
+const $ = (id) => document.getElementById(id);
+const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => k && n.append(k)); return n; };
+const note = (text, bad) => { $('note').textContent = text || ''; $('note').className = bad ? 'note bad' : 'note'; };
+const call = async (name, data) => (await httpsCallable(fns, name)(data || {})).data;
+async function reauth() {
+  const u = auth.currentUser, ids = u.providerData.map((p) => p.providerId);
+  if (ids.includes('google.com')) await reauthenticateWithPopup(u, new GoogleAuthProvider());
+  else if (ids.includes('apple.com')) await reauthenticateWithPopup(u, new OAuthProvider('apple.com'));
+  else {
+    const pw = window.prompt('Confirm your password to continue');
+    if (!pw) throw new Error('Cancelled.');
+    await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, pw));
+  }
+  await u.getIdToken(true);
+}
+async function callFresh(name, data) {
+  try { return await call(name, data); } catch (e) {
+    if (e && e.details && e.details.reauthRequired) { await reauth(); return call(name, data); }
+    throw e;
+  }
+}
+const when = (ms) => ms ? new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+const masked = (prefix, last4) => last4 ? prefix + '...' + last4 : 'no key';
+const idFrom = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+
+// The one-time key reveal. Cleared on "Saved it" or on leaving the page.
+function reveal(r) {
+  const box = $('reveal');
+  const code = el('code', { textContent: r.key });
+  const copy = el('button', { type: 'button', className: 'ghost', textContent: 'Copy key' });
+  const done = el('button', { type: 'button', textContent: 'I saved it. Hide it' });
+  copy.onclick = () => navigator.clipboard.writeText(r.key).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = 'Select and copy it'; });
+  done.onclick = () => { box.replaceChildren(); note('Key hidden. It can\'t be shown again; use Rotate in the admin script if it is lost.'); };
+  box.replaceChildren(
+    el('h3', { textContent: 'Live partner key for ' + r.name }),
+    el('p', { className: 'meta', textContent: 'Partner id ' + r.partnerId + ' · contact ' + r.contactEmail + '. Shown once. It is not stored anywhere.' }),
+    code, el('div', { className: 'row' }, copy, done));
+  box.scrollIntoView({ block: 'start' });
+}
+window.addEventListener('pagehide', () => $('reveal').replaceChildren());
+
+function appCard(a) {
+  const pid = el('input', { type: 'text', id: 'pid-' + a.id, value: idFrom(a.tool), maxLength: 40, autocomplete: 'off', spellcheck: false });
+  const why = el('textarea', { id: 'why-' + a.id, maxLength: 500 });
+  const ok = el('button', { type: 'button', textContent: 'Approve and issue live key' });
+  const no = el('button', { type: 'button', className: 'danger', textContent: 'Decline' });
+  ok.onclick = async () => {
+    if (!window.confirm('Approve ' + a.tool + ' and issue a LIVE partner key? It will be shown once.')) return;
+    ok.disabled = no.disabled = true;
+    try { const r = await callFresh('apiAdminApprove', { applicationId: a.id, partnerId: pid.value.trim() }); reveal(r); note('Approved ' + a.tool + '.'); await load(); }
+    catch (e) { note(e.message || 'Could not approve.', true); ok.disabled = no.disabled = false; }
+  };
+  no.onclick = async () => {
+    if (!window.confirm('Decline ' + a.tool + '? Nothing is emailed; reply to them yourself.')) return;
+    ok.disabled = no.disabled = true;
+    try { await call('apiAdminDecline', { applicationId: a.id, reason: why.value.trim() }); note('Declined ' + a.tool + '.'); await load(); }
+    catch (e) { note(e.message || 'Could not decline.', true); ok.disabled = no.disabled = false; }
+  };
+  const open = a.status === 'new';
+  const cls = a.status === 'approved' ? 'state ok' : a.status === 'declined' ? 'state bad' : 'state';
+  return el('section', { className: 'card' },
+    el('h3', { textContent: a.tool + ' · ' + a.company }),
+    el('p', { className: 'meta', textContent: a.name + ' · ' + a.email + ' · ' + a.website }),
+    el('p', { className: 'meta', textContent: 'Sellers expected: ' + a.sellers + ' · Terms ' + a.termsVersion + ' accepted ' + when(a.createdAt) }),
+    el('span', { className: cls, textContent: a.status + (a.partnerId ? ' · ' + a.partnerId : '') }),
+    el('p', { className: 'use', textContent: a.useCase }),
+    a.declineReason ? el('p', { className: 'meta', textContent: 'Declined: ' + a.declineReason }) : null,
+    open ? el('label', { htmlFor: pid.id, textContent: 'Partner id (lowercase, shown to nobody but you)' }) : null,
+    open ? pid : null,
+    open ? el('label', { htmlFor: why.id, textContent: 'Note if you decline (for your records)' }) : null,
+    open ? why : null,
+    open ? el('div', { className: 'row' }, ok, no) : null);
+}
+function partnerCard(p) {
+  const active = p.status === 'active';
+  const btn = el('button', { type: 'button', className: active ? 'danger' : '', textContent: active ? 'Pause partner' : 'Resume partner' });
+  btn.onclick = async () => {
+    if (!window.confirm((active ? 'Pause ' : 'Resume ') + p.name + '? ' + (active ? 'Its key and every seller connection stop on the next request.' : 'Its key works again.'))) return;
+    btn.disabled = true;
+    try { await callFresh('apiAdminPartnerStatus', { partnerId: p.partnerId, status: active ? 'disabled' : 'active', reason: 'admin page' }); note((active ? 'Paused ' : 'Resumed ') + p.name + '.'); await load(); }
+    catch (e) { note(e.message || 'Could not change it.', true); btn.disabled = false; }
+  };
+  const prefix = p.mode === 'live' ? 'pk_live_' : 'pk_test_';
+  return el('section', { className: 'card' },
+    el('h3', { textContent: p.name + (p.testOnly ? ' (test accounts only)' : '') }),
+    el('p', { className: 'meta' }, 'Partner id ' + p.partnerId + ' · ' + p.mode + ' · key ', el('span', { className: 'mono', textContent: masked(prefix, p.keyLast4) })),
+    el('p', { className: 'meta', textContent: (p.contactEmail || 'no contact on file') + (p.createdAt ? ' · since ' + when(p.createdAt) : '') }),
+    el('span', { className: active ? 'state ok' : 'state bad', textContent: p.status }),
+    el('div', { className: 'row' }, btn));
+}
+function reqCard(r) {
+  return el('section', { className: 'card' },
+    el('h3', { textContent: r.tool || 'a tool' }),
+    el('p', { className: 'meta', textContent: 'Seller ' + r.uid + ' · ' + when(r.requestedAt) + ' · ' + r.status }),
+    r.note ? el('p', { className: 'use', textContent: r.note }) : null);
+}
+const section = (title, items, render, empty) => [el('h2', { textContent: title }),
+  ...(items.length ? items.map(render) : [el('p', { className: 'empty', textContent: empty })])];
+async function load() {
+  const d = await call('apiAdminList');
+  const open = d.applications.filter((a) => a.status === 'new'), done = d.applications.filter((a) => a.status !== 'new');
+  $('body').replaceChildren(
+    ...section('New applications', open, appCard, 'No new applications.'),
+    ...section('Live partners', d.partners.filter((p) => p.mode === 'live'), partnerCard, 'No live partners yet.'),
+    ...section('Tools sellers asked for', d.sellerRequests, reqCard, 'No requests from sellers.'),
+    ...section('Decided applications', done, appCard, 'None yet.'));
+}
+onAuthStateChanged(auth, async (u) => {
+  $('body').replaceChildren(); $('reveal').replaceChildren();
+  if (!u) {
+    const b = el('button', { type: 'button', textContent: 'Sign in with Google' });
+    b.onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => note(e.message, true));
+    note('Sign in with the admin account.');
+    $('body').append(b);
+    return;
+  }
+  try {
+    let t = await u.getIdTokenResult();
+    if (!t.claims.admin) t = await u.getIdTokenResult(true);
+    if (t.claims.admin !== true) { note('This account is not an admin.', true); return; }
+    note('Loading.');
+    await load();
+    note('');
+  } catch (e) { note(e.message || 'Could not load.', true); }
+});
+</script>
+</body>
+</html>

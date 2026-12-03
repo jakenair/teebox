@@ -8469,6 +8469,8 @@ Object.assign(exports, require("./deleteListing"));
 // Connected tools callables list and revoke connections; they refuse to make
 // new ones until then.
 Object.assign(exports, require("./sellerApi"));
+// 2026-12-03: partner applications on /developers and live-key approval on /admin/api/.
+Object.assign(exports, require("./apiPartnerAdmin"));
 
 // Seller bulk upload (CSV / XLSX), 2026-12 build. Same listing rules, daily
 // caps and moderation as every other listing (lib/listingCreate). No payment code.

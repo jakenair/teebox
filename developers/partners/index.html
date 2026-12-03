@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Partner Kit · TeeBox Seller API</title>
+<meta name="description" content="What TeeBox is, how to try the Seller API sandbox, the endpoints, the limits and who to contact." />
+<meta name="theme-color" content="#0b1a0e" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="canonical" href="https://teeboxmarket.com/developers/partners/" />
+<link rel="stylesheet" href="/developers/dev.css" />
+</head>
+<body>
+<header><div class="bar">
+  <a class="logo" href="/">Tee<span>Box</span></a>
+  <span class="right"><a href="/developers/">Seller API</a></span>
+</div></header>
+<div class="wrap">
+<nav aria-label="Sections"><ul>
+  <li><a href="#teebox">What TeeBox is</a></li>
+  <li><a href="#why">Why golf sellers</a></li>
+  <li><a href="#sandbox">Sandbox in 10 minutes</a></li>
+  <li><a href="#endpoints">Endpoints</a></li>
+  <li><a href="#limits">Limits</a></li>
+  <li><a href="#contact">Contact</a></li>
+</ul></nav>
+<main class="kit">
+<h1>Partner Kit</h1>
+<p>For teams building listing, inventory or crosslisting tools. One page: what TeeBox is, how to try the API, and who to talk to.</p>
+
+<h2 id="teebox">What TeeBox is</h2>
+<p>TeeBox is a US marketplace for golf gear: clubs, balls, bags, apparel and shoes, new and used. Sellers list at a fixed price and buyers pay through TeeBox. Sellers are paid out by Stripe once their payouts are set up.</p>
+<p>The Seller API lets a tool create, edit and end listings for TeeBox sellers who connect it. It never touches payments, payouts, orders or buyers.</p>
+
+<h2 id="why">Why golf sellers</h2>
+<ul>
+  <li>Golf gear sells on its specs. A driver needs loft, flex and hand; an iron set needs its makeup. TeeBox has spec fields for each category, so your listings carry the details golfers filter on.</li>
+  <li>Golf sellers already list in more than one place. A connection adds TeeBox without retyping each item.</li>
+  <li>Sales show up in the API, so your tool can end the item everywhere else.</li>
+</ul>
+
+<h2 id="sandbox">Sandbox in 10 minutes</h2>
+<ol>
+  <li><a href="/developers/#apply">Apply</a>. We email you a test partner key and a connection key for a fake seller.</li>
+  <li>Check the connection:
+<div class="ex"><pre><code>export TEEBOX=https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1
+export PARTNER_KEY=pk_test_your_partner_key
+export SELLER_KEY=sk_conn_test_the_sellers_key
+
+curl "$TEEBOX/me" -H "X-TeeBox-Partner-Key: $PARTNER_KEY" -H "Authorization: Bearer $SELLER_KEY"</code></pre></div></li>
+  <li>Read the categories and their required spec fields: <code>GET /v1/categories</code>.</li>
+  <li>Create a listing with <code>POST /v1/listings</code>. The <a href="/developers/#quickstart">quickstart</a> has a full example.</li>
+  <li>Sell it with the sandbox-only call, then poll for the change:
+<div class="ex"><pre><code>curl -X POST "$TEEBOX/sandbox/listings/LISTING_ID/sell" \
+  -H "X-TeeBox-Partner-Key: $PARTNER_KEY" -H "Authorization: Bearer $SELLER_KEY"
+
+curl "$TEEBOX/listings?updated_since=2026-12-01T00:00:00Z" \
+  -H "X-TeeBox-Partner-Key: $PARTNER_KEY" -H "Authorization: Bearer $SELLER_KEY"</code></pre></div></li>
+</ol>
+<p>Sandbox listings are fake, have no public page and can't be bought. When it works, we issue a live partner key, and real sellers connect your tool from Profile, Connected tools in TeeBox.</p>
+
+<h2 id="endpoints">Endpoints</h2>
+<div class="scroll"><table class="wrapcode"><thead><tr><th>Call</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>GET /<wbr>v1/<wbr>me</code></td><td>Who this connection is, and whether the seller can list</td></tr>
+<tr><td><code>GET /<wbr>v1/<wbr>categories</code></td><td>Categories, spec fields and listing rules</td></tr>
+<tr><td><code>GET /<wbr>v1/<wbr>listings</code></td><td>The seller's listings, oldest change first, filter by <code>updated_since</code></td></tr>
+<tr><td><code>POST /<wbr>v1/<wbr>listings</code></td><td>Create a listing</td></tr>
+<tr><td><code>GET /<wbr>v1/<wbr>listings/<wbr>{id}</code></td><td>One listing</td></tr>
+<tr><td><code>PATCH /<wbr>v1/<wbr>listings/<wbr>{id}</code></td><td>Edit a listing or sync its quantity</td></tr>
+<tr><td><code>POST /<wbr>v1/<wbr>listings/<wbr>{id}/<wbr>end</code></td><td>End a listing</td></tr>
+<tr><td><code>POST /<wbr>v1/<wbr>sandbox/<wbr>listings/<wbr>{id}/<wbr>sell</code></td><td>Sandbox only: mark units sold</td></tr>
+</tbody></table></div>
+<p>Full reference: <a href="/developers/">teeboxmarket.com/developers</a>, with an <a href="/developers/openapi.json">OpenAPI file</a>.</p>
+
+<h2 id="limits">Limits</h2>
+<div class="scroll"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody>
+<tr><td>Requests per minute, per seller connection</td><td>120</td></tr>
+<tr><td>Requests per minute, per partner key</td><td>1,200</td></tr>
+<tr><td>New listings per seller per 24 hours (shared with CSV upload)</td><td>25, or 200 for sellers TeeBox approves</td></tr>
+<tr><td>Photo URLs per listing</td><td>10</td></tr>
+<tr><td>Request body</td><td>256 KB</td></tr>
+</tbody></table></div>
+<p>All limits are in the <a href="/developers/#limits">reference</a>.</p>
+
+<h2 id="contact">Contact</h2>
+<ul>
+  <li>Access and technical questions: <a href="mailto:support@teeboxmarket.com">support@teeboxmarket.com</a></li>
+  <li>Legal notices and key or security incidents: <a href="mailto:legal@teeboxmarket.com">legal@teeboxmarket.com</a></li>
+  <li>Terms: <a href="/developers/terms/">Seller API Terms</a></li>
+</ul>
+</main>
+</div>
+<footer><a href="/">TeeBox</a> &middot; <a href="/developers/">Seller API</a> &middot; <a href="/developers/terms/">Seller API Terms</a> &middot; <a href="/privacy.html">Privacy</a></footer>
+</body>
+</html>

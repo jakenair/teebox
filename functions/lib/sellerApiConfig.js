@@ -7,14 +7,18 @@
 //   live     pk_live_ / sk_conn_live_  real listings
 // Every key that isn't a live key is sandbox; sandbox is the safe default.
 //
-// LIVE IS OFF. With LIVE_API_ENABLED false every live key is refused before
-// anything is read. Turn it on only on the founder's word.
-const LIVE_API_ENABLED = false;
+// LIVE IS ON (founder, 2026-12-03): live keys work, but only an approved
+// partner holds one (issued on /admin/api/ or by scripts/api-partner.cjs).
+// Setting this back to false refuses every live key before anything is read.
+const LIVE_API_ENABLED = true;
 
 // The sandbox runs inside the live project (founder, 2026-11-23). Until DNS
 // exists its address is the function URL; then change this one line.
 const SANDBOX_BASE_URL = "https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1";
-const LIVE_BASE_URL = "https://api.teeboxmarket.com/v1";
+// Live is served by the same function; keys choose the environment. The
+// api.teeboxmarket.com address waits for its DNS record (founder to add:
+// CNAME api -> teebox-api.web.app); until then live uses the function URL.
+const LIVE_BASE_URL = "https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1";
 
 // LONG-TERM OPTION: a separate sandbox project. Deploy this same function
 // there and point SANDBOX_BASE_URL at it. Nothing else changes: test keys

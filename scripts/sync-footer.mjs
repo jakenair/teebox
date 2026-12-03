@@ -56,6 +56,7 @@ const LINKS = [
   ['Terms', '/terms.html'],
   ['Privacy', '/privacy.html'],
   ['Refunds', '/refunds.html'],
+  ['API Terms', '/developers/terms/'],      // Seller API Terms (2026-12-03)
   ['Contact', 'mailto:support@teeboxmarket.com'], // no #contact anchor on support.html
 ];
 const APP_STORE_URL = 'https://apps.apple.com/app/id6763954448';

@@ -11,7 +11,8 @@
 //
 // --env sandbox issues pk_test_ / sk_conn_test_ keys and can only reach
 // sandbox_* collections (lib/sandboxDb.js). --env live can only disable and
-// list while LIVE_API_ENABLED is false.
+// list while LIVE_API_ENABLED is false. Live partners are normally approved
+// on /admin/api/; add --test-only to create one only test accounts can see.
 //
 // Keys are NEVER printed. A new key is written to
 // ~/.teebox/partner-keys/ (never Desktop or Documents: iCloud syncs those)
@@ -35,6 +36,9 @@ function flag(name) {
   return i < 0 ? "" : String(argv.splice(i, 2)[1] || "");
 }
 const project = flag("project");
+// --test-only: a partner only test accounts can see and connect to (QA on live).
+const testOnly = argv.includes("--test-only");
+if (testOnly) argv.splice(argv.indexOf("--test-only"), 1);
 const envName = flag("env");
 if (!project || !["sandbox", "live"].includes(envName)) {
   console.error("--project <id> and --env <sandbox|live> are required"); process.exit(2);
@@ -64,7 +68,7 @@ function saveKey(kind, id, key) {
   switch (cmd) {
     case "create": {
       const [name, email] = rest;
-      const r = await keys.createPartner(d, {partnerId, name, contactEmail: email});
+      const r = await keys.createPartner(d, {partnerId, name, contactEmail: email, testOnly});
       console.log(`created partner ${r.partnerId} (${cfg.mode}); key saved to ${saveKey("partner", r.partnerId, r.key)}`);
       break;
     }

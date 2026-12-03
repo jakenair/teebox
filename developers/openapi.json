@@ -3,7 +3,7 @@
   "info": {
     "title": "TeeBox Seller API",
     "version": "1.0.0",
-    "description": "List, update and end a seller's items on TeeBox. The sandbox is open to approved tools; production keys are not issued yet. No payment, payout, refund or order endpoints exist."
+    "description": "List, update and end a seller's items on TeeBox. The sandbox is open to approved tools; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist."
   },
   "servers": [
     {
@@ -11,8 +11,8 @@
       "description": "Sandbox (open; test keys on request)"
     },
     {
-      "url": "https://api.teeboxmarket.com",
-      "description": "Live (not open yet)"
+      "url": "https://us-central1-teebox-market.cloudfunctions.net/sellerApi",
+      "description": "Live (approved tools only)"
     }
   ],
   "security": [

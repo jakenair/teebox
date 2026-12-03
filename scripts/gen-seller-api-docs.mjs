@@ -71,9 +71,9 @@ const listingOut = {...withId({listing: ref("Listing"), photo_errors: photoError
 const openapi = {
   openapi: "3.1.0",
   info: {title: "TeeBox Seller API", version: "1.0.0",
-    description: "List, update and end a seller's items on TeeBox. The sandbox is open to approved tools; production keys are not issued yet. No payment, payout, refund or order endpoints exist."},
+    description: "List, update and end a seller's items on TeeBox. The sandbox is open to approved tools; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist."},
   servers: [{url: sandbox.baseUrl.replace(/\/v1$/, ""), description: "Sandbox (open; test keys on request)"},
-    {url: live.baseUrl.replace(/\/v1$/, ""), description: "Live (not open yet)"}],
+    {url: live.baseUrl.replace(/\/v1$/, ""), description: "Live (approved tools only)"}],
   security: [{partnerKey: [], connectionKey: []}],
   paths: {
     "/v1/me": {get: {operationId: "me", summary: "Who this connection is", responses: {200: {description: "OK",
@@ -161,7 +161,7 @@ const blocks = {
     ["Browse category (only for category other)", cats.browse_categories.map(code).join(" ")]]),
   urls: table(["Environment", "Base URL", "Keys", "Status"], [
     ["Sandbox", code(sandbox.baseUrl), `${code(sandbox.partnerPrefix + "...")} ${code(sandbox.connectionPrefix + "...")}`, "Open, keys on request"],
-    ["Live", code(live.baseUrl), `${code(live.partnerPrefix + "...")} ${code(live.connectionPrefix + "...")}`, "Not open yet"]]),
+    ["Live", code(live.baseUrl), `${code(live.partnerPrefix + "...")} ${code(live.connectionPrefix + "...")}`, "By approval"]]),
 };
 
 const check = process.argv.includes("--check");
