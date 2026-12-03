@@ -33,13 +33,16 @@ const crypto = require("node:crypto");
 const schema = require("./listingSchema");
 const lc = require("./listingCreate");
 const {CONFIRM_MESSAGE} = require("./sellerConsent");
-const {inCheckout, heldUnits} = require("./checkoutHold");
-const {sellerMessage} = require("./photoFetch");
+const {heldUnits} = require("./checkoutHold");
 const keys = require("./sellerApiKeys");
 const {LIMITS} = require("./sellerApiConfig");
+// Shared with Shopify sync since 2026-12-03 (design 2.2): moved, not changed.
+const edit = require("./listingEdit");
+const cwp = require("./listingCreateWithPhotos");
 
 const {ApiError} = keys;
-const LOCKED = ["sold", "pending", "pending_payment", "paid", "shipped", "delivered_pending_inspection", "complete"];
+const {LOCKED, toSchemaInput, validationError, authReviewAfterEdit, patchedQuantity, patchedValue, guardEditable,
+  photosOf, rekeyPhotoVariants} = edit;
 const ID_RE = /^[A-Za-z0-9]{1,128}$/;
 const API_STATUSES = ["active", "reserved", "sold", "expired", "ended", "awaiting_payouts", "needs_photos", "under_review"];
 
@@ -181,29 +184,6 @@ function checkBody(body, allowed) {
   }
 }
 
-const numStr = (v) => (v == null ? "" : String(v).slice(0, 40));
-
-function toSchemaInput(b, photoCount) {
-  return {
-    title: b.title, brand: b.brand, category: b.category, cat: b.browse_category,
-    condition: b.condition, price: numStr(b.price),
-    quantity: b.quantity == null ? "" : numStr(b.quantity),
-    description: b.description, specs: b.specs || {}, photoCount,
-  };
-}
-
-function apiField(f) {
-  if (f === "cat") return "browse_category";
-  if (f === "photos") return "photo_urls";
-  if (f.startsWith("spec:")) return "specs." + f.slice(5);
-  return f;
-}
-
-function validationError(errors) {
-  const list = errors.map((e) => ({field: apiField(e.field), message: e.message}));
-  return new ApiError(422, "validation_failed", list[0] ? list[0].message : "Validation failed.", {errors: list});
-}
-
 function sellerError(e) {
   if (!(e instanceof lc.ListingCreateError)) return e;
   if (e.message === CONFIRM_MESSAGE) return new ApiError(403, "seller_consent_required", e.message);
@@ -215,35 +195,6 @@ function sellerError(e) {
 }
 
 // ── Photos ─────────────────────────────────────────────────────────────────
-
-/**
- * Fetch every URL first (no listing yet). Returns buffers + per-URL errors.
- * The same picture sent twice counts once.
- */
-async function prefetchPhotos(deps, urls) {
-  const out = new Array(urls.length).fill(null);
-  const errors = [];
-  const fail = (index, message) => errors.push({index, url: urls[index].slice(0, 200), message});
-  const stopAt = Date.now() + LIMITS.photoPhaseMs;
-  let next = 0;
-  const worker = async () => {
-    while (next < urls.length) {
-      const i = next++;
-      if (Date.now() > stopAt) { fail(i, "the photos took too long to download"); continue; }
-      try {
-        out[i] = await deps.fetchPhoto(urls[i]);
-      } catch (e) { fail(i, sellerMessage(e)); }
-    }
-  };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-  const seen = new Map();
-  out.forEach((p, i) => {
-    if (!p) return;
-    const id = p.buffer ? crypto.createHash("sha256").update(p.buffer).digest("hex") : p.url;
-    if (seen.has(id)) { out[i] = null; fail(i, `same photo as photo_urls[${seen.get(id)}]`); } else seen.set(id, i);
-  });
-  return {photos: out.filter(Boolean), errors: errors.sort((a, b) => a.index - b.index)};
-}
 
 /** Run with one of this instance's few photo slots, so photos can't fill its memory. */
 async function withPhotoSlot(deps, fn) {
@@ -257,56 +208,22 @@ async function withPhotoSlot(deps, fn) {
 }
 
 /** Count photo downloads before making them. They are never given back. */
-async function reservePhotos(deps, ctx, n) {
-  if (!n) return;
-  const cap = lc.photoCapFor(ctx.user);
-  const q = await lc.reserveBulkQuota({db: deps.db, Timestamp: deps.Timestamp, uid: ctx.uid, want: n, cap,
-    nowMs: clock(deps), counter: "apiPhotoDownloads", whole: true});
-  if (q.granted < n) {
-    throw new ApiError(429, "daily_limit_reached", `This seller has reached their daily limit of ${cap} photo downloads. ` +
-      `Try again after ${new Date(q.resetAt).toISOString()}.`, {daily_limit: cap, resets_at: new Date(q.resetAt).toISOString()});
-  }
+function reservePhotos(deps, ctx, n) {
+  return cwp.reservePhotos(deps, ctx, n, (cap, resetAt) => new ApiError(429, "daily_limit_reached",
+      `This seller has reached their daily limit of ${cap} photo downloads. ` +
+      `Try again after ${new Date(resetAt).toISOString()}.`, {daily_limit: cap, resets_at: new Date(resetAt).toISOString()}));
 }
 
-async function storePhotos(deps, ctx, listingId, photos, photoErrors) {
-  const stored = [];
-  for (let i = 0; i < photos.length; i++) {
-    try {
-      stored.push(await deps.storePhoto({uid: ctx.uid, listingId, index: i, ...photos[i]}));
-    } catch (e) {
-      if (deps.logError) deps.logError("sellerApi: photo upload failed", e);
-      photoErrors.push({index: i, url: null, message: "the photo could not be saved"});
-    }
-  }
-  return stored;
-}
+const prefetchPhotos = (deps, urls) => cwp.prefetchPhotos(deps, urls, LIMITS.photoPhaseMs);
+const storePhotos = (deps, ctx, listingId, photos, photoErrors) => cwp.storePhotos(deps, ctx.uid, listingId, photos, photoErrors);
 
-const MIN_PHOTOS = 1;
+const MIN_PHOTOS = cwp.MIN_PHOTOS;
 
 function photoShortError(got, errors) {
   return new ApiError(422, "photo_fetch_failed",
       "A listing needs at least 1 photo, " +
       `and only ${got} of the photo URLs could be downloaded. Nothing was created or changed.`,
       {photo_errors: errors});
-}
-
-// The photoVariants map is keyed by photo index; keep only entries whose
-// source file is still in the new photo list (same as updateListing).
-function storagePath(url) {
-  const m = String(url || "").match(/\/o\/([^?]+)/);
-  if (!m) return null;
-  try { const p = decodeURIComponent(m[1]); return p.startsWith("listings/") ? p : null; } catch (_e) { return null; }
-}
-function rekeyPhotoVariants(prev, nextPhotos) {
-  const byPath = new Map();
-  for (const v of Object.values(prev || {})) {
-    const any = v && (v.w400 || v.w800 || v.w1200);
-    const vp = any ? storagePath(any) : null;
-    if (vp) byPath.set(vp.replace(/_w(400|800|1200)\.webp$/, ""), v);
-  }
-  const out = {};
-  (nextPhotos || []).forEach((u, j) => { const p = storagePath(u); if (p && byPath.has(p)) out[String(j)] = byPath.get(p); });
-  return out;
 }
 
 // ── Limits, idempotency, audit ─────────────────────────────────────────────
@@ -492,7 +409,7 @@ async function createListing(deps, ctx, body, idem) {
 }
 
 async function createWithPhotos(deps, ctx, value, urls, seller, idem) {
-  const {db, FieldValue, Timestamp} = deps;
+  const {db, FieldValue} = deps;
   const created = (id, l, photoErrors) => ({status: 201, listingId: id, body: {
     listing: l && l.sellerId === ctx.uid ? serializeListing(id, l, deps.cfg, {partnerId: ctx.partnerId}) : heldListing(deps, ctx, id, value),
     photo_errors: photoErrors}});
@@ -507,57 +424,33 @@ async function createWithPhotos(deps, ctx, value, urls, seller, idem) {
     else if (!l || l.sellerId !== ctx.uid || (Array.isArray(l.photos) && l.photos.length) ||
         !["active", "hidden", "flagged"].includes(l.status)) return created(listingId, l, []);
   }
-  const resumed = !!listingId;
-
-  // Both daily limits come before any download.
-  if (!resumed) {
-    const q = await lc.reserveBulkQuota({db, Timestamp, uid: ctx.uid, want: 1, cap: seller.cap, nowMs: clock(deps)});
-    if (q.granted < 1) {
-      throw new ApiError(429, "daily_limit_reached",
-          `This seller has reached their daily limit of ${seller.cap} new listings (shared with CSV upload). ` +
-          `Try again after ${new Date(q.resetAt).toISOString()}.`, {daily_limit: seller.cap, resets_at: new Date(q.resetAt).toISOString()});
-    }
-  }
-  let pre;
-  try {
-    await reservePhotos(deps, ctx, urls.length);
-    pre = await prefetchPhotos(deps, urls);
-    const need = MIN_PHOTOS;
-    if (pre.photos.length < need) throw photoShortError(pre.photos.length, pre.errors);
-    if (!resumed) {
-      // The listing, which partner made it (founder ruling 2026-11-20; its own
-      // document, so the listing stays field-for-field the Sell form's) and
-      // the idempotency record land together or not at all.
-      listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid: ctx.uid, value, source: "api",
-        paymentReady: seller.paymentReady, nowMs: clock(deps), withTx: async (tx, id) => {
-          await keys.recheck(deps, ctx, tx); // before any write in this transaction
-          if (idem) {
-            const s = await tx.get(idem.ref);
-            if (!s.exists || s.data().claim !== idem.claim) throw stillRunning();
-          }
-          tx.set(db.doc(`listingApiOrigin/${id}`), {partnerId: ctx.partnerId, connectionId: ctx.connectionId,
-            uid: ctx.uid, createdAt: FieldValue.serverTimestamp()});
-          if (idem) { idem.listingId = id; tx.update(idem.ref, {listingId: id}); }
-        }});
-    }
-  } catch (e) {
-    if (!resumed) await lc.releaseBulkQuota({db, uid: ctx.uid, n: 1});
-    throw sellerError(e);
-  }
-
-  const photoErrors = [...pre.errors];
-  try {
-    const stored = await storePhotos(deps, ctx, listingId, pre.photos, photoErrors);
-    await lc.attachListingPhotos({db, FieldValue, uid: ctx.uid, listingId, urls: stored, isPhotoUrl: deps.isPhotoUrl,
-      ...(resumed ? {paymentReady: seller.paymentReady} : {})});
-  } catch (e) {
-    // Never leave it for sale without photos; a retry with the same key finishes it.
-    try { await lc.hideIfPhotoless({db, FieldValue, uid: ctx.uid, listingId}); } catch (e2) {
-      if (deps.logError) deps.logError("sellerApi: could not hide a photo-less listing", e2);
-    }
-    throw e;
-  }
-  return created(listingId, await read(listingId), photoErrors);
+  const {listingId: id, photoErrors} = await cwp.createListingWithPhotos(deps, {
+    uid: ctx.uid, user: ctx.user, value, urls, seller, source: "api", resumeListingId: listingId,
+    // The listing, which partner made it (founder ruling 2026-11-20; its own
+    // document, so the listing stays field-for-field the Sell form's) and
+    // the idempotency record land together or not at all.
+    withTx: async (tx, newId) => {
+      await keys.recheck(deps, ctx, tx); // before any write in this transaction
+      if (idem) {
+        const s = await tx.get(idem.ref);
+        if (!s.exists || s.data().claim !== idem.claim) throw stillRunning();
+      }
+      tx.set(db.doc(`listingApiOrigin/${newId}`), {partnerId: ctx.partnerId, connectionId: ctx.connectionId,
+        uid: ctx.uid, createdAt: FieldValue.serverTimestamp()});
+      if (idem) { idem.listingId = newId; tx.update(idem.ref, {listingId: newId}); }
+    },
+    errors: {
+      dailyLimit: (cap, resetAt) => new ApiError(429, "daily_limit_reached",
+          `This seller has reached their daily limit of ${cap} new listings (shared with CSV upload). ` +
+          `Try again after ${new Date(resetAt).toISOString()}.`, {daily_limit: cap, resets_at: new Date(resetAt).toISOString()}),
+      photoLimit: (cap, resetAt) => new ApiError(429, "daily_limit_reached",
+          `This seller has reached their daily limit of ${cap} photo downloads. ` +
+          `Try again after ${new Date(resetAt).toISOString()}.`, {daily_limit: cap, resets_at: new Date(resetAt).toISOString()}),
+      photoShort: photoShortError,
+    },
+    mapError: sellerError, photoPhaseMs: LIMITS.photoPhaseMs,
+  });
+  return created(id, await read(id), photoErrors);
 }
 
 async function getListing(deps, ctx, id) {
@@ -669,77 +562,6 @@ async function listListings(deps, ctx, query) {
   return {status: 200, body: {data, has_more: hasMore, next_cursor: hasMore ? encodeCursor({s: cur.s, a: posA, b: posB}) : null}};
 }
 
-/**
- * What an edit does to the $300+ authenticity review (same rule as
- * updateListing). An edit never clears a rejection, whatever the new price.
- * @param {object} cur @param {boolean} isHighValue
- * @return {string|null} the new authReviewState, or null to leave it alone
- */
-function authReviewAfterEdit(cur, isHighValue) {
-  if (cur.authReviewState === "rejected") return null;
-  if (isHighValue && !cur.requiresAuth) return "pending";
-  if (!isHighValue && cur.requiresAuth) return "na";
-  return null;
-}
-
-/** What the edit asks the total quantity to become, or null. Throws if it can't. */
-function patchedQuantity(cur, body, nowMs) {
-  const taken = Math.max(0, Number(cur.quantitySold) || 0) + heldUnits(cur, nowMs);
-  const bad = (field, message) => validationError([{field, message}]);
-  let quantity = null;
-  if (body.quantity_available != null) {
-    const a = body.quantity_available;
-    if (!Number.isInteger(a) || a < 0) throw bad("quantity_available", "quantity_available must be a whole number, 0 or more.");
-    if (a === 0) {
-      throw new ApiError(400, "use_end", "To mark a listing sold out, send quantity_available: 0 on its own, or POST /v1/listings/{id}/end.");
-    }
-    quantity = taken + a;
-  } else if (body.quantity != null) {
-    quantity = body.quantity;
-    if (!Number.isInteger(quantity) || quantity < 1) throw bad("quantity", "quantity must be a whole number from 1 to 99.");
-    if (quantity < taken) throw bad("quantity", `quantity can't be below the ${taken} already sold or in checkout.`);
-  }
-  if (quantity > 99) throw bad(body.quantity_available != null ? "quantity_available" : "quantity", "Total quantity can't be more than 99.");
-  return quantity;
-}
-
-/** The whole listing as it would be after the edit, checked. Throws if it breaks a rule. */
-function patchedValue(cur, body, photoCount) {
-  const curSpecs = {...(cur.specs || {})}; delete curSpecs.brand;
-  const pick = (k, v) => (body[k] != null ? body[k] : v);
-  const v = schema.validateListingInput(toSchemaInput({
-    title: pick("title", cur.title),
-    brand: pick("brand", cur.brand),
-    category: pick("category", cur.specCategory),
-    browse_category: pick("browse_category", cur.cat),
-    condition: pick("condition", cur.condition),
-    price: pick("price", cur.ask),
-    description: pick("description", cur.desc || ""),
-    // Changing category starts its specs fresh; otherwise given keys overlay current ones.
-    specs: body.category != null && body.category !== cur.specCategory ? (body.specs || {}) : {...curSpecs, ...(body.specs || {})},
-    quantity: 1,
-  }, photoCount));
-  if (!v.ok) throw validationError(v.errors);
-  return v.value;
-}
-
-/** Only the fields the edit sent (plus what follows from them). */
-function patchedFields(body, value) {
-  const has = (...ks) => ks.some((k) => body[k] != null);
-  return {
-    ...(has("title") ? {title: value.title} : {}),
-    ...(has("brand") ? {brand: value.brand} : {}),
-    ...(has("condition") ? {condition: value.condition} : {}),
-    ...(has("description") ? {desc: value.desc} : {}),
-    ...(has("price") ? {ask: value.ask, bid: Math.round(value.ask * 0.9)} : {}),
-    ...(has("category", "browse_category") ? {cat: value.cat} : {}),
-    ...(has("category") ? {specCategory: value.specCategory} : {}),
-    ...(has("category", "specs", "brand") ? {specs: value.specs} : {}),
-  };
-}
-
-const photosOf = (l) => (Array.isArray(l.photos) ? l.photos : []);
-
 async function patchListing(deps, ctx, id, body) {
   checkBody(body, PATCH_FIELDS);
   if (!Object.keys(body).length) throw new ApiError(400, "empty_update", "Send at least one field to change.");
@@ -787,32 +609,9 @@ async function savePatch(deps, ctx, id, body, newUrls, need, degraded) {
     }
     await db.runTransaction(async (tx) => {
       const {ref, data: cur} = await loadOwnListing(deps, ctx, id, tx);
-      guardEditable(cur); // re-checked inside the transaction: a checkout may have started
-      const quantity = patchedQuantity(cur, body, clock(deps));
-      prevPhotos = photosOf(cur);
-      const value = patchedValue(cur, body, (stored || prevPhotos).length);
-      const isHighValue = value.ask >= schema.HIGH_VALUE;
-      const update = {
-        ...patchedFields(body, value),
-        ...(stored ? {photos: stored} : {}),
-        ...(quantity != null ? {quantity} : {}),
-        requiresAuth: isHighValue, updatedAt: FieldValue.serverTimestamp(),
-      };
-      if (stored && cur.photoVariants && typeof cur.photoVariants === "object") {
-        update.photoVariants = rekeyPhotoVariants(cur.photoVariants, stored);
-      }
-      const review = authReviewAfterEdit(cur, isHighValue);
-      if (review) update.authReviewState = review;
-      if (degraded) {
-        update.needsReview = true; update.needsReviewReason = "edit_scan_degraded";
-        update.needsReviewAt = FieldValue.serverTimestamp();
-      }
-      // A listing hidden only for missing photos comes back once it has them
-      // (2026-11-30: payment-ready or not; live before payouts).
-      if (stored && cur.status === "hidden" && cur.hiddenReason === "photos_missing") {
-        update.status = "active"; update.hiddenReason = FieldValue.delete();
-      }
-      tx.update(ref, update);
+      const r = edit.editUpdate(cur, body, {stored, degraded, nowMs: clock(deps), FieldValue});
+      prevPhotos = r.prevPhotos;
+      tx.update(ref, r.update);
     });
   } catch (e) {
     // Nothing was saved, so the files just uploaded belong to nobody. Keep any
@@ -833,34 +632,16 @@ async function savePatch(deps, ctx, id, body, newUrls, need, degraded) {
     ...(newUrls ? {photo_errors: photoErrors} : {})}};
 }
 
-function guardEditable(l) {
-  const s = l.status || "active";
-  if (s === "pending") throw new ApiError(409, "checkout_in_progress", "A buyer is checking out this listing right now. Retry in a few minutes.");
-  if (LOCKED.includes(s)) throw new ApiError(409, "listing_sold", "This listing has sold and can't be changed.");
-  if (s === "removed") throw new ApiError(409, "listing_ended", "This listing has ended and can't be changed.");
-  if (s === "expired") throw new ApiError(409, "listing_expired", "This listing has expired. The seller can renew it in TeeBox.");
-  // "flagged" (a photo that failed its check), other hidden reasons, and any
-  // status this file doesn't know: TeeBox is looking at it.
-  if (s !== "active" && !(s === "hidden" && ["awaiting_payouts", "photos_missing"].includes(l.hiddenReason))) {
-    throw new ApiError(409, "listing_under_review", "This listing is under review by TeeBox and can't be changed right now.");
-  }
-}
-
 async function endListing(deps, ctx, id, reason) {
   const {db, FieldValue} = deps;
   let already = false;
   await db.runTransaction(async (tx) => {
     const {ref, data: l} = await loadOwnListing(deps, ctx, id, tx);
-    const s = l.status || "active";
-    if (s === "removed") { already = true; return; }
-    // A hold whose window has lapsed no longer counts, same as deleteListing.
-    if (inCheckout(l, clock(deps))) {
-      throw new ApiError(409, "checkout_in_progress", "A buyer is checking out this listing right now, so it can't be ended. Retry in a few minutes.");
-    }
-    if (s !== "pending" && LOCKED.includes(s)) throw new ApiError(409, "listing_sold", "This listing has already sold.");
-    tx.update(ref, {status: "removed", removedReason: reason === "sold_elsewhere" ? "seller_sold_elsewhere" : "seller_ended",
-      removedAt: FieldValue.serverTimestamp(), removedVia: "api", removedByPartner: ctx.partnerId,
-      updatedAt: FieldValue.serverTimestamp()});
+    const update = edit.endUpdate(l, {nowMs: clock(deps), FieldValue, fields: {
+      removedReason: reason === "sold_elsewhere" ? "seller_sold_elsewhere" : "seller_ended",
+      removedVia: "api", removedByPartner: ctx.partnerId}});
+    if (!update) { already = true; return; }
+    tx.update(ref, update);
   });
   const snap = await db.doc(`listings/${id}`).get();
   return {status: 200, listingId: id, body: {listing: serializeListing(id, snap.data() || {}, deps.cfg, await originOf(deps, ctx, id)),
