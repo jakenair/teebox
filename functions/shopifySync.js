@@ -10,8 +10,7 @@
 // TEST STORE ONLY: SHOPIFY_SYNC_ENABLED is on but SHOPIFY_SYNC_OPEN is off, so
 // every endpoint refuses any shop not in config/shopifySync.testShops (registry
 // row "registered") and any account not in testUids. functions/index.js
-// exports ONLY shopifyAuth and shopifyWebhook; the callables below are not
-// exported yet.
+// exports every function below by name (test pilot, owner GO 2026-12-03).
 //
 // Secrets: SHOPIFY_TOKEN_KEY (32-byte token sealing key) by defineSecret, bound
 // only here. Each Shopify app's client secret is read at run time from Secret
@@ -109,7 +108,7 @@ function toHttps(e) {
   return new HttpsError("internal", "Something went wrong. Please try again.");
 }
 
-const CALLABLE = {region: REGION, memory: "256MiB", timeoutSeconds: 30};
+const CALLABLE = {region: REGION, memory: "256MiB", timeoutSeconds: 30, maxInstances: 10};
 
 /**
  * Seller emails (same sender as the seller API's ToolConnected). Never throws:

@@ -51,11 +51,14 @@ test("no double-sale refund function exists (design section 5 is not approved)",
   assert.equal(existsSync(path.join(FN, "lib", "doubleSaleCore.js")), false);
 });
 
-test("functions/index.js exports ONLY the phase-1 sign-in and webhook functions", () => {
+const PILOT = ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport",
+  "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker",
+  "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold"];
+
+test("functions/index.js exports the pilot's Shopify functions by name, on one line", () => {
   const index = readFileSync(path.join(FN, "index.js"), "utf8");
   const lines = index.split("\n").filter((l) => /shopifySync|shopify[A-Z]\w*/.test(l) && !/^\s*\/\//.test(l));
-  assert.deepEqual(lines, ['{ const {shopifyAuth, shopifyWebhook} = require("./shopifySync"); Object.assign(exports, {shopifyAuth, shopifyWebhook}); }'],
-      "only shopifyAuth and shopifyWebhook may be exported");
+  assert.deepEqual(lines, ['{ const s = require("./shopifySync"); for (const k of [' + PILOT.map((n) => JSON.stringify(n)).join(", ") + ']) exports[k] = s[k]; }']);
   assert.ok(!/Object\.assign\(exports,\s*require\(\s*["']\.\/shopifySync["']\s*\)\)/.test(index), "never export the whole module");
 });
 
@@ -65,7 +68,8 @@ test("index.js loads with the Shopify exports and nothing else from shopifySync"
     "shopifyGetStatus", "shopifyImportWorker", "shopifyListItems", "shopifyOnListingSold", "shopifyPublishItems", "shopifyPublishWorker", "shopifyReconcile",
     "shopifySaveReview", "shopifySetItem", "shopifyStartImport", "shopifyWebhook"]);
   const index = require(path.join(FN, "index.js"));
-  for (const k of Object.keys(m)) assert.equal(typeof index[k], ["shopifyAuth", "shopifyWebhook"].includes(k) ? "function" : "undefined", k);
+  assert.deepEqual(Object.keys(m).sort(), [...PILOT].sort(), "every Shopify function is in the pilot list");
+  for (const k of PILOT) assert.equal(typeof index[k], "function", k);
 });
 
 test("the sold hook reads quantitySold only from the listing and never writes a listing", () => {
