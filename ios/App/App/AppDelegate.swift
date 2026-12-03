@@ -7,6 +7,7 @@ import FirebaseCrashlytics
 import FirebaseAppCheck
 import FirebaseMessaging
 import FBSDKCoreKit
+import FBAEMKit
 
 // HIGH-1 Phase 1 — App Check provider factory. Uses App Attest on iOS 14+
 // (project's deployment target floor) and falls back to DeviceCheck just in
@@ -56,8 +57,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // IDFA). Adding ATT later needs Jake's sign-off + privacy.html +
         // App Privacy labels in the same change.
         FBSDKCoreKit.Settings.shared.isAdvertiserIDCollectionEnabled = false
-        FBSDKCoreKit.Settings.shared.isAutoLogAppEventsEnabled = true
+        // 2.6.2: honour the in-app Do Not Sell or Share switch (MetaEventsPlugin persists it)
+        // before the SDK initialises, so an opted-out user never emits the launch event.
+        FBSDKCoreKit.Settings.shared.isAutoLogAppEventsEnabled = !MetaEventsPlugin.optedOut
+        #if DEBUG
+        // Simulator verification only (never in Release): prove the stored opt-out is
+        // read BEFORE the SDK initialises, and make the SDK narrate every app event.
+        NSLog("[MetaEvents] launch: optedOut=%d autoLogAppEvents=%d", MetaEventsPlugin.optedOut ? 1 : 0, FBSDKCoreKit.Settings.shared.isAutoLogAppEventsEnabled ? 1 : 0)
+        FBSDKCoreKit.Settings.shared.enableLoggingBehavior(.appEvents)
+        FBSDKCoreKit.Settings.shared.enableLoggingBehavior(.networkRequests)
+        #endif
         ApplicationDelegate.shared.application(application, didFinishLaunchingWithOptions: launchOptions)
+        // 2.6.3: Aggregated Event Measurement. CoreKit configures the reporter
+        // during the init above; enable() switches on campaign attribution for
+        // ad clicks (aggregated, no IDFA). Skipped for Do Not Sell or Share.
+        if !MetaEventsPlugin.optedOut {
+            AEMReporter.enable()
+        }
         DispatchQueue.main.async {
             application.registerForRemoteNotifications()
         }
@@ -85,6 +101,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func applicationWillTerminate(_ application: UIApplication) {}
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        // 2.6.3: hand Meta any ad campaign IDs on the inbound link (Events
+        // Manager "Campaign ID" warning). No-op for links without them.
+        if !MetaEventsPlugin.optedOut { AEMReporter.handle(url) }
         // Firebase Auth needs first crack at the URL (reCAPTCHA fallback flow can
         // bounce through Safari → back here).
         if Auth.auth().canHandle(url) {
@@ -146,6 +165,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+        // 2.6.3: universal links (https://teeboxmarket.com/...) never reached
+        // the Meta SDK, so ad clicks that open the app this way lost their
+        // campaign IDs. Same opt-out guard as above.
+        if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+           let webURL = userActivity.webpageURL, !MetaEventsPlugin.optedOut {
+            AEMReporter.handle(webURL)
+        }
         return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
     }
 
