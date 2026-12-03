@@ -78,6 +78,7 @@
   .mapgrid label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 700; min-width: 0; }
   th.sel, td.sel { width: 1%; }
   td.ttl { min-width: 180px; }
+  input.fill.price { width: 7.5em; }
   @media (max-width: 600px) { h1 { font-size: 1.6rem; } .card { padding: 16px; } }
 </style>
 </head>
@@ -216,6 +217,7 @@ let user = null, rows = [], photoMap = new Map(), uploadId = null, lastResults =
 // Import presets (assets/bulk-import-presets.js): another tool's export -> the same rows.
 const TBI = window.TBImport;
 let preset = "template", importInfo = null, lastFile = null;
+let dirty = false; // imported rows changed here and not listed yet
 const isImport = () => preset !== "template";
 
 function msg(el, kind, text) { el.innerHTML = ""; if (!text) return; const d = document.createElement("div"); d.className = "msg " + kind; d.textContent = text; el.appendChild(d); }
@@ -403,6 +405,7 @@ async function loadPhotos(fileList) {
 async function refresh() {
   const pick = $("pickMsg"); msg(pick, "", "");
   for (const id of ["mapCard", "mapSaved", "fillBar"]) $(id).classList.add("hidden");
+  dirty = false;
   msg($("fillMsg"), "", "");
   const f = $("csvInput").files[0];
   if (!f) return;
@@ -458,16 +461,20 @@ $("preset").addEventListener("change", () => { presetNote(); refresh(); });
 // except a suggested category, which the seller must confirm before listing.
 async function runImport(id, grid, text, mapping) {
   const res = TBI.convert(id, grid, { mapping: mapping || {}, conditions: SPECS.conditions });
-  const skippedText = res.skipped.map((x) => `${x.count} ${x.reason}`).join(", ");
-  if (!res.rows.length) throw new Error("Nothing to import from this file." + (skippedText ? ` Skipped: ${skippedText}.` : ""));
+  // "2 rows skipped: End/Revise" stands on its own; the other reasons share one "Skipped:" line.
+  const lines = TBI.skippedLines(res.skipped);
+  const own = lines.filter((l) => / skipped: /.test(l)), rest = lines.filter((l) => !/ skipped: /.test(l));
+  const skippedText = rest.join(", ");
+  if (!res.rows.length) throw new Error(["Nothing to import from this file.", ...own.map((l) => l + "."), skippedText ? `Skipped: ${skippedText}.` : ""].filter(Boolean).join(" "));
   if (res.rows.length > MAX_ROWS) throw new Error(`This file has ${res.rows.length} rows. Up to ${MAX_ROWS} per upload: split it and upload the rest separately.`);
   photoMap = await loadPhotos([...$("photoInput").files]);
-  preset = id; importInfo = { skipped: res.skipped, skippedText };
+  preset = id; importInfo = { skipped: res.skipped, skippedText, own };
   rows = res.rows.map((c, i) => ({ rowNumber: i + 1,
     input: { title: c.title, brand: c.brand, category: c.category, cat: c.browse_category, condition: c.condition, price: c.price,
       quantity: c.quantity, description: c.description, specs: { ...c.specs } },
     photoUrls: c.photoUrls, photoFileNames: c.photoFiles, aiFilled: [],
-    categoryGuessed: c.categoryGuessed, needQuantity: c.needQuantity, refuse: c.refuse, sel: false }));
+    categoryGuessed: c.categoryGuessed, needQuantity: c.needQuantity, refuse: c.refuse, sel: false,
+    priceEdit: blank(c.price) && !c.refuse, edited: false }));
   // A different preset or mapping of the same file is a different upload.
   const m = TBI.isGeneric(id) ? TBI.GENERIC_FIELDS.map((f) => [f.key, (mapping || {})[f.key] || ""]) : null;
   uploadId = await stableUploadId(`preset:${id}\nmapping:${JSON.stringify(m)}\n${text}`);
@@ -475,8 +482,38 @@ async function runImport(id, grid, text, mapping) {
     r.files = []; r.missingFiles = [];
     for (const n of r.photoFileNames) { const file = photoMap.get(n.toLowerCase()); if (file) r.files.push(file); else r.missingFiles.push(n); }
   }
+  if (id === "ebay-report") addMsg($("pickMsg"), "warn", "This report has no photos. For a full import, download an eBay listing template (File Exchange or Seller Hub) and pick that under Import from.");
+  const restored = restoreFills();
+  if (restored) addMsg($("pickMsg"), "ok", `Restored your earlier changes to ${restored} row${restored === 1 ? "" : "s"} of this file.`);
   await check(rows);
 }
+
+// Bulk-fills and typed prices survive a reload of the same file (same id as the
+// upload: preset + mapping + file text), in this tab only. Cleared after listing.
+const fillKey = () => "tbImportFills:" + uploadId;
+function saveFills() {
+  if (!isImport()) return;
+  const data = rows.filter((r) => r.edited).map((r) => ({ n: r.rowNumber, t: r.input.title, guessed: !!r.categoryGuessed,
+    input: { category: r.input.category, cat: r.input.cat, condition: r.input.condition, brand: r.input.brand,
+      quantity: r.input.quantity, price: r.input.price, specs: r.input.specs } }));
+  try { sessionStorage.setItem(fillKey(), JSON.stringify(data)); } catch (_e) { /* storage full or off: changes kept on the page only */ }
+  dirty = data.length > 0;
+}
+function restoreFills() {
+  let data = [];
+  try { data = JSON.parse(sessionStorage.getItem(fillKey()) || "[]"); } catch (_e) { data = []; }
+  let n = 0;
+  for (const d of Array.isArray(data) ? data : []) {
+    const r = rows.find((x) => x.rowNumber === d.n && x.input.title === d.t);
+    if (!r || r.refuse || !d.input) continue;
+    for (const k of ["category", "cat", "condition", "brand", "quantity", "price"]) if (typeof d.input[k] === "string") r.input[k] = d.input[k];
+    if (d.input.specs && typeof d.input.specs === "object") r.input.specs = { ...d.input.specs };
+    r.categoryGuessed = !!d.guessed && r.categoryGuessed; r.edited = true; n++;
+  }
+  dirty = n > 0;
+  return n;
+}
+window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 
 // Generic column mapper, remembered in this browser per header row.
 const mapKey = (headers) => "tbImportMap:" + headers.map((h) => String(h).trim()).join("\u001f");
@@ -611,6 +648,7 @@ function renderImport() {
   $("summary").innerHTML = "";
   const pill = (cls, t) => { const s = document.createElement("span"); s.className = "pill " + cls; s.textContent = t; $("summary").appendChild(s); };
   pill("ok", `${ok} ready`); if (info) pill("warn", `${info} need info`); if (fix) pill("bad", `${fix} need fixing`); pill("", `${rows.length} rows`);
+  for (const l of (importInfo && importInfo.own) || []) pill("", l);
   if (importInfo && importInfo.skippedText) pill("", `Skipped: ${importInfo.skippedText}`);
   if (info || fix) pill("warn", "Rows that aren't ready are skipped when you list.");
   const go = $("goBtn"); go.disabled = !ok; go.textContent = ok ? `List ${ok} item${ok === 1 ? "" : "s"}` : "List items";
@@ -638,8 +676,22 @@ function renderImport() {
     if (preset === "ebay-report" && !r.refuse && blank(r.input.description)) line(st, "note", "No description in this file (optional).");
     if (r.aiFilled.length) line(st, "ai", "AI filled: " + r.aiFilled.join(", "));
     const n = r.check && r.check.normalized;
+    let priceTd = td(n ? "$" + Number(n.ask).toLocaleString() : (r.input.price || ""), "num");
+    if (r.priceEdit) {
+      // No price in the file: type one here. The server's dry run checks it (format, $ minimum).
+      priceTd = td("", "num");
+      const p = document.createElement("input"); p.type = "text"; p.inputMode = "decimal"; p.className = "fill price";
+      p.value = r.input.price || ""; p.placeholder = "Price"; p.setAttribute("aria-label", "Price for row " + r.rowNumber);
+      p.addEventListener("change", async () => {
+        const v = p.value.trim().replace(/^\$/, "");
+        if (v === String(r.input.price || "")) return;
+        r.input.price = v; r.edited = true; saveFills();
+        await check([r]);
+      });
+      priceTd.appendChild(p);
+    }
     tr.append(selTd, td(String(r.rowNumber), "num"), td(r.input.title || "(no title)", "ttl"), catTd, td(r.input.condition || ""),
-      td(n ? "$" + Number(n.ask).toLocaleString() : (r.input.price || ""), "num"),
+      priceTd,
       td(`${r.files.length + r.photoUrls.length}` + (r.photoUrls.length ? ` (${r.photoUrls.length} link${r.photoUrls.length > 1 ? "s" : ""})` : ""), "num"), st);
     t.appendChild(tr);
   });
@@ -725,7 +777,8 @@ $("fillField").addEventListener("change", () => renderFillValue());
 $("selNeed").addEventListener("click", () => { for (const r of rows) r.sel = !r.refuse && rowState(r) === "info"; render(); });
 $("confirmCat").addEventListener("click", () => {
   let n = 0;
-  for (const r of selected()) if (r.categoryGuessed) { r.categoryGuessed = false; n++; }
+  for (const r of selected()) if (r.categoryGuessed) { r.categoryGuessed = false; r.edited = true; n++; }
+  saveFills();
   msg($("fillMsg"), "ok", `Confirmed the category on ${n} row${n === 1 ? "" : "s"}.`);
   render();
 });
@@ -741,8 +794,10 @@ $("fillBtn").addEventListener("click", async () => {
     if (field.startsWith("spec:")) { const k = field.slice(5); before = r.input.specs[k]; r.input.specs[k] = val; }
     else { before = r.input[field]; r.input[field] = val; }
     if (field === "category") r.categoryGuessed = false;
+    r.edited = true;
     if (String(before == null ? "" : before) !== val) changed.push(r);
   }
+  saveFills();
   msg($("fillMsg"), "ok", `${label} set on ${sel.length} row${sel.length === 1 ? "" : "s"}.`);
   $("fillBtn").disabled = true;
   if (changed.length) await check(changed); else render();
@@ -890,6 +945,9 @@ $("goBtn").addEventListener("click", async () => {
     done += chunk.length; step();
     if (res.status === "held") held = true;
   }
+  // Listed: the saved changes are done with (a held upload keeps them for the resume).
+  dirty = false;
+  if (isImport() && !held) { try { sessionStorage.removeItem(fillKey()); } catch (_e) { /* nothing saved */ } }
   showDone(held);
 });
 
