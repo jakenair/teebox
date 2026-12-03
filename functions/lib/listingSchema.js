@@ -26,7 +26,7 @@ const MIN_PHOTOS = 1;
 const MAX_PHOTOS = 10;
 const MAX_SPECS = 30;
 const EXPIRY_DAYS = 182; // Sell form: listings expire 182 days after creation
-const SERVER_SOURCES = ["csv", "api"];
+const SERVER_SOURCES = ["csv", "api", "shopify"]; // shopify: Shopify sync publish (2026-12-03, not live)
 
 // Exactly the create whitelist in firestore.rules isValidListingCreate.
 const CREATE_WHITELIST = [
