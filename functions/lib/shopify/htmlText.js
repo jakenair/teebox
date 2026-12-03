@@ -31,16 +31,17 @@ function htmlToText(html) {
   s = s.replace(/<(script|style|head|template|noscript|iframe|svg)\b[\s\S]*?<\/\1\s*>/gi, " ");
   s = s.replace(/<br\s*\/?>/gi, "\n");
   s = s.replace(/<li\b[^>]*>/gi, "\n- ");
-  s = s.replace(new RegExp(`</?(${BLOCK}|li)\\b[^>]*>`, "gi"), "\n");
+  s = s.replace(/<\/li\s*>/gi, "");
+  s = s.replace(new RegExp(`</?(${BLOCK})\\b[^>]*>`, "gi"), "\n");
   s = s.replace(/<(td|th)\b[^>]*>/gi, " ");
   s = s.replace(/<[^>]*>/g, "");
   s = s.replace(/</g, " "); // a stray "<" left by broken markup
   s = decodeEntities(s);
   // eslint-disable-next-line no-control-regex
-  s = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F‪-‮⁦-⁩​﻿]/g, "");
-  s = s.replace(/\r\n?/g, "\n").replace(/[ \t ]+/g, " ");
+  s = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069\u200B\uFEFF]/g, "");
+  s = s.replace(/\r\n?/g, "\n").replace(/[ \t\u00A0]+/g, " ");
   s = s.split("\n").map((l) => l.trim()).join("\n");
-  s = s.replace(/\n- *(?=\n|$)/g, "\n"); // empty list items
+  s = s.replace(/\n- *(?=\n|$)/g, ""); // empty list items
   s = s.replace(/\n{3,}/g, "\n\n").trim();
   return s.toWellFormed();
 }
