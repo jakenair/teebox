@@ -1159,6 +1159,8 @@ window.tbEvent = function (name, surface) {
     /* Content clears the home indicator at the end of the scroll. */
     padding-bottom: env(safe-area-inset-bottom);
   }
+  /* 2026-12-03: a button with no font of its own used the browser default (Arial); use the page font. */
+  button { font-family: inherit; }
   button, .product-card, .cat-pill, [data-action] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   button, [data-action] { transition: transform 0.06s ease, background 0.18s ease, opacity 0.18s ease; }
   button:active, [data-action]:active { transform: scale(0.97); }
@@ -3212,6 +3214,16 @@ window.tbEvent = function (name, surface) {
      minmax(0,…) lets the track shrink to the modal width. (r99's min-width:0
      was on the children, not the track — that's why it didn't fix the zoom.) */
   .detail-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; padding: 1.5rem; }
+  /* 2026-12-03: on the two-column (desktop) layout the likes line was the
+     second grid child, so it took the whole right column and pushed title,
+     price and Buy Now down to a second row. Place the three parts by hand:
+     photos top-left, likes under the photos, details in the right column. */
+  @media (min-width: 901px) {
+    .detail-body > .detail-gallery { grid-column: 1; grid-row: 1; align-self: start; }
+    .detail-body > .detail-likes { grid-column: 1; grid-row: 2; align-self: start; margin-top: 0; }
+    .detail-body > .detail-info { grid-column: 2; grid-row: 1 / span 2; }
+    .detail-body > .more-like-this { grid-column: 1 / -1; }
+  }
   /* min-width:0 so this grid item can't be blown past the 1fr column by
      its gallery's intrinsic (real-photo) width — Safari grid/flex overflow. */
   .detail-gallery { min-width: 0; }
@@ -8121,7 +8133,10 @@ window.tbEvent = function (name, surface) {
         <button class="cat-pill cat-side-item" data-action="filter-cat" data-cat="accessories" type="button"><span class="cat-side-ico" data-cat-ico="accessories" aria-hidden="true"></span>Accessories</button>
       </div>
     </aside>
-    <div class="section reveal" id="homeLatest">
+    <!-- 2026-12-03: no .reveal here. After a category change the section could
+         stay at opacity 0 (Shafts showed a blank page): the fade-in class is
+         only added on scroll into view. The main grid is always shown. -->
+    <div class="section" id="homeLatest">
       <div class="section-header"><h2 class="section-title">Latest Listings<span id="activeBrandChipSlot"></span></h2><a href="#" class="section-link" data-action="open-saved-searches">Saved Searches</a></div>
 
       <!-- r186 §3: APP-ONLY filter toolbar + applied-filter chips. Hidden on
