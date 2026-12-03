@@ -123,6 +123,16 @@ function ensureCss() {
   if (document.getElementById('s9Css')) return;
   const l = document.createElement('link');
   l.id = 's9Css'; l.rel = 'stylesheet'; l.href = '/sunday-nine/sunday-nine.css?v=r408';
+  // Perf H (2026-12-01): until this stylesheet arrives the screen is not shown
+  // (index.html keeps #s9Screen at display:none), so it no longer appears
+  // unstyled and then jumps into place. focus() does nothing on an element
+  // that is not displayed, so move focus into the game once it is.
+  l.addEventListener('load', () => {
+    const s = document.getElementById('s9Screen');
+    if (s && s.classList.contains('open') && !s.contains(document.activeElement)) {
+      try { s.focus({preventScroll: true}); } catch (_) {}
+    }
+  }, {once: true});
   document.head.appendChild(l);
 }
 
@@ -165,7 +175,7 @@ function build() {
           </ol>
         </section>
       </div>
-      <div id="s9Game">
+      <div id="s9Game" class="s9-pending">
       <p class="s9-sub" id="s9Sub"></p>
       <div class="s9-scorebar">
         <div><span class="s9-stat-l">Score</span><span class="s9-stat-v" id="s9ToPar">E</span></div>
@@ -408,6 +418,9 @@ function render() {
     }
   }
   document.getElementById('s9Grid').innerHTML = html;
+  // Perf H: the game area stays hidden (space held) until this first render,
+  // so the rules text and the grid no longer push the page around.
+  document.getElementById('s9Game').classList.remove('s9-pending');
   fitCats();
   try { document.fonts && document.fonts.ready.then(fitCats); } catch (_) {}
 
@@ -738,6 +751,7 @@ export async function openSundayNine() {
     await loadData();
   } catch (_) {
     document.getElementById('s9Grid').innerHTML = '<p class="s9-msg">Couldn’t load today’s grid. Check your connection and try again.</p>';
+    document.getElementById('s9Game').classList.remove('s9-pending');
     return;
   }
   const date = E.todayKey();

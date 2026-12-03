@@ -4391,6 +4391,11 @@ window.tbEvent = function (name, surface) {
      other "screen" overlays (inbox/chat) but sits on top so it can fully
      occupy the viewport above the bottom-nav. */
   #bingoScreen { display: none; position: fixed; inset: 0; z-index: 320; background: var(--cream); flex-direction: column; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  /* Perf H (2026-12-01): Sunday Nine's own stylesheet loads on demand. Until
+     it has, keep the screen out of the page so it cannot show unstyled and
+     then jump (that jump alone was a layout shift of 1.0). The stylesheet's
+     #s9Screen.open rule shows it. */
+  #s9Screen { display: none; }
   #bingoScreen.open { display: flex; }
   .bingo-header { background: var(--green-900); color: var(--white); padding: 1.1rem 1.25rem calc(1.1rem + env(safe-area-inset-top, 0px)); padding-top: calc(1.1rem + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 2; }
   .bingo-header .bingo-back { background: rgba(255,255,255,0.12); border: none; color: var(--white); width: 36px; height: 36px; border-radius: 50%; font-size: 18px; cursor: pointer; flex-shrink: 0; transition: var(--transition); display: flex; align-items: center; justify-content: center; }

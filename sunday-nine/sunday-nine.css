@@ -199,3 +199,11 @@
   .s9-cell.flash { animation: none; background: #6e2621; border-color: #5a1e1a; color: #f4dcd8; }
   .s9-cell.flash .s9-guessed { animation: none; }
 }
+
+/* Perf H (2026-12-01): hold the layout still while the round loads. The date
+   line keeps its height before the date is written; the game area is hidden
+   until its first render (js/sunday-nine.js removes .s9-pending) and the
+   empty grid holds a square of space meanwhile. Nothing changes once loaded. */
+.s9-date:empty::before { content: "\00a0"; }
+#s9Game.s9-pending { visibility: hidden; }
+.s9-grid:empty { aspect-ratio: 1 / 1; }
