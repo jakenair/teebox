@@ -42,13 +42,16 @@ async function loadApp(db, shop) {
 }
 
 /**
- * While SHOPIFY_SYNC_OPEN is false, a shop may only go through OAuth if the
- * TeeBox account registered for it is a test account (design 2.6 layer 1).
+ * The test-store switch (owner GO 2026-12-03). A shop may use any endpoint
+ * only if its registry row is in status "registered" AND, while
+ * SHOPIFY_SYNC_OPEN is false, the shop is listed in config/shopifySync.testShops
+ * and the TeeBox account registered for it is in testUids.
  */
-async function appAllowed(deps, app) {
-  if (!app || app.status === "disabled") return false;
+async function appAllowed(deps, app, shop) {
+  if (!app || app.status !== "registered") return false;
   if (config.syncOpen(deps.flags)) return true;
-  return !!app.expectedUid && config.uidAllowed(app.expectedUid, await readConfig(deps.db), deps.flags);
+  const cfg = await readConfig(deps.db);
+  return config.shopAllowed(shop, cfg, deps.flags) && !!app.expectedUid && config.uidAllowed(app.expectedUid, cfg, deps.flags);
 }
 
 /** "/start", "/shopifyAuth/start" (the function URL keeps its name) -> "start". */
@@ -79,7 +82,7 @@ async function handleAuth(deps, req) {
 
 async function verifiedApp(deps, q, shop) {
   const app = await loadApp(deps.db, shop);
-  if (!(await appAllowed(deps, app))) throw new ShopifyError("not_available", "Not available.", 404);
+  if (!(await appAllowed(deps, app, shop))) throw new ShopifyError("not_available", "Not available.", 404);
   let secret;
   try { secret = await deps.getAppSecret(app.secretName); } catch (_e) {
     throw new ShopifyError("secret_unavailable", "Not available right now. Try again in a few minutes.", 503);
@@ -144,7 +147,6 @@ async function authCallback(deps, q) {
       categoryMap: p.categoryMap && typeof p.categoryMap === "object" ? p.categoryMap : {}});
     tx.set(deps.db.doc(`shopifySecrets/${shop}`), docs.buildSecretsDoc(sealed, deps.serverNow()));
     tx.set(deps.db.doc(`shopifyClaims/${claim.hash}`), docs.buildClaimDoc({shopDomain: shop, nowMs: deps.now(), at: deps.at}));
-    tx.set(deps.db.doc(`shopifyApps/${shop}`), {status: "installed", updatedAt: deps.serverNow()}, {merge: true});
   });
   deps.log && deps.log.info("shopifyAuth: installed, waiting for claim", {shop, blocked: info.currency !== "USD"});
   return redirect(`${config.CONNECTED_TOOLS_URL}?shopify_claim=${encodeURIComponent(claim.code)}`);
@@ -154,14 +156,16 @@ async function authCallback(deps, q) {
 
 async function requireAllowed(deps, uid) {
   if (!config.syncEnabled(deps.flags)) throw notAvailableError();
-  if (!config.uidAllowed(uid, await readConfig(deps.db), deps.flags)) throw notAvailableError();
+  const cfg = await readConfig(deps.db);
+  if (!config.uidAllowed(uid, cfg, deps.flags)) throw notAvailableError();
+  return cfg;
 }
 
 /** Bind a pending connection to the signed-in seller after they agree (design 6.2 step 5). */
 async function claimConnection(deps, {uid, authTime, data}) {
   if (!config.syncEnabled(deps.flags)) throw notAvailableError();
   if (!uid) throw new ShopifyError("unauthenticated", "Sign in first.", 401);
-  await requireAllowed(deps, uid);
+  const cfg = await requireAllowed(deps, uid);
   const t = Number(authTime) || 0;
   if (!(t > 0 && deps.now() / 1000 - t <= config.REAUTH_SECONDS)) {
     throw new ShopifyError("reauth_required", "Confirm it's you before connecting Shopify.", 412);
@@ -188,7 +192,7 @@ async function claimConnection(deps, {uid, authTime, data}) {
     if (!conn || conn.status !== "pending_claim" || conn.claimHash !== hash) {
       throw new ShopifyError("claim_used", "This connection link has been used or has expired. Start again from Shopify.", 404);
     }
-    if (!app || app.status === "disabled") throw notAvailableError();
+    if (!app || app.status !== "registered" || !config.shopAllowed(shop, cfg, deps.flags)) throw notAvailableError();
     if (app.expectedUid && app.expectedUid !== uid) {
       throw new ShopifyError("wrong_account", "This shop is set up for a different TeeBox account. Sign in with that account.", 403);
     }
@@ -208,8 +212,9 @@ async function claimConnection(deps, {uid, authTime, data}) {
 }
 
 /**
- * The seller disconnects. Allowed whenever the master switch is on, even for
- * an account no longer on the test list: leaving must always work.
+ * The seller disconnects. While the test-store switch is in force, only a
+ * listed shop and a listed account (owner rule: every endpoint refuses the
+ * rest). To cut off a shop that is no longer listed, use the registry script.
  * Phase 1 deletes the tokens and records the revoke. Not yet: deleting
  * webhook subscriptions (none are created before phase 3) and the
  * keep-or-take-down choice for synced listings (none exist before phase 2).
@@ -217,8 +222,10 @@ async function claimConnection(deps, {uid, authTime, data}) {
 async function disconnect(deps, {uid, data}) {
   if (!config.syncEnabled(deps.flags)) throw notAvailableError();
   if (!uid) throw new ShopifyError("unauthenticated", "Sign in first.", 401);
+  const cfg = await requireAllowed(deps, uid);
   const shop = oauth.normalizeShop((data || {}).shopDomain);
   if (!shop) throw new ShopifyError("not_found", "No such connection.", 404);
+  if (!config.shopAllowed(shop, cfg, deps.flags)) throw notAvailableError();
   const connRef = deps.db.doc(`shopifyConnections/${shop}`);
   return deps.db.runTransaction(async (tx) => {
     const snap = await tx.get(connRef);
@@ -236,9 +243,11 @@ async function disconnect(deps, {uid, data}) {
 /** The Connected tools card. Never returns tokens. Not allowed: no card. */
 async function getStatus(deps, {uid}) {
   if (!config.syncEnabled(deps.flags) || !uid) return {available: false, connections: []};
-  if (!config.uidAllowed(uid, await readConfig(deps.db), deps.flags)) return {available: false, connections: []};
+  const cfg = await readConfig(deps.db);
+  if (!config.uidAllowed(uid, cfg, deps.flags)) return {available: false, connections: []};
   const snap = await deps.db.collection("shopifyConnections").where("uid", "==", uid).get();
-  return {available: true, connections: snap.docs.map((d) => docs.publicConnection(d.data()))};
+  return {available: true, connections: snap.docs.map((d) => d.data())
+      .filter((c) => config.shopAllowed(c.shopDomain, cfg, deps.flags)).map(docs.publicConnection)};
 }
 
 // ---------------------------------------------------------------- webhooks
@@ -258,7 +267,6 @@ async function onUninstall(deps, shop) {
       tx.update(connRef, {status: "uninstalled", uninstalledAt: deps.serverNow(), claimHash: null,
         listingsPendingOffSale: true, updatedAt: deps.serverNow()});
     }
-    tx.set(deps.db.doc(`shopifyApps/${shop}`), {status: "registered", updatedAt: deps.serverNow()}, {merge: true});
   });
 }
 
@@ -293,6 +301,8 @@ async function handleWebhook(deps, req) {
   if (!h.shop || !h.topic || !webhooks.WEBHOOK_ID_RE.test(h.webhookId)) return page(401, "Unauthorized.");
   const app = await loadApp(deps.db, h.shop);
   if (!app) return page(401, "Unauthorized.");
+  // Test-store switch: a shop that isn't listed is refused before its secret is read.
+  if (!(await appAllowed(deps, app, h.shop))) return NOT_AVAILABLE;
   let secret;
   try { secret = await deps.getAppSecret(app.secretName); } catch (_e) { return page(503, "Try again later."); }
   if (!webhooks.verifyWebhookHmac(req.rawBody, h.hmac, secret)) {

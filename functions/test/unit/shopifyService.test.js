@@ -16,14 +16,14 @@ const SHOP = "some-shop.myshopify.com";
 const NOW = 1_800_000_000_000;
 const TS = String(Math.floor(NOW / 1000));
 
-function world({flags = {enabled: true, open: false}, testUids = ["u1", "u2"], expectedUid = "u1", currency = "USD", scope} = {}) {
+function world({flags = {enabled: true, open: false}, testUids = ["u1", "u2"], testShops = [SHOP], expectedUid = "u1", currency = "USD", scope} = {}) {
   const secret = crypto.randomBytes(24).toString("hex");
   const ring = K.makeKeyring([crypto.randomBytes(32).toString("hex")]);
   const issued = {access: "at_" + crypto.randomBytes(12).toString("hex"), refresh: "rt_" + crypto.randomBytes(12).toString("hex")};
   const f = fakeFirestore({
     [`shopifyApps/${SHOP}`]: {shopDomain: SHOP, clientId: "client_abc12345", secretName: "shopify-app-some-shop",
       expectedUid, distribution: "custom", status: "registered"},
-    "config/shopifySync": {paused: false, testUids},
+    "config/shopifySync": {paused: false, testUids, testShops},
     "users/u1": {}, "users/u2": {},
   });
   const calls = [];
@@ -65,15 +65,63 @@ function poisonDb() {
   return new Proxy({}, {get(_t, k) { throw new Error(`database touched (${String(k)}) while sync is off`); }});
 }
 
-test("flag off by default: the shipped constants are false", () => {
-  assert.equal(C.SHOPIFY_SYNC_ENABLED, false);
-  assert.equal(C.SHOPIFY_SYNC_OPEN, false);
-  assert.equal(C.syncEnabled(), false);
-  assert.equal(C.uidAllowed("u1", {paused: false, testUids: ["u1"]}), false, "even a test uid is refused while disabled");
+test("shipped switches: the master switch is on ONLY together with the test-store allowlist (OPEN false)", () => {
+  assert.equal(C.SHOPIFY_SYNC_OPEN, false, "never open to every shop without the owner's word");
+  if (C.SHOPIFY_SYNC_ENABLED) assert.equal(C.SHOPIFY_SYNC_OPEN, false);
+  // With the shipped constants a shop or account must be listed.
+  assert.equal(C.shopAllowed(SHOP, {testShops: []}), false);
+  assert.equal(C.shopAllowed(SHOP, undefined), false, "no config document: nothing allowed");
+  assert.equal(C.uidAllowed("u1", undefined), false);
+  assert.equal(C.shopAllowed(SHOP, {testShops: [SHOP]}), C.SHOPIFY_SYNC_ENABLED);
+  assert.equal(C.uidAllowed("u1", {testUids: ["u1"]}), C.SHOPIFY_SYNC_ENABLED);
+  assert.deepEqual(C.readSyncConfig({testShops: ["Some-Shop.myshopify.com", "evil.com", SHOP, 5]}).testShops, [SHOP],
+      "only exact lower-case myshopify.com domains count");
 });
 
-test("flag off: every endpoint answers 'not available' before touching the database, Shopify or a secret", async () => {
-  const deps = {db: poisonDb(), now: () => NOW, fetch: () => { throw new Error("fetch"); },
+test("shipped switches: with no config document every endpoint refuses (no override)", async () => {
+  const w = world();
+  w.f.store.delete("config/shopifySync");
+  delete w.deps.flags;
+  const start = await S.handleAuth(w.deps, {method: "GET", path: "/start", rawQuery: w.sign({shop: SHOP, timestamp: TS})});
+  assert.equal(start.status, 404);
+  assert.equal((await hook(w, "app/uninstalled", {})).status, 404);
+  await assert.rejects(S.claimConnection(w.deps, {uid: "u1", authTime: fresh, data: {code: "x".repeat(32), consent}}), (e) => e.code === "not_available");
+  await assert.rejects(S.disconnect(w.deps, {uid: "u1", data: {shopDomain: SHOP}}), (e) => e.code === "not_available");
+  assert.deepEqual(await S.getStatus(w.deps, {uid: "u1"}), {available: false, connections: []});
+});
+
+test("test-store switch: a shop not in testShops is refused by every endpoint", async () => {
+  const w = world();
+  const {cb} = await install(w);
+  const code = new URL(cb.headers.Location).searchParams.get("shopify_claim");
+  // Now take the shop off the list.
+  w.f.store.get("config/shopifySync").testShops = ["other-shop.myshopify.com"];
+  assert.equal((await S.handleAuth(w.deps, {method: "GET", path: "/start", rawQuery: w.sign({shop: SHOP, timestamp: TS})})).status, 404);
+  const cb2 = await S.handleAuth(w.deps, {method: "GET", path: "/callback", rawQuery: w.sign({code: "c", shop: SHOP, state: "s", timestamp: TS})});
+  assert.equal(cb2.status, 404);
+  const before = w.f.list("shopifyEvents").length;
+  assert.equal((await hook(w, "app/uninstalled", {})).status, 404);
+  assert.equal(w.f.list("shopifyEvents").length, before, "nothing recorded");
+  assert.ok(w.f.store.has(`shopifySecrets/${SHOP}`), "nothing changed");
+  await assert.rejects(S.claimConnection(w.deps, {uid: "u1", authTime: fresh, data: {code, consent}}), (e) => e.code === "not_available");
+  await assert.rejects(S.disconnect(w.deps, {uid: "u1", data: {shopDomain: SHOP}}), (e) => e.code === "not_available");
+  assert.deepEqual((await S.getStatus(w.deps, {uid: "u1"})).connections, []);
+});
+
+test("test-store switch: registry row must be 'registered'; the registered account must be a test account", async () => {
+  for (const status of ["disabled", "installed", "anything"]) {
+    const w = world();
+    w.f.store.get(`shopifyApps/${SHOP}`).status = status;
+    assert.equal((await S.handleAuth(w.deps, {method: "GET", path: "/start", rawQuery: w.sign({shop: SHOP, timestamp: TS})})).status, 404, status);
+    assert.ok([401, 404].includes((await hook(w, "shop/redact", {})).status), status);
+  }
+  const noUid = world({testUids: ["u2"]});
+  assert.equal((await S.handleAuth(noUid.deps, {method: "GET", path: "/start", rawQuery: noUid.sign({shop: SHOP, timestamp: TS})})).status, 404);
+  assert.equal((await hook(noUid, "app/uninstalled", {})).status, 404);
+});
+
+test("master switch off: every endpoint answers 'not available' before touching the database, Shopify or a secret", async () => {
+  const deps = {flags: {enabled: false}, db: poisonDb(), now: () => NOW, fetch: () => { throw new Error("fetch"); },
     getAppSecret: () => { throw new Error("secret"); }, keyring: () => { throw new Error("key"); }};
   for (const path of ["/start", "/callback", "/shopifyAuth/start", "/nope"]) {
     const r = await S.handleAuth(deps, {method: "GET", path, rawQuery: "shop=" + SHOP});
@@ -91,18 +139,22 @@ test("flag off: every endpoint answers 'not available' before touching the datab
 });
 
 test("config: a missing or unclear config document counts as paused; writes need every layer", () => {
-  assert.deepEqual(C.readSyncConfig(undefined), {paused: true, testUids: []});
+  assert.deepEqual(C.readSyncConfig(undefined), {paused: true, testUids: [], testShops: []});
   assert.equal(C.readSyncConfig({paused: "no"}).paused, true);
   assert.equal(C.readSyncConfig({paused: false}).paused, false);
   const on = {enabled: true};
-  const ok = {cfg: {paused: false}, connection: {status: "active"}, app: {status: "installed"}};
+  const ok = {cfg: {paused: false, testShops: [SHOP], testUids: ["u1"]}, connection: {status: "active", shopDomain: SHOP, uid: "u1"}, app: {status: "registered"}};
   assert.equal(C.writesAllowed(ok, on).ok, true);
-  assert.equal(C.writesAllowed(ok).why, "disabled", "shipped default");
+  assert.equal(C.writesAllowed(ok, {enabled: false}).why, "disabled");
+  assert.equal(C.writesAllowed({...ok, cfg: {...ok.cfg, testShops: []}}, on).why, "shop_not_listed");
+  assert.equal(C.writesAllowed({...ok, cfg: {...ok.cfg, testUids: []}}, on).why, "uid_not_listed");
+  assert.equal(C.writesAllowed({...ok, app: {status: "installed"}}, on).why, "app_disabled");
   assert.equal(C.writesAllowed({...ok, cfg: {}}, on).why, "paused");
   assert.equal(C.writesAllowed({...ok, app: {status: "disabled"}}, on).why, "app_disabled");
   assert.equal(C.writesAllowed({...ok, connection: {status: "paused"}}, on).why, "connection_paused");
   assert.equal(C.uidAllowed("u9", {testUids: ["u1"]}, {enabled: true, open: false}), false);
   assert.equal(C.uidAllowed("u9", {testUids: []}, {enabled: true, open: true}), true);
+  assert.equal(C.shopAllowed("x.myshopify.com", {}, {enabled: true, open: true}), true);
 });
 
 // ---------------------------------------------------------------- OAuth
@@ -132,7 +184,7 @@ test("install: start redirects to Shopify; callback stores sealed tokens and a p
   assert.equal(K.decryptToken(w.ring, sec.accessTokenEnc, K.aadFor(SHOP, "access")), w.issued.access);
   assert.equal(K.decryptToken(w.ring, sec.refreshTokenEnc, K.aadFor(SHOP, "refresh")), w.issued.refresh);
   assert.equal(sec.accessTokenExpiresAt, NOW + 3600000);
-  assert.equal(w.f.store.get(`shopifyApps/${SHOP}`).status, "installed");
+  assert.equal(w.f.store.get(`shopifyApps/${SHOP}`).status, "registered", "the registry row is the owner's; the install doesn't change it");
 });
 
 test("callback: state replay is rejected and nothing is exchanged twice", async () => {
