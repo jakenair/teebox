@@ -560,7 +560,7 @@
         badge.textContent = `Welcome, ${profFirst}`;
         badge.setAttribute('aria-label', `Open account menu for ${profFirst}`);
       }
-      loadListings();
+      loadListings({ reuse: true }); // perf C: boot fetch reused, see loadListings
       // Logo Bingo: carry guest play onto the now-known account. Order matters
       // — RECONCILE (read the server doc) FIRST so a fresh device adopts the
       // server's solved board, THEN drain the local queue. Draining first would
@@ -687,9 +687,19 @@
       // 2026-12-03: the footer's Sell link (/?sell=1) did nothing for a
       // signed-out visitor. Same call as the Sell tab: it asks them to sign
       // in and carries on to the sell form afterwards.
-      if (window.__pendingDeepLink === 'sell') {
-        window.__pendingDeepLink = null;
-        setTimeout(() => { try { window.handleSellClick && window.handleSellClick(); } catch {} }, 500);
+      // A guest's sign-in state can resolve before the page has recorded the
+      // link, so look for it a few times over the first seconds, once per page.
+      if (!window.__guestSellLinkChecked) {
+        window.__guestSellLinkChecked = true;
+        let tries = 12;
+        const trySell = () => {
+          if (window.CURRENT_USER) return;
+          if (window.__pendingDeepLink === 'sell') {
+            window.__pendingDeepLink = null;
+            try { window.handleSellClick && window.handleSellClick(); } catch {}
+          } else if (--tries > 0) setTimeout(trySell, 300);
+        };
+        setTimeout(trySell, 500);
       }
       window.__splashAuthKnown = true; // r172: content readiness drives dismissal
       if (window.__maybeDismissSplash) window.__maybeDismissSplash();
@@ -713,7 +723,7 @@
       // filters expired/photoless, appends DEFAULT_PRODUCTS as a teaser for
       // signed-out users, and renders. Previously this branch rendered only
       // the static demo catalog, so guests never saw real inventory.
-      loadListings();
+      loadListings({ reuse: true }); // perf C: boot fetch reused, see loadListings
     }
   });
 
@@ -3499,7 +3509,40 @@
     } catch (_e) { /* never throws */ }
   }
 
-  async function loadListings() {
+  // Perf C (2026-12-01): the catalog is the same for everyone (public read),
+  // so when sign-in state resolves a few seconds after boot there is nothing
+  // new to fetch. Callers that only react to auth resolving pass {reuse:true}:
+  // the last fetch is reused while it is under LISTINGS_REUSE_MS old, and the
+  // grid is redrawn only if who-is-looking changed what belongs on it (the
+  // demo teaser cards are guest-only). Every other caller (new listing, edit,
+  // post-payment, pull to refresh) still fetches fresh.
+  const LISTINGS_REUSE_MS = 60000;
+  function listingsWithoutTeaser(list) {
+    const teaser = new Set(window.DEFAULT_PRODUCTS || []);
+    return (list || []).filter(p => !teaser.has(p));
+  }
+  async function loadListings(opts) {
+    if (opts && opts.reuse) {
+      // A first load still in flight is the one to wait for, not a reason to
+      // start a second.
+      if (window.__listingsInflight) { try { await window.__listingsInflight; } catch (_e) {} }
+      const fresh = window.__listingsFetchedAt && (Date.now() - window.__listingsFetchedAt) < LISTINGS_REUSE_MS;
+      if (fresh && window.__listingsLoaded && !window.__listingsError) {
+        const who = window.CURRENT_USER ? 'user' : 'guest';
+        if (window.__listingsRenderedFor === who) return; // same data, same viewer: nothing to redraw
+        // Keeps any pages the feed has already appended by cursor.
+        const base = listingsWithoutTeaser(window.PRODUCTS);
+        window.PRODUCTS = window.CURRENT_USER ? base : [...base, ...window.DEFAULT_PRODUCTS];
+        window.__listingsRenderedFor = who;
+        renderListingsFromProducts();
+        return;
+      }
+    }
+    let inflightDone;
+    window.__listingsInflight = new Promise(r => { inflightDone = r; });
+    try { await loadListingsFresh(); } finally { inflightDone(); window.__listingsInflight = null; }
+  }
+  async function loadListingsFresh() {
     // r148: show the skeleton only when the grid has nothing real on it yet.
     // Refreshes (auth restore, sign-in/out, post-payment) swap data in place
     // instead of flashing already-rendered cards back to placeholders.
@@ -3575,6 +3618,8 @@
       window.PRODUCTS = window.CURRENT_USER
         ? items
         : [...items, ...window.DEFAULT_PRODUCTS];
+      window.__listingsRenderedFor = window.CURRENT_USER ? 'user' : 'guest';
+      window.__listingsFetchedAt = Date.now();
       window.__listingsError = false;
     } catch {
       window.PRODUCTS = window.CURRENT_USER ? [] : [...window.DEFAULT_PRODUCTS];
@@ -3619,6 +3664,9 @@
     // throttled (~1/min) in background tabs, which is exactly where a
     // shared link often opens.
     try { window.dispatchEvent(new Event('teebox-listings-loaded')); } catch (_e) {}
+    renderListingsFromProducts();
+  }
+  function renderListingsFromProducts() {
     // Auto-derive a "Hot" badge from viewCount. Don't override badges that
     // were set explicitly (e.g. 'new' for items <72h old). The threshold is
     // top-25% of view counts, gated at >= 5 views so a 1-view listing isn't

@@ -220,15 +220,18 @@ function prettyCategory(c) {
 // ── Reusable building blocks ──────────────────────────────────────────────
 
 /** Primary CTA — one gold button per email, no shadow/gradient. */
-function Button({href, children, variant = "solid"}) {
+// color / textColor (optional): a solid button in another colour, e.g. the red
+// "freeze my account" button in the security emails. 2026-12-03: these props
+// were passed by four templates and silently ignored, so that button was gold.
+function Button({href, children, variant = "solid", color, textColor}) {
   const solid = variant === "solid";
   return (
     <Section style={{textAlign: "center", margin: "26px 0 6px"}}>
       <Link
         href={href}
         style={{
-          backgroundColor: solid ? GOLD : "transparent",
-          color: solid ? "#231704" : PINE,
+          backgroundColor: solid ? (color || GOLD) : "transparent",
+          color: solid ? (textColor || "#231704") : PINE,
           border: solid ? "none" : `1.5px solid ${HAIR}`,
           padding: solid ? "14px 34px" : "12px 30px",
           borderRadius: "10px",

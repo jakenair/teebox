@@ -3180,6 +3180,9 @@ window.tbEvent = function (name, surface) {
      Safari + WKWebView. */
   .detail-backdrop { display: none; position: fixed; inset: 0; z-index: 250; background: rgba(0,0,0,0.75); align-items: center; justify-content: center; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
   .detail-backdrop.open { display: flex; }
+  /* 2026-12-03: a listing opened from a seller's profile sits above the
+     profile (350) instead of behind it. Set by openDetailModal. */
+  .detail-backdrop.over-profile { z-index: 355; }
   /* overflow-x guard (#4): belt-and-suspenders so real-Safari 100vw/scrollbar
      math can't let inner content push the modal past the viewport width. */
   .detail-modal { background: var(--white); border-radius: var(--radius-xl); max-width: 780px; width: 100%; max-height: 90vh; overflow-x: hidden; overflow-y: auto; animation: slideUp 0.28s cubic-bezier(.4,0,.2,1); }

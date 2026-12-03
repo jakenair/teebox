@@ -8528,8 +8528,9 @@ exports.tiktokCatalog = require("./tiktokCatalog").tiktokCatalog;
 Object.assign(exports, require("./listingFailures"));
 // 2026-11-17: AI price estimate stamped on new listings (For You overpriced rule).
 exports.stampListingPriceEstimate = require("./priceEstimate").stampListingPriceEstimate;
-// One-shot pre-send recheck for the 2026-11-16 still-available email (see file).
-Object.assign(exports, require("./stillAvailableRecheck"));
+// 2026-12-03: the one-shot still-available recheck (2026-11-16 email) is
+// removed. It ran once, deleted its own Scheduler job, and is no longer
+// deployed (checked: no Cloud Run service, no Scheduler job, no caller).
 
 // Avatar w96/w256 WebP derivatives. Additive only — no moderation, no purge,
 // never rewrites the original. See the header of avatarVariants.js.
