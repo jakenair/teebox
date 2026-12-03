@@ -129,6 +129,23 @@ service firebase.storage {
       allow write: if false;
     }
 
+    // Featured Shops logos (the home page row; admin page
+    // /admin/featured-shops uploads them).
+    //   read:   public, one file at a time (the folder cannot be listed
+    //           by the public)
+    //   write:  admins only (custom claim admin:true); PNG, JPEG or WebP
+    //           only (SVG blocked); max 1 MB
+    //   delete: admins only
+    match /featured-shops/{fileName} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && appCheckOk()
+        && request.resource.size <= 1 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp)');
+      allow delete: if isAdmin();
+    }
+
     // Default deny
     match /{allPaths=**} {
       allow read, write: if false;

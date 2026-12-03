@@ -4497,6 +4497,31 @@ window.tbEvent = function (name, surface) {
     .seller-invite { padding: 0 1rem 1rem; }
     .fs-rail { grid-template-columns: 1fr; }
   }
+  /* Featured Shops on TeeBox: admin-curated logo row, last thing on the home
+     page. Hidden (hidden attribute) until js/featured-shops.js has at least
+     one active shop. Tiles are fixed-size boxes so a late logo moves nothing:
+     a wrapping grid on desktop, one horizontal scroll row on phones. */
+  #featuredShops[hidden] { display: none; }
+  .shops-rail { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+  .shop-tile { flex: none; box-sizing: border-box; width: 152px; height: 104px; display: flex; align-items: center; justify-content: center;
+    padding: var(--space-4); background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius-lg);
+    color: var(--gray-900); text-decoration: none; overflow: hidden; transition: var(--transition); }
+  .shop-tile:hover { box-shadow: var(--shadow-hover); }
+  .shop-tile:focus-visible { outline: 2px solid var(--gold-400); outline-offset: 2px; }
+  .shop-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .shop-tile-name { font-size: var(--text-body-sm); font-weight: 600; line-height: 1.3; text-align: center; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  @media (max-width: 720px) {
+    /* On the phone web home, main is a flex column and .section's auto side
+       margins would let this row grow to its content's width. */
+    #featuredShops { width: 100%; }
+    .shops-rail { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+      scrollbar-width: none; margin: 0 -1rem; padding: 2px 1rem var(--space-1); }
+    .shops-rail::-webkit-scrollbar { display: none; }
+    .shop-tile { width: 132px; height: 92px; padding: var(--space-3); }
+  }
+  /* Native home orders its children (r186 block); this row goes last. */
+  body.is-native main > #featuredShops { order: 8; }
   /* Native home is a flex column with explicit orders (see the r186 block):
      the invite sits with the Bingo teaser, the rail just above Trending. */
   body.is-native .seller-invite { order: 2; padding: 10px 14px 0; }
@@ -8286,6 +8311,14 @@ window.tbEvent = function (name, surface) {
       </div>
     </div>
   </div>
+
+  <!-- Featured Shops on TeeBox: opt-in shops an admin has approved
+       (featuredShops collection, /admin/featured-shops). Filled and unhidden
+       by js/featured-shops.js; stays hidden when no shop is active. -->
+  <div class="section" id="featuredShops" hidden>
+    <div class="section-header"><h2 class="section-title">Featured Shops on TeeBox</h2></div>
+    <div class="shops-rail" id="featuredShopsRail" role="list"></div>
+  </div>
 </main>
 
 <!-- tb-footer:start -->
@@ -10246,6 +10279,7 @@ window.confirmPayment = async function() {
 <script defer src="/js/checkout-guest.js?v=r452"></script>
 <script defer src="/js/pull-refresh.js?v=r452"></script>
 <script type="module" src="/js/app-auth.js?v=r452"></script>
+<script type="module" src="/js/featured-shops.js?v=r452"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

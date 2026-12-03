@@ -47,3 +47,26 @@ test("still refused: someone else's folder, signed out, not an image", {skip: !o
   await T.assertFails(put("u1", "listings/u1/L1/1_0_z.svg", {contentType: "image/svg+xml"}));
   await T.assertFails(put("u1", "feed-cache/tiktok/L1/x.jpg"));
 });
+test("featured-shops logos: admins upload small raster images, everyone can fetch one, nobody else writes", {skip: !on}, async () => {
+  const {ref, uploadBytes, getBytes, deleteObject, listAll} = require("firebase/storage");
+  const adm = () => env.authenticatedContext("adm", {admin: true}).storage();
+  const anon = () => env.unauthenticatedContext().storage();
+  const up = (st, name, type, bytes) => uploadBytes(ref(st, "featured-shops/" + name), bytes || img, {contentType: type});
+  await T.assertSucceeds(up(adm(), "s1_1.png", "image/png"));
+  await T.assertSucceeds(up(adm(), "s1_2.jpg", "image/jpeg"));
+  await T.assertSucceeds(up(adm(), "s1_3.webp", "image/webp"));
+  await T.assertSucceeds(up(adm(), "s1_max.png", "image/png", new Uint8Array(1024 * 1024)));
+  await T.assertFails(up(adm(), "s1_big.png", "image/png", new Uint8Array(1024 * 1024 + 1)));
+  await T.assertFails(up(adm(), "s1.svg", "image/svg+xml"));
+  await T.assertFails(up(adm(), "s1.gif", "image/gif"));
+  await T.assertFails(up(adm(), "s1.html", "text/html"));
+  await T.assertFails(up(adm(), "deeper/s1.png", "image/png"));
+  await T.assertFails(up(env.authenticatedContext("u1").storage(), "u1.png", "image/png"));
+  await T.assertFails(up(anon(), "anon.png", "image/png"));
+  await T.assertFails(up(env.authenticatedContext("u1").storage(), "s1_1.png", "image/png"));
+  await T.assertSucceeds(getBytes(ref(anon(), "featured-shops/s1_1.png")));
+  await T.assertFails(listAll(ref(anon(), "featured-shops")));
+  await T.assertFails(deleteObject(ref(env.authenticatedContext("u1").storage(), "featured-shops/s1_1.png")));
+  await T.assertFails(deleteObject(ref(anon(), "featured-shops/s1_1.png")));
+  await T.assertSucceeds(deleteObject(ref(adm(), "featured-shops/s1_1.png")));
+});

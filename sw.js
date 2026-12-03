@@ -22,6 +22,7 @@ const SHELL = [
   '/js/app-auth.js?v=' + REV,
   '/js/bingo.js?v=' + REV,
   '/js/sunday-nine.js?v=' + REV,
+  '/js/featured-shops.js?v=' + REV,
   '/firebase-messaging-sw.js',
   '/manifest.webmanifest',
   '/icon.svg',
