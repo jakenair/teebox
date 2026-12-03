@@ -71,7 +71,7 @@ const listingOut = {...withId({listing: ref("Listing"), photo_errors: photoError
 const openapi = {
   openapi: "3.1.0",
   info: {title: "TeeBox Seller API", version: "1.0.0",
-    description: "List, update and end a seller's items on TeeBox. Neither environment is open yet. No payment, payout, refund or order endpoints exist."},
+    description: "List, update and end a seller's items on TeeBox. The sandbox is open to approved tools; production keys are not issued yet. No payment, payout, refund or order endpoints exist."},
   servers: [{url: sandbox.baseUrl.replace(/\/v1$/, ""), description: "Sandbox (open; test keys on request)"},
     {url: live.baseUrl.replace(/\/v1$/, ""), description: "Live (not open yet)"}],
   security: [{partnerKey: [], connectionKey: []}],

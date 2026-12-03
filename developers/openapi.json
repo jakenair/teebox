@@ -3,7 +3,7 @@
   "info": {
     "title": "TeeBox Seller API",
     "version": "1.0.0",
-    "description": "List, update and end a seller's items on TeeBox. Neither environment is open yet. No payment, payout, refund or order endpoints exist."
+    "description": "List, update and end a seller's items on TeeBox. The sandbox is open to approved tools; production keys are not issued yet. No payment, payout, refund or order endpoints exist."
   },
   "servers": [
     {

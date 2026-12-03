@@ -168,7 +168,7 @@ curl "$TEEBOX/me" \
 
 <h3 id="ep-create"><span class="verb">POST</span> <code>/v1/listings</code></h3>
 <p>Create a listing. Photos are downloaded first; if too few arrive, nothing is created. If some fail but enough arrive, the listing is created and <code>photo_errors</code> lists the rest. Returns 201.</p>
-<p>If the seller hasn't finished payout setup, the listing saves with status <code>awaiting_payouts</code> and goes live when they finish. You don't need to post it again.</p>
+<p>If the seller hasn't finished payout setup, the listing still goes live with status <code>active</code>. Buyers can see it but can't buy it until the seller finishes; <code>payouts_ready</code> on <code>GET /v1/me</code> tells you which case applies. You don't need to post it again.</p>
 <p>If TeeBox takes a new listing for review, the answer says <code>under_review</code>, and reading it returns 404 until TeeBox releases it.</p>
 <div class="ex"><pre><code>curl -X POST "$TEEBOX/listings" \
   -H "X-TeeBox-Partner-Key: $PARTNER_KEY" -H "Authorization: Bearer $SELLER_KEY" \
@@ -214,7 +214,7 @@ curl "$TEEBOX/me" \
 <tr><td><code>sold</code></td><td>Sold. Delist it everywhere else.</td></tr>
 <tr><td><code>expired</code></td><td>Reached its expiry date. The seller can renew it in TeeBox.</td></tr>
 <tr><td><code>ended</code></td><td>Ended by the seller, a tool or TeeBox.</td></tr>
-<tr><td><code>awaiting_payouts</code></td><td>Saved, but hidden until the seller finishes payout setup.</td></tr>
+<tr><td><code>awaiting_payouts</code></td><td>Only on older listings: saved before December 2026 and hidden until the seller finishes payout setup. New listings are not given this status.</td></tr>
 <tr><td><code>needs_photos</code></td><td>Hidden because photos are missing. Send <code>photo_urls</code> to fix it.</td></tr>
 <tr><td><code>under_review</code></td><td>TeeBox is checking it. It can't be edited until then.</td></tr>
 </tbody></table></div>
