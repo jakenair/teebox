@@ -98,6 +98,56 @@ try { window.__tbClaimToken = new URLSearchParams(location.search).get('claim') 
 // session only (founder's real-card test) until config/features.guestCheckout
 // is true. Captured before the router rewrites the URL.
 try { if (new URLSearchParams(location.search).get('guestco') === '1') sessionStorage.setItem('tb_guestco', '1'); } catch (_e) {}
+// 2026-12-03 listing fast path (part 1 of 2). A visitor landing on a
+// ?listing= link used to wait for the whole app and catalog before seeing the
+// item. Here, within the first few KB of the page, we ask for that ONE listing.
+// Part 2 (after the listing sheet's markup) paints brand, title, price,
+// condition and the first photo. Buy, Offer and Message stay hidden until the
+// app takes over (openDetailModal), so no checkout or sign-in code runs here.
+// Only an active, non-test listing with a valid photo is painted; anything
+// else resolves to null and today's path runs unchanged. Web only.
+(function () {
+  try {
+    var id = new URLSearchParams(location.search).get('listing');
+    if (!id || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || /^(mg_|qa_)/.test(id)) return;
+    if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return;
+    var FL = window.__tbFL = { id: id, t0: performance.now(), state: 'pending' };
+    // The feed's early paint waits on this so its thumbnails don't compete
+    // with the listing's photo: photo loaded or failed, nothing to paint, or 3 s.
+    FL.heroDone = new Promise(function (res) { FL.heroSettled = res; setTimeout(res, 3000); });
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function () { try { ctl && ctl.abort(); } catch (_e) {} }, 4000);
+    var mask = ['title', 'brand', 'ask', 'status', 'condition', 'sellerId', 'photos', 'photoVariants', 'isTest', 'isTestListing'];
+    var url = 'https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents/listings/' +
+      encodeURIComponent(id) + '?' + mask.map(function (f) { return 'mask.fieldPaths=' + f; }).join('&');
+    var okUrl = function (u) { return (typeof u === 'string' && /^https:\/\/(firebasestorage\.googleapis\.com|teebox-market\.firebasestorage\.app)\//.test(u)) ? u : ''; };
+    FL.promise = fetch(url, ctl ? { signal: ctl.signal } : {})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (doc) {
+        clearTimeout(timer);
+        var f = doc && doc.fields; if (!f) return null;
+        var str = function (k) { return f[k] && typeof f[k].stringValue === 'string' ? f[k].stringValue : ''; };
+        var ask = f.ask ? Number(f.ask.integerValue != null ? f.ask.integerValue : f.ask.doubleValue) : NaN;
+        if (str('status') !== 'active') return null;
+        if ((f.isTest && f.isTest.booleanValue === true) || (f.isTestListing && f.isTestListing.booleanValue === true)) return null;
+        if (/^(mg_|qa_|pwbuyer_)/.test(str('sellerId'))) return null;
+        if (!str('title').trim() || !isFinite(ask) || ask <= 0) return null;
+        var photos = ((f.photos && f.photos.arrayValue && f.photos.arrayValue.values) || []).map(function (v) { return okUrl(v && v.stringValue); });
+        var v0 = f.photoVariants && f.photoVariants.mapValue && f.photoVariants.mapValue.fields && f.photoVariants.mapValue.fields['0'];
+        var w800 = okUrl(v0 && v0.mapValue && v0.mapValue.fields && v0.mapValue.fields.w800 && v0.mapValue.fields.w800.stringValue);
+        // Same choice the app makes for photo 1, so the handover reuses the cached file.
+        var hero = w800 || photos[0];
+        if (!hero) return null;
+        try {
+          var l = document.createElement('link'); l.rel = 'preload'; l.as = 'image'; l.href = hero;
+          l.setAttribute('fetchpriority', 'high'); document.head.appendChild(l);
+        } catch (_e) {}
+        return { title: str('title'), brand: str('brand'), ask: ask, condition: str('condition'), hero: hero, photoCount: photos.filter(Boolean).length };
+      })
+      .catch(function () { return null; })
+      .then(function (d) { if (!d) { FL.state = 'skipped'; FL.heroSettled(); } return d; });
+  } catch (_e) {}
+})();
 </script>
 <script>
 // r349 cold-load: PostHog's array.js (327 KB raw) was competing with the
@@ -2857,7 +2907,7 @@ window.tbEvent = function (name, surface) {
      the gold outline only meant payouts were set up, which is not
      verification, and TeeBox makes no verification claims. The outline rules
      are removed; the badge element some cards still carry is not shown. */
-  .product-card .verified-badge { display: none; }
+  .verified-badge, .verified-pill { display: none !important; }
   .product-img-wrap { background: var(--gray-100); position: relative; aspect-ratio: 4/3; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .product-img-wrap img { width: 100%; height: 100%; object-fit: cover; transition: var(--transition); }
   .product-img-wrap img:hover { transform: scale(1.04); }
@@ -3183,6 +3233,18 @@ window.tbEvent = function (name, surface) {
   /* 2026-12-03: a listing opened from a seller's profile sits above the
      profile (350) instead of behind it. Set by openDetailModal. */
   .detail-backdrop.over-profile { z-index: 355; }
+  /* 2026-12-03 listing fast path: while the early paint is waiting for the
+     app, everything that needs the app is invisible (space kept, not
+     tappable): Buy / Offer / Message, likes, reviews, quantity, the seller
+     row and the close button. openDetailModal removes fp-pending. fp-noanim
+     skips the slide-up so the photo's first frame is not delayed. */
+  #detailBackdrop.fp-pending .detail-actions, #detailBackdrop.fp-pending .detail-likes,
+  #detailBackdrop.fp-pending #detailReviews, #detailBackdrop.fp-pending #detailSignals,
+  #detailBackdrop.fp-pending #detailQtyRow, #detailBackdrop.fp-pending #detailSeller,
+  #detailBackdrop.fp-pending #detailShipNote, #detailBackdrop.fp-pending #detailSpecs,
+  #detailBackdrop.fp-pending #detailDesc, #detailBackdrop.fp-pending .more-like-this,
+  #detailBackdrop.fp-pending .modal-close { visibility: hidden; }
+  #detailBackdrop.fp-noanim .detail-modal { animation: none; }
   /* overflow-x guard (#4): belt-and-suspenders so real-Safari 100vw/scrollbar
      math can't let inner content push the modal past the viewport width. */
   .detail-modal { background: var(--white); border-radius: var(--radius-xl); max-width: 780px; width: 100%; max-height: 90vh; overflow-x: hidden; overflow-y: auto; animation: slideUp 0.28s cubic-bezier(.4,0,.2,1); }
@@ -6001,7 +6063,11 @@ window.tbEvent = function (name, surface) {
   // Verified-seller badge — gold-chrome starburst seal + white check (replaces
   // the old green "Verified" text pill). References the shared #tb-verified-gold
   // gradient defined once after <body> (avoids duplicate-id gradient defs).
-  window.VERIFIED_BADGE = '<span class="verified-badge" role="img" aria-label="Verified seller" title="Verified seller"><svg viewBox="0 0 24 24"><path d="M 12 0.6 L 14.41 3.02 L 17.7 2.13 L 18.58 5.42 L 21.87 6.3 L 20.98 9.59 L 23.4 12 L 20.98 14.41 L 21.87 17.7 L 18.58 18.58 L 17.7 21.87 L 14.41 20.98 L 12 23.4 L 9.59 20.98 L 6.3 21.87 L 5.42 18.58 L 2.13 17.7 L 3.02 14.41 L 0.6 12 L 3.02 9.59 L 2.13 6.3 L 5.42 5.42 L 6.3 2.13 L 9.59 3.02 L 12 0.6 Z" fill="url(#tb-verified-gold)" stroke="#8a6110" stroke-width="0.4" stroke-linejoin="round"/><path d="M8.2 12.2 l2.4 2.4 l5-5.2" fill="none" stroke="#fffdf5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+  // 2026-12-03 (founder): the mark is removed everywhere (cards, profile
+  // names, the listing's seller row). It only meant payouts were set up, and
+  // TeeBox makes no verification claims. Kept as an empty string because
+  // render code concatenates it.
+  window.VERIFIED_BADGE = '';
   window.ICONS = {
     // r271: line icons for the hero quick-action panel. Bingo gets a 3x3
     // grid (the board), Journal an open book. Line-art to match the rest of
@@ -7139,7 +7205,7 @@ window.tbEvent = function (name, surface) {
       <ol class="info-list">
         <li><strong>List in seconds.</strong> Agree to the seller terms and post photos with a price. No application, no waiting.</li>
         <li><strong>Message before you buy.</strong> Every listing has a built-in chat with the seller so you can ask about condition, sizing, or shipping before you commit.</li>
-        <li><strong>Pay with confidence.</strong> Checkout runs through Stripe with Visa, Mastercard, Amex, Apple Pay, and Google Pay. Card details never touch our servers.</li>
+        <li><strong>Pay with confidence.</strong> Checkout runs through Stripe with Visa, Mastercard, Amex, and Apple Pay. Card details never touch our servers.</li>
         <li><strong>Sellers ship directly.</strong> Once a sale is confirmed, the seller has 3 business days to ship with tracking. Payments are processed securely through Stripe. If something goes wrong, open a dispute from your order within 7 days of delivery and we work it out with you and the seller.</li>
         <li><strong>Low fee.</strong> Sellers pay 8.5% on completed sales. No listing fees, no buyer fees.</li>
       </ol>
@@ -8234,7 +8300,10 @@ window.tbEvent = function (name, surface) {
             select: {fields: fields.map(function (f) { return {fieldPath: f}; })},
             where: {fieldFilter: {field: {fieldPath: 'status'}, op: 'EQUAL', value: {stringValue: 'active'}}},
             orderBy: [{field: {fieldPath: 'createdAt'}, direction: 'DESCENDING'}], limit: 300}});
-          fetch('https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents:runQuery', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body})
+          // 2026-12-03 listing fast path: on a ?listing= landing, let that
+          // listing's photo go first (loaded, failed, nothing to paint, or 3 s).
+          var heroFirst = (window.__tbFL && window.__tbFL.heroDone) || Promise.resolve();
+          heroFirst.then(function () { return fetch('https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents:runQuery', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body}); })
             .then(function (r) { return r.ok ? r.json() : []; })
             .then(function (rows) { return new Promise(function (res) { whenRanker(function () { rank = ranker() || null; res(rows); }); }); })
             .then(function (rows) {
@@ -8496,6 +8565,57 @@ window.tbEvent = function (name, surface) {
     <button type="button" class="btn-buy-now" id="detailStickyBuyBtn" data-action="detail-sticky-buy" tabindex="-1">Buy Now</button>
   </div>
 </div>
+<script>
+// 2026-12-03 listing fast path (part 2 of 2): paint the listing fetched in the
+// page head into the sheet above. See part 1 for the rules. If the app has
+// already opened the sheet, or there is nothing safe to paint, this does nothing.
+(function () {
+  var FL = window.__tbFL; if (!FL || !FL.promise) return;
+  FL.promise.then(function (d) {
+    try {
+      var bd = document.getElementById('detailBackdrop');
+      if (!d || !bd || bd.classList.contains('open') || FL.state !== 'pending' || window.__listingsLoaded) { FL.heroSettled(); if (FL.state === 'pending') FL.state = 'skipped'; return; }
+      document.getElementById('detailBrand').textContent = d.brand;
+      document.getElementById('detailName').textContent = d.title;
+      document.getElementById('detailAsk').textContent = '$' + (d.ask || 0).toLocaleString();
+      var cond = document.getElementById('detailCondition');
+      cond.className = 'detail-condition'; cond.textContent = d.condition; cond.style.display = d.condition ? '' : 'none';
+      // Same structure and classes the app's gallery uses, one slide.
+      var g = document.getElementById('detailGallery'); g.textContent = '';
+      var sw = document.createElement('div'); sw.className = 'ig-swiper';
+      var tr = document.createElement('div'); tr.className = 'ig-swiper-track';
+      var sl = document.createElement('div'); sl.className = 'ig-slide'; sl.setAttribute('data-idx', '0');
+      var img = document.createElement('img'); img.alt = d.title; img.loading = 'eager'; img.draggable = false;
+      img.setAttribute('fetchpriority', 'high');
+      img.addEventListener('load', FL.heroSettled, { once: true }); img.addEventListener('error', FL.heroSettled, { once: true });
+      img.src = d.hero;
+      sl.appendChild(img); tr.appendChild(sl); sw.appendChild(tr);
+      if (d.photoCount > 1) { var c = document.createElement('span'); c.className = 'photo-count-badge'; c.setAttribute('aria-hidden', 'true'); c.textContent = '1/' + d.photoCount; sw.appendChild(c); }
+      g.appendChild(sw);
+      bd.classList.add('fp-pending', 'fp-noanim', 'open');
+      window.__splashContentReady = true;
+      try { window.__dismissAuthSplash && window.__dismissAuthSplash(); } catch (_e) {}
+      FL.state = 'painted';
+      try { performance.mark('tb-listing-fastpaint'); FL.ms = Math.round(performance.now() - FL.t0); } catch (_e) {}
+      // Clean up when the sheet next closes, so the slide-up plays normally afterwards.
+      try {
+        var mo = new MutationObserver(function () {
+          if (!bd.classList.contains('open')) { bd.classList.remove('fp-noanim', 'fp-pending'); mo.disconnect(); }
+        });
+        mo.observe(bd, { attributes: true, attributeFilter: ['class'] });
+      } catch (_e) {}
+      // Safety: if the app never takes this listing over (it failed to load, or
+      // it decided the listing can't be shown), don't leave a sheet with no
+      // buttons on screen. Close the early paint and let the app's own state show.
+      var giveUp = function () {
+        if (bd.classList.contains('fp-pending')) { bd.classList.remove('open', 'fp-pending', 'fp-noanim'); FL.state = 'abandoned'; }
+      };
+      window.addEventListener('teebox-listings-loaded', function () { setTimeout(giveUp, 4000); }, { once: true });
+      setTimeout(giveUp, 20000);
+    } catch (_e) { try { FL.heroSettled(); } catch (_e2) {} }
+  });
+})();
+</script>
 
 <!-- IMAGE CROPPER — reusable pan/zoom crop overlay. window.openCropper(file,
      opts) returns a Promise<File|null>. First consumer: avatar upload
@@ -8952,7 +9072,7 @@ window.tbEvent = function (name, surface) {
         <div id="guest-email-element"></div>
         <p class="guest-co-note">For your receipt and tracking. No account needed.</p>
         <div class="guest-iab" id="guestIabHint" hidden>
-          <span class="guest-iab-text">Want Apple Pay or Google Pay?</span>
+          <span class="guest-iab-text">Want Apple Pay?</span>
           <button type="button" class="guest-iab-btn" data-action="iab-open-browser"><span id="guestIabBtnLabel">Open in Safari</span></button>
           <p class="guest-iab-sub" id="guestIabHint2" hidden>If nothing opened: tap the three dots at the top right, then Open in browser. The link is copied.</p>
         </div>

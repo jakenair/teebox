@@ -49,7 +49,7 @@ function ProPaymentFailed({user = {}} = {}) {
 
       <P muted>
         If we can't charge a working card within ~7 days, your Pro Seller plan
-        will end and your seller fee will revert to 8.5%. Questions? Reply to
+        will end and your seller fee will revert to the standard rate. Questions? Reply to
         this email and we'll help.
       </P>
     </Base>
@@ -61,7 +61,7 @@ function subject() {
 }
 
 function previewText() {
-  return "Update your payment method to keep Pro Seller fees at 3%.".slice(0, 90);
+  return "Update your payment method to keep your Pro Seller fee rate.".slice(0, 90);
 }
 
 module.exports = ProPaymentFailed;

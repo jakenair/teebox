@@ -18,7 +18,7 @@ function ProPaymentRetrySucceeded({user = {}} = {}) {
       <H1>Your payment went through</H1>
       <P>
         Good news, {firstName} — we successfully charged your card and your
-        TeeBox Pro Seller plan is renewed. Your seller fee stays at <strong>3%</strong>.
+        TeeBox Pro Seller plan is renewed. Your Pro Seller fee rate stays in place.
       </P>
       <Button href={dashboardUrl}>Open seller dashboard</Button>
       <P muted>
