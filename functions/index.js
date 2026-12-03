@@ -8469,6 +8469,10 @@ Object.assign(exports, require("./deleteListing"));
 // Connected tools callables list and revoke connections; they refuse to make
 // new ones until then.
 Object.assign(exports, require("./sellerApi"));
+
+// Seller bulk upload (CSV / XLSX), 2026-12 build. Same listing rules, daily
+// caps and moderation as every other listing (lib/listingCreate). No payment code.
+Object.assign(exports, require("./bulkListings"));
 // Turns the Seller API off at $100 of cloud spend. See budgetGuard.js.
 Object.assign(exports, require("./budgetGuard"));
 Object.assign(exports, require("./photoGapAudit"));

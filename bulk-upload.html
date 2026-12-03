@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bulk Upload · TeeBox</title>
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.firebasestorage.app https://firebasestorage.googleapis.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://*.cloudfunctions.net https://*.run.app; frame-src https://teebox-market.firebaseapp.com; object-src 'none'; base-uri 'self'">
+<style>
+  :root {
+    --green-900: #0b1a0e; --green-800: #13301a; --green-700: #1f4827; --green-600: #2d5e36;
+    --gold-500: #c5a253; --gold-100: #f6eed9;
+    --cream: #faf8f3; --ink: #1d2420; --muted: #5d665f; --line: #e3e0d6;
+    --ok: #2d6a3a; --ok-bg: #e9f3eb; --bad: #a3321f; --bad-bg: #fbecea; --warn: #8a6214; --warn-bg: #fdf4e1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--cream); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 16px; line-height: 1.5; }
+  header { background: var(--green-900); color: #fff; padding: 18px 16px; }
+  header .in { max-width: 1080px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  header .logo { font-family: Georgia, "Times New Roman", serif; font-size: 1.6rem; font-weight: 900; color: #fff; text-decoration: none; letter-spacing: -0.5px; }
+  header .logo span { color: var(--gold-500); }
+  header a.back { color: rgba(255,255,255,.85); font-size: .9rem; font-weight: 600; text-decoration: none; }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 2rem; margin: 0 0 6px; letter-spacing: -0.5px; }
+  .lede { color: var(--muted); margin: 0 0 24px; max-width: 720px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 18px; }
+  .card h2 { font-size: 1.05rem; margin: 0 0 4px; }
+  .card p { margin: 6px 0; color: var(--muted); font-size: .95rem; }
+  .step { display: inline-block; width: 24px; height: 24px; border-radius: 50%; background: var(--green-700); color: #fff;
+    font-size: .8rem; font-weight: 700; text-align: center; line-height: 24px; margin-right: 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+  .btn { appearance: none; border: 0; border-radius: 999px; padding: 11px 20px; font-weight: 700; font-size: .95rem; cursor: pointer;
+    background: var(--green-700); color: #fff; font-family: inherit; }
+  a.btn { text-decoration: none; display: inline-block; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.gold { background: var(--gold-500); color: var(--green-900); }
+  .btn.ghost { background: transparent; color: var(--green-700); border: 1.5px solid var(--green-700); }
+  label.file { display: block; flex: 1 1 260px; border: 1.5px dashed #c9c4b5; border-radius: 12px; padding: 14px; background: #fcfbf8; cursor: pointer; }
+  label.file strong { display: block; font-size: .95rem; }
+  label.file span { font-size: .85rem; color: var(--muted); }
+  label.file input { margin-top: 8px; font-size: .85rem; max-width: 100%; }
+  .toggle { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: .92rem; }
+  .toggle input { margin-top: 4px; width: 18px; height: 18px; }
+  .note { font-size: .85rem; color: var(--muted); }
+  .msg { border-radius: 10px; padding: 12px 14px; margin: 12px 0 0; font-size: .92rem; }
+  .msg.bad { background: var(--bad-bg); color: var(--bad); }
+  .msg.ok { background: var(--ok-bg); color: var(--ok); }
+  .msg.warn { background: var(--warn-bg); color: var(--warn); }
+  .hidden { display: none !important; }
+  .summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+  .pill { font-size: .82rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #f1efe8; }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); } .pill.bad { background: var(--bad-bg); color: var(--bad); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; background: #fff; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #efece4; vertical-align: top; }
+  th { background: #f7f5ef; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
+  td.num { white-space: nowrap; }
+  td .err { color: var(--bad); display: block; }
+  td .ok { color: var(--ok); font-weight: 700; }
+  td .warn { color: var(--warn); display: block; }
+  td .ai { color: var(--green-600); font-size: .8rem; display: block; }
+  td a { color: var(--green-700); font-weight: 700; }
+  .bar { height: 10px; background: #ece9df; border-radius: 999px; overflow: hidden; margin: 10px 0 6px; }
+  .bar > div { height: 100%; width: 0; background: var(--green-600); transition: width .3s; }
+  details { margin-top: 10px; }
+  details summary { cursor: pointer; font-weight: 700; color: var(--green-700); font-size: .92rem; }
+  .guide td:first-child { font-weight: 700; white-space: nowrap; }
+  .guide td { font-size: .82rem; }
+  .terms-text { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: .85rem; color: var(--ink); background: #fcfbf8; margin: 10px 0; }
+  .terms-text h4 { margin: 12px 0 4px; font-size: .9rem; }
+  code { background: #f1efe8; padding: 1px 5px; border-radius: 5px; font-size: .85em; }
+  @media (max-width: 600px) { h1 { font-size: 1.6rem; } .card { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><div class="in">
+  <a class="logo" href="/"><span>Tee</span>Box</a>
+  <a class="back" href="/">Back to TeeBox</a>
+</div></header>
+<main>
+  <h1>Bulk upload</h1>
+  <p class="lede">List up to 200 items at once from a spreadsheet. Every row goes through the same checks as the Sell form: price minimum, required details for each category, photo rules and moderation. Nothing is listed until you confirm.</p>
+
+  <div id="gate" class="card hidden"></div>
+
+  <div id="app" class="hidden">
+    <div class="card">
+      <h2><span class="step">1</span>Get the template</h2>
+      <p>One row per listing. Fill <code>title</code>, <code>brand</code>, <code>category</code>, <code>condition</code>, <code>price</code> and the details your category needs (the <code>spec_</code> columns). Leave other <code>spec_</code> columns blank.</p>
+      <div class="row">
+        <button class="btn gold" id="dlTemplate" type="button">Download CSV template</button>
+      </div>
+      <details>
+        <summary>Categories and required details</summary>
+        <div class="tablewrap" style="margin-top:10px"><table class="guide" id="guide"></table></div>
+        <p class="note" style="margin-top:10px">Photos: list links in <code>photo_urls</code> (https only) or file names in <code>photo_files</code> that match your photos below, separated by <code>|</code>. Every listing needs at least 1 photo, and listings at $300 or more need at least 4 (include a verification photo). Up to 10 photos per listing.</p>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2><span class="step">2</span>Choose your files</h2>
+      <div class="row">
+        <label class="file"><strong>Spreadsheet (CSV)</strong><span>Up to 200 rows</span><br><input type="file" id="csvInput" accept=".csv,text/csv"></label>
+        <label class="file"><strong>Photos (optional)</strong><span>A .zip, or select the image files. Matched by file name.</span><br><input type="file" id="photoInput" accept=".zip,application/zip,image/*" multiple></label>
+      </div>
+      <label class="toggle"><input type="checkbox" id="aiToggle">
+        <span><strong>Use AI to fill missing details and suggest prices</strong><br>
+        <span class="note">Off by default. Reads your uploaded photos (not photo links) for rows with blank details or price. Uses your daily AI assists (25 a day) and only fills blank cells; you review everything before listing.</span></span></label>
+      <div id="pickMsg"></div>
+    </div>
+
+    <div id="termsBox" class="card hidden">
+      <h2>Seller Terms</h2>
+      <p>Before your first listing, read and agree to the Seller Terms once for your account (the same terms as the Sell form).</p>
+      <div id="sellerTerms" class="terms-text">Loading the Seller Terms…</div>
+      <label class="toggle"><input type="checkbox" id="age18"><span>I'm 18 or older.</span></label>
+      <label class="toggle"><input type="checkbox" id="terms"><span>I have read and agree to the TeeBox Seller Terms of Service.</span></label>
+      <div class="row"><button class="btn" id="agreeBtn" type="button">Agree and continue</button></div>
+      <div id="termsMsg"></div>
+    </div>
+
+    <div id="previewCard" class="card hidden">
+      <h2><span class="step">3</span>Check and confirm</h2>
+      <div class="summary" id="summary"></div>
+      <div class="row" style="margin-top:0;margin-bottom:12px">
+        <button class="btn" id="goBtn" type="button" disabled>List items</button>
+        <button class="btn ghost hidden" id="aiBtn" type="button">Run AI assist</button>
+        <button class="btn ghost" id="dlErrors" type="button">Download error report</button>
+      </div>
+      <div id="aiMsg"></div>
+      <div class="tablewrap"><table id="preview"></table></div>
+    </div>
+
+    <div id="progressCard" class="card hidden">
+      <h2>Listing your items</h2>
+      <div class="bar"><div id="barFill"></div></div>
+      <p id="progressText" class="note"></p>
+      <div id="doneMsg"></div>
+      <div class="row hidden" id="doneRow"><button class="btn ghost" id="dlResults" type="button">Download results</button>
+        <a class="btn" href="/?view=shop" id="shopLink">Go to My Shop</a></div>
+    </div>
+  </div>
+</main>
+
+<script src="/assets/vendor/fflate-0.8.2.min.js"></script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
+import { initializeAuth, browserLocalPersistence, onAuthStateChanged, connectAuthEmulator, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
+import { getFunctions, httpsCallable, connectFunctionsEmulator } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js";
+import { getStorage, ref, uploadBytes, getDownloadURL, connectStorageEmulator } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js";
+
+// Local test harness only (localhost + ?emu=1): talk to the Firebase emulators.
+const EMU = ["localhost", "127.0.0.1"].includes(location.hostname) && new URLSearchParams(location.search).has("emu");
+
+const app = initializeApp({
+  apiKey: "AIzaSyAQ7vikZutCQfAaXybQnJcfgnlqpXxHTr4",
+  authDomain: "teebox-market.firebaseapp.com",
+  projectId: EMU ? "demo-teebox" : "teebox-market",
+  storageBucket: "teebox-market.firebasestorage.app",
+  messagingSenderId: "982122063122",
+  appId: "1:982122063122:web:416617dcacf912c907bfcb",
+});
+// Same persistence as the main app, so the seller's existing sign-in carries over.
+const auth = initializeAuth(app, { persistence: browserLocalPersistence });
+const fns = getFunctions(app, "us-central1");
+const storage = getStorage(app);
+if (EMU) {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  connectFunctionsEmulator(fns, "127.0.0.1", 5099);
+  connectStorageEmulator(storage, "127.0.0.1", 9199);
+  window.__emuSignIn = (e, p) => signInWithEmailAndPassword(auth, e, p);
+}
+const call = (name) => httpsCallable(fns, name, { timeout: 150000 });
+
+const $ = (id) => document.getElementById(id);
+const MAX_ROWS = 200, BATCH = 10;
+const BASE_COLS = ["title", "brand", "category", "browse_category", "condition", "price", "quantity", "description", "photo_urls", "photo_files"];
+let SPECS = null, SPEC_COLS = [];
+let user = null, rows = [], photoMap = new Map(), uploadId = null, lastResults = [];
+
+function msg(el, kind, text) { el.innerHTML = ""; if (!text) return; const d = document.createElement("div"); d.className = "msg " + kind; d.textContent = text; el.appendChild(d); }
+// Same seller + same file = same upload: re-uploading a file resumes it (rows
+// already listed are skipped, e.g. after a held upload is approved).
+async function stableUploadId(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(user.uid + "\n" + text));
+  return "up_" + Array.from(new Uint8Array(buf).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+
+// ── Auth gate ────────────────────────────────────────────────────────────
+onAuthStateChanged(auth, async (u) => {
+  user = u;
+  const gate = $("gate");
+  if (isNative) { gate.classList.remove("hidden"); gate.textContent = "Bulk upload works on teeboxmarket.com in a web browser."; return; }
+  if (!u) {
+    gate.classList.remove("hidden"); $("app").classList.add("hidden");
+    gate.innerHTML = '<h2>Sign in first</h2><p>Sign in to TeeBox, then come back to this page.</p><div class="row"><a class="btn" href="/">Sign in to TeeBox</a></div>';
+    return;
+  }
+  gate.classList.add("hidden"); $("app").classList.remove("hidden");
+  if (!SPECS) await loadSpecs();
+});
+
+async function loadSpecs() {
+  SPECS = await (await fetch("/assets/listing-specs.json", { cache: "no-cache" })).json();
+  const keys = new Set();
+  Object.values(SPECS.categories).forEach((c) => c.fields.forEach((f) => keys.add(f.k)));
+  SPEC_COLS = [...keys].map((k) => "spec_" + k);
+  const g = $("guide");
+  g.innerHTML = "<tr><th>category</th><th>Required details</th><th>Optional details</th></tr>";
+  for (const [k, c] of Object.entries(SPECS.categories)) {
+    const tr = document.createElement("tr");
+    const fmt = (f) => "spec_" + f.k + (f.options ? " (" + f.options.slice(0, 12).join(", ") + (f.options.length > 12 ? ", …" : "") + ")" : "");
+    const td = (t) => { const x = document.createElement("td"); x.textContent = t; return x; };
+    tr.append(td(k + (c.browse ? "" : " (also set browse_category)")),
+      td(c.fields.filter((f) => f.req).map(fmt).join("; ") || "none"),
+      td(c.fields.filter((f) => !f.req).map(fmt).join("; ") || "none"));
+    g.appendChild(tr);
+  }
+  const tr = document.createElement("tr");
+  tr.innerHTML = "<td>condition</td><td colspan=2></td>"; tr.lastChild.textContent = SPECS.conditions.join(", ");
+  g.appendChild(tr);
+}
+
+// ── Template ─────────────────────────────────────────────────────────────
+function csvCell(v) { const s = String(v == null ? "" : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function download(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$("dlTemplate").addEventListener("click", () => {
+  const cols = [...BASE_COLS, ...SPEC_COLS];
+  const ex = [
+    { title: "TaylorMade Qi10 Driver 10.5 Stiff", brand: "TaylorMade", category: "driver", condition: "Like New", price: "289", quantity: "1",
+      description: "Light wear on the crown. Headcover included.", photo_files: "qi10-1.jpg|qi10-2.jpg|qi10-3.jpg",
+      spec_model: "Qi10", spec_loft: "10.5", spec_flex: "S", spec_dexterity: "RH", spec_headcover: "Yes" },
+    { title: "Scotty Cameron Newport 2 Putter 34in", brand: "Scotty Cameron", category: "putter", condition: "Very Good", price: "325",
+      photo_urls: "https://example.com/np2-1.jpg|https://example.com/np2-2.jpg|https://example.com/np2-3.jpg|https://example.com/np2-4.jpg",
+      spec_model: "Newport 2", spec_length: "34", spec_headStyle: "Blade", spec_dexterity: "RH" },
+    { title: "Peter Millar Crown Sport Polo Navy L", brand: "Peter Millar", category: "apparel", condition: "New with Tags", price: "45", quantity: "3",
+      photo_files: "pm-polo.jpg", spec_apparelType: "Polo", spec_size: "L" },
+  ];
+  const lines = [cols.join(","), ...ex.map((r) => cols.map((c) => csvCell(r[c] || "")).join(","))];
+  download("teebox-bulk-template.csv", lines.join("\r\n") + "\r\n");
+});
+
+// ── CSV parsing (RFC 4180: quotes, escaped quotes, CRLF, BOM) ────────────
+function parseCsv(text) {
+  text = text.replace(/^﻿/, "");
+  const out = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); out.push(row); row = []; cell = "";
+    } else cell += ch;
+  }
+  if (cell !== "" || row.length) { row.push(cell); out.push(row); }
+  return out.filter((r) => r.some((c) => String(c).trim() !== ""));
+}
+
+function rowsFromCsv(grid) {
+  if (grid.length < 2) throw new Error("The file has a header row but no listings.");
+  const head = grid[0].map((h) => String(h).trim().replace(/^spec[ _-]/i, "spec_").toLowerCase());
+  const specByLower = new Map(SPEC_COLS.map((c) => [c.toLowerCase(), c.slice(5)]));
+  const known = new Set([...BASE_COLS, ...SPEC_COLS.map((c) => c.toLowerCase())]);
+  const unknown = head.filter((h) => h && !known.has(h));
+  for (const req of ["title", "brand", "category", "condition", "price"]) if (!head.includes(req)) throw new Error(`Missing the "${req}" column. Start from the template.`);
+  const body = grid.slice(1);
+  if (body.length > MAX_ROWS) throw new Error(`This file has ${body.length} rows. Up to ${MAX_ROWS} per upload: split it and upload the rest separately.`);
+  const list = body.map((cells, i) => {
+    const get = (k) => { const j = head.indexOf(k); return j < 0 ? "" : String(cells[j] == null ? "" : cells[j]).trim(); };
+    const specs = {};
+    head.forEach((h, j) => { if (specByLower.has(h) && String(cells[j] || "").trim()) specs[specByLower.get(h)] = String(cells[j]).trim(); });
+    const urls = get("photo_urls").split(/[|\s]+/).map((s) => s.trim()).filter(Boolean);
+    const files = get("photo_files").split("|").map((s) => s.trim()).filter(Boolean);
+    return { rowNumber: i + 1, input: { title: get("title"), brand: get("brand"), category: get("category"), cat: get("browse_category"),
+      condition: get("condition"), price: get("price"), quantity: get("quantity"), description: get("description"), specs },
+      photoUrls: urls, photoFileNames: files, aiFilled: [] };
+  });
+  return { list, unknown };
+}
+
+// ── Photos (zip or files), matched by file name ──────────────────────────
+const IMG_RE = /\.(jpe?g|png|webp|gif|heic|heif)$/i;
+const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", heic: "image/heic", heif: "image/heif" };
+async function loadPhotos(fileList) {
+  const map = new Map();
+  for (const f of fileList) {
+    if (/\.zip$/i.test(f.name) || f.type === "application/zip") {
+      if (f.size > 1024 * 1024 * 1024) throw new Error("That zip is over 1 GB. Split it into smaller zips.");
+      const entries = window.fflate.unzipSync(new Uint8Array(await f.arrayBuffer()), {
+        filter: (e) => IMG_RE.test(e.name) && !/(^|\/)(__MACOSX|\.)/.test(e.name) && e.originalSize <= 25 * 1024 * 1024 });
+      for (const [name, bytes] of Object.entries(entries)) {
+        const base = name.split("/").pop(); const ext = base.split(".").pop().toLowerCase();
+        map.set(base.toLowerCase(), new File([bytes], base, { type: MIME[ext] || "application/octet-stream" }));
+      }
+    } else if (IMG_RE.test(f.name)) map.set(f.name.toLowerCase(), f);
+  }
+  return map;
+}
+
+// ── Preview (server check-only pass: identical rules and messages) ───────
+async function refresh() {
+  const pick = $("pickMsg"); msg(pick, "", "");
+  const f = $("csvInput").files[0];
+  if (!f) return;
+  try {
+    const text = await f.text();
+    const { list, unknown } = rowsFromCsv(parseCsv(text));
+    photoMap = await loadPhotos([...$("photoInput").files]);
+    rows = list; uploadId = await stableUploadId(text);
+    for (const r of rows) {
+      r.files = []; r.missingFiles = [];
+      for (const n of r.photoFileNames) { const file = photoMap.get(n.toLowerCase()); if (file) r.files.push(file); else r.missingFiles.push(n); }
+    }
+    if (unknown.length) msg(pick, "warn", `Ignored columns not in the template: ${unknown.join(", ")}.`);
+    await check(rows);
+  } catch (e) { msg(pick, "bad", e.message || String(e)); $("previewCard").classList.add("hidden"); }
+}
+$("csvInput").addEventListener("change", refresh);
+$("photoInput").addEventListener("change", refresh);
+$("aiToggle").addEventListener("change", () => render());
+
+function payload(r) { return { rowNumber: r.rowNumber, input: r.input, photoUrls: r.photoUrls, photoFiles: r.files.length }; }
+
+async function check(list) {
+  $("previewCard").classList.remove("hidden"); $("goBtn").disabled = true;
+  $("summary").innerHTML = '<span class="pill">Checking…</span>';
+  for (let i = 0; i < list.length; i += BATCH) {
+    const chunk = list.slice(i, i + BATCH);
+    try {
+      const res = await call("bulkCreateListings")({ dryRun: true, uploadId, rowsTotal: rows.length, rows: chunk.map(payload) });
+      const byNum = new Map(res.data.results.map((x) => [x.rowNumber, x]));
+      for (const r of chunk) r.check = byNum.get(r.rowNumber);
+    } catch (e) {
+      if (/Seller Terms/i.test(e.message || "")) { $("termsBox").classList.remove("hidden"); $("summary").innerHTML = ""; loadSellerTerms(); return; }
+      msg($("pickMsg"), "bad", e.message || "Couldn't check the file. Try again."); return;
+    }
+  }
+  render();
+}
+
+function rowErrors(r) {
+  const errs = (r.check && r.check.errors || []).map((e) => e.message);
+  if (r.missingFiles.length) errs.push(`Photo file${r.missingFiles.length > 1 ? "s" : ""} not found in your photos: ${r.missingFiles.join(", ")}.`);
+  return errs;
+}
+const ready = (r) => r.check && r.check.status === "ok" && !r.missingFiles.length;
+
+function render() {
+  const ok = rows.filter(ready).length, bad = rows.length - ok;
+  $("summary").innerHTML = "";
+  const pill = (cls, t) => { const s = document.createElement("span"); s.className = "pill " + cls; s.textContent = t; $("summary").appendChild(s); };
+  pill("ok", `${ok} ready`); if (bad) pill("bad", `${bad} need fixing`); pill("", `${rows.length} rows`);
+  if (bad) pill("warn", "Rows that need fixing are skipped. Fix the file and upload it again for those.");
+  const go = $("goBtn"); go.disabled = !ok; go.textContent = ok ? `List ${ok} item${ok === 1 ? "" : "s"}` : "List items";
+  const aiRows = rows.filter(aiEligible);
+  $("aiBtn").classList.toggle("hidden", !$("aiToggle").checked || !aiRows.length);
+  $("aiBtn").textContent = `Run AI assist on ${aiRows.length} row${aiRows.length === 1 ? "" : "s"}`;
+  const t = $("preview"); t.innerHTML = "<tr><th>Row</th><th>Title</th><th>Category</th><th>Price</th><th>Photos</th><th>Check</th></tr>";
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    const td = (text, cls) => { const x = document.createElement("td"); if (cls) x.className = cls; x.textContent = text; return x; };
+    const st = document.createElement("td");
+    const errs = rowErrors(r);
+    if (!errs.length && r.check) { const s = document.createElement("span"); s.className = "ok"; s.textContent = "Ready"; st.appendChild(s); }
+    for (const e of errs) { const s = document.createElement("span"); s.className = "err"; s.textContent = e; st.appendChild(s); }
+    if (r.aiFilled.length) { const s = document.createElement("span"); s.className = "ai"; s.textContent = "AI filled: " + r.aiFilled.join(", "); st.appendChild(s); }
+    const n = r.check && r.check.normalized;
+    tr.append(td(String(r.rowNumber), "num"), td(r.input.title || "(no title)"), td(r.input.category || ""),
+      td(n ? "$" + Number(n.ask).toLocaleString() : (r.input.price || ""), "num"),
+      td(`${r.files.length + r.photoUrls.length}` + (r.photoUrls.length ? ` (${r.photoUrls.length} link${r.photoUrls.length > 1 ? "s" : ""})` : ""), "num"), st);
+    t.appendChild(tr);
+  }
+}
+
+$("dlErrors").addEventListener("click", () => {
+  const lines = ["row,title,problem"];
+  for (const r of rows) for (const e of rowErrors(r)) lines.push([r.rowNumber, r.input.title, e].map(csvCell).join(","));
+  download("teebox-bulk-errors.csv", lines.join("\r\n") + "\r\n");
+});
+
+// ── Seller Terms (same step as the Sell form) ────────────────────────────
+// The Seller Terms live in the app's Sell flow (index.html). Load that exact
+// text so there is one copy and the agreement means the same thing.
+async function loadSellerTerms() {
+  const box = $("sellerTerms");
+  try {
+    const html = await (await fetch("/index.html", { cache: "no-cache" })).text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const h = [...doc.querySelectorAll("h3")].find((x) => x.textContent.trim() === "Seller Terms of Service");
+    const terms = h && h.parentElement.querySelector(".terms-box");
+    if (!terms) throw new Error("not found");
+    box.innerHTML = "";
+    for (const n of [...terms.childNodes]) {
+      if (n.nodeType === 1 && n.tagName === "H4") { const x = document.createElement("h4"); x.textContent = n.textContent; box.appendChild(x); }
+      else if (n.textContent.trim()) box.appendChild(document.createTextNode(n.textContent.replace(/\s+/g, " ")));
+    }
+  } catch (_e) { box.textContent = "Couldn't load the Seller Terms here. Open TeeBox, tap Sell, and you'll see them before your first listing."; }
+}
+$("agreeBtn").addEventListener("click", async () => {
+  if (!$("age18").checked) return msg($("termsMsg"), "bad", "Sellers must be 18 or older.");
+  if (!$("terms").checked) return msg($("termsMsg"), "bad", "Please agree to the Terms to continue.");
+  $("agreeBtn").disabled = true;
+  try { await call("requestSellerVerification")({ termsAgreed: true, age18: true }); $("termsBox").classList.add("hidden"); await check(rows); }
+  catch (e) { msg($("termsMsg"), "bad", e.message || "Couldn't record your agreement. Try again."); }
+  finally { $("agreeBtn").disabled = false; }
+});
+
+// ── Optional AI assist (existing Caddie draft; only fills blank cells) ───
+function aiEligible(r) {
+  const c = SPECS && SPECS.categories[String(r.input.category || "").toLowerCase()];
+  if (!c || !c.browse || !r.files.length) return false;
+  const missingSpec = c.fields.some((f) => !r.input.specs[f.k]);
+  return missingSpec || !r.input.price || !r.input.description;
+}
+async function toB64(file) {
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) return null;
+  const s = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.85).split(",")[1];
+}
+$("aiBtn").addEventListener("click", async () => {
+  const list = rows.filter(aiEligible); const btn = $("aiBtn"); btn.disabled = true;
+  let done = 0;
+  for (const r of list) {
+    msg($("aiMsg"), "warn", `AI assist: ${done} of ${list.length} rows…`);
+    const key = String(r.input.category).toLowerCase(); const c = SPECS.categories[key];
+    const images = []; for (const f of r.files.slice(0, 4)) { const d = await toB64(f); if (d) images.push({ data: d, mediaType: "image/jpeg" }); }
+    if (!images.length) { done++; continue; }
+    const fieldOptions = {}; c.fields.forEach((f) => { if (f.options) fieldOptions[f.k] = f.options; });
+    try {
+      const res = await call("draftListingFromPhotos")({ category: key, images, specs: r.input.specs, brand: r.input.brand, model: r.input.specs.model || "",
+        requiredFields: c.fields.filter((f) => f.req).map((f) => f.k), fieldOptions });
+      const d = res.data || {};
+      if (!d.ok) {
+        const why = { "daily-limit": "You've used today's 25 AI assists.", budget: "AI assist is paused for the month.", disabled: "AI assist is off right now." }[d.reason];
+        if (why) { msg($("aiMsg"), "warn", why + " The rest of your rows are unchanged."); break; }
+      } else {
+        for (const f of c.fields) if (!r.input.specs[f.k] && d.specs && d.specs[f.k]) { r.input.specs[f.k] = String(d.specs[f.k]); r.aiFilled.push(f.label); }
+        if (!r.input.description && d.description) { r.input.description = d.description; r.aiFilled.push("description"); }
+        if (!r.input.price && d.price && d.price.mid > 0) { r.input.price = String(d.price.mid); r.aiFilled.push(`price ($${d.price.mid})`); }
+      }
+    } catch (_e) { /* a failed draft leaves the row as it was */ }
+    done++;
+  }
+  msg($("aiMsg"), "ok", "AI assist finished. Check the filled details before listing.");
+  btn.disabled = false; await check(rows);
+});
+
+// ── Upload ───────────────────────────────────────────────────────────────
+async function prepare(file) {
+  if (/image\/(heic|heif)/.test(file.type)) return { blob: file, type: file.type, ext: file.type.split("/")[1] };
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) return { blob: file, type: file.type || "image/jpeg", ext: (file.name.split(".").pop() || "jpg").toLowerCase() };
+  const s = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.9));
+  return { blob, type: "image/jpeg", ext: "jpg" };
+}
+async function uploadFiles(listingId, files) {
+  const urls = [];
+  for (let i = 0; i < files.length; i++) {
+    const p = await prepare(files[i]);
+    const safe = files[i].name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
+    const r = ref(storage, `listings/${user.uid}/${listingId}/${Date.now()}_${i}_${safe}.${p.ext}`);
+    await uploadBytes(r, p.blob, { contentType: p.type });
+    urls.push(await getDownloadURL(r));
+  }
+  return urls;
+}
+
+$("goBtn").addEventListener("click", async () => {
+  const list = rows.filter(ready);
+  if (!list.length) return;
+  $("goBtn").disabled = true; $("aiBtn").disabled = true; $("csvInput").disabled = true; $("photoInput").disabled = true;
+  $("progressCard").classList.remove("hidden"); $("progressCard").scrollIntoView({ behavior: "smooth" });
+  lastResults = rows.filter((r) => !ready(r)).map((r) => ({ row: r, status: "skipped", errors: rowErrors(r) }));
+  let done = 0, held = false;
+  const step = () => { $("barFill").style.width = Math.round((done / list.length) * 100) + "%"; $("progressText").textContent = `${done} of ${list.length} rows processed`; };
+  step();
+  for (let i = 0; i < list.length && !held; i += BATCH) {
+    const chunk = list.slice(i, i + BATCH);
+    let res;
+    try {
+      res = (await call("bulkCreateListings")({ uploadId, rowsTotal: rows.length, fileName: ($("csvInput").files[0] || {}).name || "", aiAssist: $("aiToggle").checked, rows: chunk.map(payload) })).data;
+    } catch (e) {
+      for (const r of chunk) lastResults.push({ row: r, status: "failed", errors: [e.message || "Request failed"] });
+      done += chunk.length; step(); continue;
+    }
+    const finish = [];
+    for (const x of res.results) {
+      const r = chunk.find((c) => c.rowNumber === x.rowNumber);
+      const rec = { row: r, status: x.status, listingId: x.listingId, errors: (x.errors || []).map((e) => e.message),
+        warnings: (x.photoErrors || []).map((e) => `Photo link failed (${e.message}): ${e.url}`) };
+      if (x.takenDown) rec.warnings.push(x.takenDownReason === "needs-4-photos" ? "Not live: $300+ listings need 4 photos and fewer than 4 came through." : "Not live: no photo came through.");
+      if (x.status === "created" && x.awaitingFiles && !x.already) {
+        try { finish.push({ listingId: x.listingId, urls: await uploadFiles(x.listingId, r.files), rec }); }
+        catch (e) { rec.warnings.push("Photo upload failed: " + (e.message || e)); finish.push({ listingId: x.listingId, urls: [], rec }); }
+      }
+      lastResults.push(rec);
+    }
+    if (finish.length) {
+      try {
+        const f = (await call("finishBulkListings")({ uploadId, items: finish.map(({ listingId, urls }) => ({ listingId, urls })) })).data;
+        for (const fr of f.results) {
+          const it = finish.find((x) => x.listingId === fr.listingId);
+          if (it && !fr.ok) it.rec.warnings.push(fr.reason === "needs-4-photos" ? "Not live: $300+ listings need 4 photos and fewer than 4 uploaded." : "Not live: no photo uploaded.");
+        }
+      } catch (e) { for (const it of finish) it.rec.warnings.push("Couldn't attach photos: " + (e.message || e)); }
+    }
+    done += chunk.length; step();
+    if (res.status === "held") held = true;
+  }
+  showDone(held);
+});
+
+function showDone(held) {
+  const created = lastResults.filter((x) => x.status === "created");
+  const live = created.filter((x) => !(x.warnings || []).some((w) => w.startsWith("Not live")));
+  const failed = lastResults.filter((x) => x.status === "failed" || x.status === "skipped");
+  const heldRows = lastResults.filter((x) => x.status === "held");
+  if (held) msg($("doneMsg"), "warn", "We've paused this upload for a quick review because the first listings were flagged by our listing filter. We'll email you when it's reviewed. Rows already listed are being checked one by one.");
+  else msg($("doneMsg"), live.length ? "ok" : "bad", `${live.length} listed and live. ${created.length - live.length ? (created.length - live.length) + " created but not live (photos). " : ""}${failed.length ? failed.length + " not listed. " : ""}Download the results for details.`);
+  $("barFill").style.width = "100%";
+  $("doneRow").classList.remove("hidden");
+  // Results table replaces the preview.
+  const t = $("preview"); t.innerHTML = "<tr><th>Row</th><th>Title</th><th>Result</th></tr>";
+  for (const x of lastResults.sort((a, b) => a.row.rowNumber - b.row.rowNumber)) {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"); a.className = "num"; a.textContent = x.row.rowNumber;
+    const b = document.createElement("td"); b.textContent = x.row.input.title;
+    const c = document.createElement("td");
+    if (x.status === "created") {
+      if ((x.warnings || []).some((w) => w.startsWith("Not live"))) { const s = document.createElement("span"); s.className = "warn"; s.textContent = "Created, not live"; c.appendChild(s); }
+      const l = document.createElement("a"); l.href = "/?listing=" + encodeURIComponent(x.listingId); l.textContent = "View listing"; l.target = "_blank"; c.appendChild(l);
+    }
+    else { const s = document.createElement("span"); s.className = x.status === "held" ? "warn" : "err"; s.textContent = x.status === "held" ? "Paused for review" : "Not listed"; c.appendChild(s); }
+    for (const e of [...(x.errors || []), ...(x.warnings || [])]) { const s = document.createElement("span"); s.className = e.startsWith("Not live") || e.startsWith("Photo") || e.startsWith("Couldn") ? "warn" : "err"; s.textContent = e; c.appendChild(s); }
+    tr.append(a, b, c); t.appendChild(tr);
+  }
+  $("summary").innerHTML = ""; $("goBtn").classList.add("hidden"); $("aiBtn").classList.add("hidden"); $("dlErrors").classList.add("hidden");
+  void heldRows;
+}
+$("dlResults").addEventListener("click", () => {
+  const lines = ["row,title,result,listing_url,notes"];
+  for (const x of lastResults) lines.push([x.row.rowNumber, x.row.input.title, x.status === "created" ? "listed" : x.status === "held" ? "paused for review" : "not listed",
+    x.listingId ? "https://teeboxmarket.com/?listing=" + x.listingId : "", [...(x.errors || []), ...(x.warnings || [])].join(" | ")].map(csvCell).join(","));
+  download("teebox-bulk-results.csv", lines.join("\r\n") + "\r\n");
+});
+</script>
+</body>
+</html>

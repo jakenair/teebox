@@ -1,0 +1,175 @@
+// Seller Integrations Phase 1: CSV bulk upload server step.
+// See functions/lib/bulkUploadCore.js.
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const B = require("../../lib/bulkUploadCore");
+
+// In-memory Firestore with the bits the core uses.
+function fakeDb(seed) {
+  const store = new Map(Object.entries(seed || {}));
+  let n = 0;
+  const apply = (p, d, merge) => {
+    const cur = merge || store.has(p) ? {...(store.get(p) || {})} : {};
+    for (const [k, v] of Object.entries(d)) {
+      if (v && v.__inc !== undefined) cur[k] = (Number(cur[k]) || 0) + v.__inc;
+      else cur[k] = v;
+    }
+    store.set(p, cur);
+  };
+  const snap = (p) => ({exists: store.has(p), data: () => store.get(p), id: p.split("/").pop(), ref: ref(p)});
+  function ref(p) {
+    return {path: p, id: p.split("/").pop(),
+      get: async () => snap(p),
+      set: async (d, o) => apply(p, d, o && o.merge ? true : false) || (o && o.merge ? null : store.set(p, {...d})),
+      update: async (d) => apply(p, d, true),
+      delete: async () => { store.delete(p); }};
+  }
+  return {
+    store,
+    doc: (p) => ref(p),
+    collection: (c) => ({
+      doc: (id) => ref(`${c}/${id || "auto" + (++n)}`),
+      where: (field, op, val) => ({limit: () => ({get: async () => ({docs: [...store.keys()]
+          .filter((k) => k.startsWith(c + "/") && k.split("/").length === 2)
+          .filter((k) => { const v = store.get(k)[field]; return op === "<" && v < val; })
+          .map((k) => snap(k))})})}),
+    }),
+    runTransaction: async (fn) => fn({
+      get: async (r) => snap(r.path),
+      set: (r, d, o) => (o && o.merge ? apply(r.path, d, true) : store.set(r.path, {...d})),
+      update: (r, d) => apply(r.path, d, true),
+    }),
+  };
+}
+const FV = {serverTimestamp: () => new Date(1e12), increment: (x) => ({__inc: x})};
+const TS = {fromMillis: (ms) => ({toMillis: () => ms})};
+const auth = {getUser: async () => ({emailVerified: true})};
+const PHOTO = (uid, id, i) => `https://firebasestorage.googleapis.com/v0/b/teebox-market.firebasestorage.app/o/${encodeURIComponent(`listings/${uid}/${id}/${i}.jpg`)}?alt=media`;
+
+const row = (rowNumber, over) => ({rowNumber, photoUrls: ["https://cdn.example.com/a.jpg"], photoFiles: 0, input: {
+  title: `Callaway Apex Polo ${rowNumber}`, brand: "Callaway", category: "apparel", condition: "Good", price: "35",
+  specs: {apparelType: "Polo", size: "L"}, ...over}});
+
+function deps(db, over) {
+  const held = [];
+  return {held, d: {db, auth, FieldValue: FV, Timestamp: TS, nowMs: 1e12,
+    scan: async () => false,
+    importPhoto: async ({listingId, index}) => PHOTO("u1", listingId, index),
+    onHeld: async (x) => { held.push(x); }, ...over}};
+}
+const req = (rows, over) => ({uid: "u1", uploadId: "upload_abcdefghijkl", rowsTotal: 50, fileName: "inv.csv", rows, ...over});
+
+test("valid rows are created through the Sell-form path; a bad row never blocks the others", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}});
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1), row(2, {price: "2"}), row(3)]));
+  assert.deepEqual(r.results.map((x) => x.status), ["created", "failed", "created"]);
+  assert.match(r.results[1].errors[0].message, /Minimum listing price/);
+  const l = db.store.get("listings/" + r.results[0].listingId);
+  assert.equal(l.source, "csv");
+  assert.equal(l.status, "active");
+  assert.equal(l.photos.length, 1, "link photo imported and attached");
+  const up = db.store.get("bulkUploads/upload_abcdefghijkl");
+  assert.equal(up.created, 2);
+  assert.equal(up.failed, 1);
+});
+
+test("r452: a seller without payouts gets a live listing (checkout refuses the sale until payouts are set up)", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1)]));
+  assert.equal(r.results[0].status, "created");
+  const l = db.store.get("listings/" + r.results[0].listingId);
+  assert.equal(l.status, "active");
+  assert.equal(l.hiddenReason, undefined);
+  assert.equal(l.photos.length, 1);
+});
+
+test("retrying a batch never double-creates", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
+  const {d} = deps(db);
+  const a = await B.processBatch(d, req([row(1)]));
+  const b = await B.processBatch(d, req([row(1)]));
+  assert.equal(b.results[0].already, true);
+  assert.equal(b.results[0].listingId, a.results[0].listingId);
+  assert.equal([...db.store.keys()].filter((k) => k.startsWith("listings/")).length, 1);
+});
+
+test("first 5 rows all flagged -> whole upload held; later rows not created; admin alerted once", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
+  const {d, held} = deps(db, {scan: async () => true});
+  const r1 = await B.processBatch(d, req([1, 2, 3, 4, 5].map((i) => row(i))));
+  assert.deepEqual(r1.results.map((x) => x.status), ["created", "created", "created", "created", "created"]);
+  assert.equal(r1.status, "held");
+  assert.equal(held.length, 1);
+  const r2 = await B.processBatch(d, req([row(6), row(7)]));
+  assert.deepEqual(r2.results.map((x) => x.status), ["held", "held"]);
+  assert.equal([...db.store.keys()].filter((k) => k.startsWith("listings/")).length, 5);
+});
+
+test("4 of the first 5 flagged -> not held", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
+  let i = 0;
+  const {d, held} = deps(db, {scan: async () => (++i !== 3)});
+  const r = await B.processBatch(d, req([1, 2, 3, 4, 5, 6].map((k) => row(k))));
+  assert.equal(r.status, "open");
+  assert.equal(held.length, 0);
+  assert.equal(r.results.filter((x) => x.status === "created").length, 6);
+});
+
+test("daily cap: 25 for standard sellers, the rest fail with a reset time; 200 for approved sellers", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}, "users/u1/rateLimits/bulkListingCreate":
+    {count: 24, cap: 25, resetAt: TS.fromMillis(1e12 + 3600e3)}});
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1), row(2)]));
+  assert.deepEqual(r.results.map((x) => x.status), ["created", "failed"]);
+  assert.equal(r.results[1].errors[0].code, "daily-limit");
+  const db2 = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, integrationsApproved: true}, "users/u1/rateLimits/bulkListingCreate":
+    {count: 24, cap: 200, resetAt: TS.fromMillis(1e12 + 3600e3)}});
+  const r2 = await B.processBatch(deps(db2).d, req([row(1), row(2)]));
+  assert.deepEqual(r2.results.map((x) => x.status), ["created", "created"]);
+});
+
+test("upload limits: 200 rows max, 10 per batch, someone else's upload id refused", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}, "bulkUploads/upload_abcdefghijkl": {sellerId: "u2", status: "open"}});
+  const {d} = deps(db);
+  await assert.rejects(B.processBatch(d, req([row(1)], {rowsTotal: 201, uploadId: "upload_other_123456"})), /Up to 200 rows/);
+  await assert.rejects(B.processBatch(d, req(Array.from({length: 11}, (_, i) => row(i + 1)), {uploadId: "upload_other_123456"})), /at most 10/);
+  await assert.rejects(B.processBatch(d, req([row(1)])), /another account/);
+});
+
+test("photo files: listing waits for the browser upload; only the seller's own folder URLs attach; sweep takes down orphans", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1, {price: "450"}), row(2)].map((x) => ({...x, photoUrls: [], photoFiles: 4}))));
+  const [a, b] = r.results;
+  assert.equal(a.awaitingFiles, 4);
+  const good = [0, 1, 2, 3].map((i) => PHOTO("u1", a.listingId, i));
+  const f = await B.finishPhotos({db, FieldValue: FV}, {uid: "u1", uploadId: "upload_abcdefghijkl",
+    items: [{listingId: a.listingId, urls: [...good, PHOTO("u2", a.listingId, 9), "https://evil.example/x.jpg"]}]});
+  assert.deepEqual(f.results[0], {listingId: a.listingId, ok: true, photos: 4});
+  assert.equal(db.store.get("listings/" + a.listingId).photos.length, 4);
+  // Row 2 never finishes: the sweep takes it down instead of leaving it live with no photo.
+  const s = await B.sweepPendingPhotos({db, FieldValue: FV}, {olderThanMs: 45 * 60e3, nowMs: 1e12 + 3600e3});
+  assert.deepEqual(s, {swept: 1, takenDown: 1});
+  assert.equal(db.store.get("listings/" + b.listingId).status, "hidden");
+  assert.equal(db.store.get("listings/" + b.listingId).hiddenReason, "photos_missing");
+});
+
+test("unverified email, banned, or no Seller Terms -> whole request refused", async () => {
+  const db = fakeDb({"users/u1": {}});
+  await assert.rejects(B.processBatch(deps(db).d, req([row(1)])), /Seller Terms/);
+  // r428: Seller Terms without the 18+ confirmation is refused too.
+  const db2 = fakeDb({"users/u1": {sellerVerified: true}});
+  await assert.rejects(B.processBatch(deps(db2).d, req([row(1)])), /confirm in TeeBox|18 or older/i);
+});
+
+test("dry run validates with the server's own messages and creates nothing", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
+  const r = await B.processBatch(deps(db).d, req([row(1), row(2, {condition: "mint"})], {dryRun: true}));
+  assert.equal(r.dryRun, true);
+  assert.equal(r.cap, 25);
+  assert.deepEqual(r.results.map((x) => x.status), ["ok", "invalid"]);
+  assert.match(r.results[1].errors[0].message, /Condition must be one of/);
+  assert.equal([...db.store.keys()].filter((k) => !k.startsWith("users/")).length, 0);
+});

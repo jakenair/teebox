@@ -1,0 +1,129 @@
+"use strict";
+// CSV bulk upload callables. Seller Integrations Phase 1, 2026-11-17.
+// Logic lives in lib/bulkUploadCore.js; this file is the Firebase wiring.
+//
+//   bulkCreateListings   (callable) create up to 10 rows per call
+//   finishBulkListings   (callable) attach browser-uploaded photo files
+//   reviewBulkUpload     (callable, admin) approve / decline a held upload
+//   bulkPhotoSweep       (every 30 min) take down rows whose photos never came
+//
+// NO payments, payouts, refunds, transfers or Stripe anywhere in here
+// (founder hard rule; test/unit/noMoneyIntegrations.test.js enforces it).
+
+const {onCall, HttpsError} = require("firebase-functions/v2/https");
+const {onSchedule} = require("firebase-functions/v2/scheduler");
+const {logger} = require("firebase-functions");
+const admin = require("firebase-admin");
+const core = require("./lib/bulkUploadCore");
+const {ListingCreateError} = require("./lib/listingCreate");
+const {fetchPhoto, storeListingPhoto} = require("./lib/photoFetch");
+const {adminGate} = require("./lib/adminGate");
+const {opsAlert, OPS_ALERT_WEBHOOK} = require("./opsAlert");
+const {RESEND_API_KEY} = require("./lib/email");
+
+const REGION = "us-central1";
+
+function toHttps(e) {
+  if (e instanceof HttpsError) return e;
+  if (e instanceof core.BulkError || e instanceof ListingCreateError) return new HttpsError(e.code, e.message);
+  logger.error("bulk upload: unexpected error", e);
+  return new HttpsError("internal", "Something went wrong. Please try again.");
+}
+
+async function scanListingText(fields, uid) {
+  const {scanFields, shouldHoldListing} = require("./moderation/contentFilter");
+  const result = await scanFields(fields, "listing", uid, null);
+  return shouldHoldListing(result).hold === true;
+}
+
+exports.bulkCreateListings = onCall(
+    {region: REGION, memory: "512MiB", timeoutSeconds: 120, concurrency: 20, maxInstances: 20,
+      secrets: [OPS_ALERT_WEBHOOK]},
+    async (req) => {
+      if (!req.auth) throw new HttpsError("unauthenticated", "Sign in to upload listings.");
+      const uid = req.auth.uid;
+      const d = req.data || {};
+      const db = admin.firestore();
+      const bucket = admin.storage().bucket("teebox-market.firebasestorage.app");
+      try {
+        return await core.processBatch({
+          db, auth: admin.auth(),
+          FieldValue: admin.firestore.FieldValue, Timestamp: admin.firestore.Timestamp,
+          scan: (fields) => scanListingText(fields, uid),
+          importPhoto: async ({url, listingId, index}) => {
+            const p = await fetchPhoto(url);
+            return storeListingPhoto({bucket, uid, listingId, index, ...p});
+          },
+          onHeld: async ({uploadId}) => {
+            await opsAlert("warn", `Bulk upload ${uploadId} HELD for review: the first 5 rows were all flagged ` +
+              "by the content filter. No more rows will be created until you approve or decline it " +
+              "(reviewBulkUpload).", {uploadId, sellerId: uid});
+          },
+        }, {uid, uploadId: d.uploadId, rowsTotal: d.rowsTotal, fileName: d.fileName,
+          aiAssist: d.aiAssist === true, rows: d.rows, dryRun: d.dryRun === true});
+      } catch (e) {
+        throw toHttps(e);
+      }
+    },
+);
+
+exports.finishBulkListings = onCall(
+    {region: REGION, memory: "256MiB", timeoutSeconds: 60, concurrency: 40, maxInstances: 20},
+    async (req) => {
+      if (!req.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+      const d = req.data || {};
+      try {
+        return await core.finishPhotos({db: admin.firestore(), FieldValue: admin.firestore.FieldValue},
+            {uid: req.auth.uid, uploadId: String(d.uploadId || ""), items: d.items});
+      } catch (e) {
+        throw toHttps(e);
+      }
+    },
+);
+
+exports.reviewBulkUpload = onCall(
+    {region: REGION, memory: "256MiB", timeoutSeconds: 30, secrets: [RESEND_API_KEY]},
+    async (req) => {
+      adminGate(req);
+      const {uploadId, decision} = req.data || {};
+      if (!["approve", "decline"].includes(decision)) throw new HttpsError("invalid-argument", "decision must be approve or decline");
+      const db = admin.firestore();
+      const ref = db.doc(`bulkUploads/${String(uploadId || "")}`);
+      const snap = await ref.get();
+      if (!snap.exists) throw new HttpsError("not-found", "No such upload.");
+      const u = snap.data() || {};
+      if (u.status !== "held") throw new HttpsError("failed-precondition", `Upload is ${u.status}, not held.`);
+      const status = decision === "approve" ? "approved" : "rejected";
+      await ref.update({status, reviewedBy: req.auth.token.email || req.auth.uid,
+        reviewedAt: admin.firestore.FieldValue.serverTimestamp()});
+      try {
+        const {resolveUserEmail} = require("./lib/emailRecipient");
+        const {email: to} = await resolveUserEmail(u.sellerId, null, (x) => admin.auth().getUser(x));
+        if (to) {
+          const {sendEmail} = require("./lib/email");
+          const approved = status === "approved";
+          await sendEmail({to, uid: u.sellerId, category: "transactional", template: "BulkUploadReviewed",
+            subject: approved ? "Your TeeBox bulk upload is approved" : "Your TeeBox bulk upload was not approved",
+            text: approved ?
+              "Thanks for waiting. We reviewed your bulk upload and it's approved. Open Bulk upload on teeboxmarket.com " +
+              "and upload the same file again: rows already listed are skipped, and the rest will be created.\n\n" +
+              "Questions? Reply to this email." :
+              "We reviewed your bulk upload and couldn't approve it, because several listings didn't meet our listing rules. " +
+              "Listings already created are being reviewed one by one. Reply to this email if you have questions.",
+            idempotencyKey: `bulk_review_${uploadId}_${status}`});
+        }
+      } catch (e) {
+        logger.warn("reviewBulkUpload: seller email failed", {uploadId, error: String(e && e.message || e)});
+      }
+      return {ok: true, status};
+    },
+);
+
+exports.bulkPhotoSweep = onSchedule(
+    {schedule: "every 30 minutes", region: REGION, memory: "256MiB", timeoutSeconds: 120},
+    async () => {
+      const r = await core.sweepPendingPhotos({db: admin.firestore(), FieldValue: admin.firestore.FieldValue},
+          {olderThanMs: 45 * 60 * 1000});
+      if (r.swept) logger.info("bulkPhotoSweep", r);
+    },
+);
