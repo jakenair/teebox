@@ -72,8 +72,8 @@
     "sha": "59ad7e8b71c017f3f51140790f1d4b6fea8e185d"
   },
   "countListingCreate": {
-    "sha": "04db6fe3a81b5c7e746b40249025c5b21a2d1c0f",
-    "at": "2026-11-24",
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-03",
     "region": "us-central1"
   },
   "createApiConnection": {
@@ -92,8 +92,8 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "8ea2f7847c97ad3c601474f3bfd3f0b4b7344719",
-    "at": "2026-11-24",
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-03",
     "region": "us-central1"
   },
   "createShippingLabel": {
@@ -162,9 +162,9 @@
     "note": "created with raw gcloud, deletelisting-00001-kov"
   },
   "deleteUserAccount": {
-    "at": "2026-05-15",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-03",
+    "region": "us-central1"
   },
   "dismissMarketingBanner": {
     "at": "2026-09-29",
@@ -255,8 +255,8 @@
     "region": "us-central1"
   },
   "getStripeAccountStatus": {
-    "sha": "04db6fe3a81b5c7e746b40249025c5b21a2d1c0f",
-    "at": "2026-11-24",
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-03",
     "region": "us-central1"
   },
   "handleUnsubscribe": {
@@ -265,10 +265,9 @@
     "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
   },
   "hideUnonboardedListings": {
-    "deployedAt": "2026-10-19T21:54:00Z",
-    "region": "us-central1",
-    "revision": "hideunonboardedlistings-00001-jos",
-    "sha": "6b5e30d217c14eb337fcd6abbf0ed43cbfd590ca"
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-02",
+    "region": "us-central1"
   },
   "incrementListingMessage": {
     "at": "2026-07-31",
@@ -370,9 +369,9 @@
     "sha": null
   },
   "notifyOnOfferUpdated": {
-    "at": "2026-05-29",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-02",
+    "region": "us-central1"
   },
   "notifyOnSavedSearchMatch": {
     "sha": "e9e470c3f62eda298bb22de06a3d6cf5812c06bc",
@@ -389,10 +388,9 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "notifySellerInterest": {
-    "deployedAt": "2026-10-19T21:54:00Z",
-    "region": "us-central1",
-    "revision": "notifysellerinterest-00001-meq",
-    "sha": "6b5e30d217c14eb337fcd6abbf0ed43cbfd590ca"
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-03",
+    "region": "us-central1"
   },
   "onBingoWinAggregate": {
     "at": "2026-10-05",
@@ -405,8 +403,8 @@
     "region": "us-central1"
   },
   "onListingLive": {
-    "sha": "04db6fe3a81b5c7e746b40249025c5b21a2d1c0f",
-    "at": "2026-11-24",
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-02",
     "region": "us-central1"
   },
   "onListingPriceUpdate": {
@@ -480,8 +478,8 @@
     "sha": "abdeaf622eae4f5b34602997bc61d87b48a124fd"
   },
   "payoutSetupReminders": {
-    "sha": "43433ec05a219dc2cb942764aef513a9b127940d",
-    "at": "2026-11-19",
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-02",
     "region": "us-central1"
   },
   "photoGapAuditMonthly": {
@@ -551,9 +549,9 @@
     "sha": null
   },
   "pushOnOfferUpdated": {
-    "at": "2026-05-15",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-02",
+    "region": "us-central1"
   },
   "pushOnOrderCreated": {
     "at": "2026-09-28",
@@ -685,8 +683,8 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "sellerApi": {
-    "sha": "0a8a1a6a5323979b7b0066d41bfb09dd1e647c64",
-    "at": "2026-11-24",
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-03",
     "region": "us-central1"
   },
   "sendBrandedPasswordReset": {
@@ -768,8 +766,8 @@
     "region": "us-central1"
   },
   "stripeWebhook": {
-    "sha": "8ea2f7847c97ad3c601474f3bfd3f0b4b7344719",
-    "at": "2026-11-24",
+    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "at": "2026-12-03",
     "region": "us-central1"
   },
   "suggestListingPrice": {
