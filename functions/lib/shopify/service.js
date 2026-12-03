@@ -16,7 +16,7 @@ const config = require("./config");
 const oauth = require("./oauth");
 const webhooks = require("./webhooks");
 const docs = require("./docs");
-const {checkConsent} = require("./consent");
+const {checkConsent, CONSENT} = require("./consent");
 const {sealedTokenFields} = require("./tokenRefresh");
 const {postTokenRequest, adminGraphql, SHOP_INFO_QUERY, parseShopInfo} = require("./adminClient");
 const {isSuspended} = require("../sellerApiKeys");
@@ -215,9 +215,12 @@ async function claimConnection(deps, {uid, authTime, data}) {
  * The seller disconnects. While the test-store switch is in force, only a
  * listed shop and a listed account (owner rule: every endpoint refuses the
  * rest). To cut off a shop that is no longer listed, use the registry script.
- * Phase 1 deletes the tokens and records the revoke. Not yet: deleting
- * webhook subscriptions (none are created before phase 3) and the
- * keep-or-take-down choice for synced listings (none exist before phase 2).
+ * Deletes the tokens and records the revoke. `data.listings` is the seller's
+ * choice for listings made from Shopify: "end" takes them off sale (the
+ * reconcile job does it, never while a buyer is checking out; no payment code),
+ * "keep" leaves them on TeeBox, no longer following Shopify. Not done:
+ * removing webhook subscriptions at Shopify (the tokens are gone, so Shopify's
+ * deliveries are refused as not connected) and uninstalling the app there.
  */
 async function disconnect(deps, {uid, data}) {
   if (!config.syncEnabled(deps.flags)) throw notAvailableError();
@@ -225,18 +228,21 @@ async function disconnect(deps, {uid, data}) {
   const cfg = await requireAllowed(deps, uid);
   const shop = oauth.normalizeShop((data || {}).shopDomain);
   if (!shop) throw new ShopifyError("not_found", "No such connection.", 404);
+  const listings = (data || {}).listings === "end" ? "end" : "keep";
   if (!config.shopAllowed(shop, cfg, deps.flags)) throw notAvailableError();
   const connRef = deps.db.doc(`shopifyConnections/${shop}`);
   return deps.db.runTransaction(async (tx) => {
     const snap = await tx.get(connRef);
     const c = snap.exists ? snap.data() : null;
     if (!c || c.uid !== uid) throw new ShopifyError("not_found", "No such connection.", 404);
-    if (c.status === "disconnected") return {shopDomain: shop, status: "disconnected"};
+    if (c.status === "disconnected") return {shopDomain: shop, status: "disconnected", already: true};
     tx.delete(deps.db.doc(`shopifySecrets/${shop}`));
-    tx.update(connRef, {status: "disconnected", disconnectedAt: deps.serverNow(), updatedAt: deps.serverNow()});
+    tx.update(connRef, {status: "disconnected", disconnectedAt: deps.serverNow(), updatedAt: deps.serverNow(),
+      listingsOnDisconnect: listings, listingsPendingOffSale: listings === "end"});
     tx.set(deps.db.collection("apiConsents").doc(), {event: "revoked", uid, partnerId: "shopify", partnerName: "Shopify",
       connectionId: shop, method: "connected_tools_screen", at: deps.serverNow()});
-    return {shopDomain: shop, status: "disconnected"};
+    return {shopDomain: shop, shopName: c.shopName || "", status: "disconnected", listings,
+      live: Number((c.counts && c.counts.live) || 0) + Number((c.counts && c.counts.held) || 0)};
   });
 }
 
@@ -246,8 +252,10 @@ async function getStatus(deps, {uid}) {
   const cfg = await readConfig(deps.db);
   if (!config.uidAllowed(uid, cfg, deps.flags)) return {available: false, connections: []};
   const snap = await deps.db.collection("shopifyConnections").where("uid", "==", uid).get();
-  return {available: true, connections: snap.docs.map((d) => d.data())
-      .filter((c) => config.shopAllowed(c.shopDomain, cfg, deps.flags)).map(docs.publicConnection)};
+  return {available: true, open: config.syncOpen(deps.flags),
+    consent: {version: CONSENT.version, allows: CONSENT.allows, never: CONSENT.never, notes: CONSENT.notes},
+    connections: snap.docs.map((d) => d.data())
+        .filter((c) => config.shopAllowed(c.shopDomain, cfg, deps.flags) && c.status !== "pending_claim").map(docs.publicConnection)};
 }
 
 // ---------------------------------------------------------------- webhooks

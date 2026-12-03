@@ -32,6 +32,7 @@ const {SECRET_NAME_RE} = require("./lib/shopify/docs");
 const {ShopifyError} = require("./lib/shopify/oauth");
 
 const SHOPIFY_TOKEN_KEY = defineSecret("SHOPIFY_TOKEN_KEY");
+const RESEND_API_KEY = defineSecret("RESEND_API_KEY");
 const REGION = "us-central1";
 
 // Per-app client secrets from Secret Manager (REST, through the function's own
@@ -110,17 +111,47 @@ function toHttps(e) {
 
 const CALLABLE = {region: REGION, memory: "256MiB", timeoutSeconds: 30};
 
-exports.shopifyClaimConnection = onCall(CALLABLE, async (req) => {
+/**
+ * Seller emails (same sender as the seller API's ToolConnected). Never throws:
+ * a failed email never undoes a connect or disconnect. Sends nothing in an
+ * emulator without RESEND_API_KEY (lib/email logs instead).
+ */
+async function emailOwner(uid, template, ctx, idempotencyKey) {
   try {
-    return await service.claimConnection(deps(), {uid: req.auth && req.auth.uid,
+    const {resolveUserEmail} = require("./lib/emailRecipient");
+    const {email} = await resolveUserEmail(uid, null, (u) => admin.auth().getUser(u));
+    if (!email) return false;
+    const Tpl = require(`./emails-build/transactional/${template}`);
+    await require("./lib/email").sendEmail({to: email, uid, subject: Tpl.subject(ctx), react: Tpl(ctx),
+      category: "transactional", template, idempotencyKey});
+    return true;
+  } catch (e) {
+    logger.error("shopify: email failed", {template, error: String(e && e.code || e && e.message || "unexpected").slice(0, 120)});
+    return false;
+  }
+}
+
+exports.shopifyClaimConnection = onCall({...CALLABLE, secrets: [RESEND_API_KEY]}, async (req) => {
+  let r;
+  try {
+    r = await service.claimConnection(deps(), {uid: req.auth && req.auth.uid,
       authTime: req.auth && req.auth.token && req.auth.token.auth_time, data: req.data});
   } catch (e) { throw toHttps(e); }
+  await emailOwner(req.auth.uid, "ShopifyConnected", {shopName: r.shopName, shopDomain: r.shopDomain},
+      `shopify-connected-${r.shopDomain}-${Date.now()}`);
+  return r;
 });
 
-exports.shopifyDisconnect = onCall(CALLABLE, async (req) => {
+exports.shopifyDisconnect = onCall({...CALLABLE, secrets: [RESEND_API_KEY]}, async (req) => {
+  let r;
   try {
-    return await service.disconnect(deps(), {uid: req.auth && req.auth.uid, data: req.data});
+    r = await service.disconnect(deps(), {uid: req.auth && req.auth.uid, data: req.data});
   } catch (e) { throw toHttps(e); }
+  if (!r.already) {
+    await emailOwner(req.auth.uid, "ShopifyDisconnected", {shopName: r.shopName, shopDomain: r.shopDomain, how: "seller",
+      listings: r.listings, live: r.live}, `shopify-disconnected-${r.shopDomain}-${Date.now()}`);
+  }
+  return {shopDomain: r.shopDomain, status: r.status, listings: r.listings || null};
 });
 
 exports.shopifyGetStatus = onCall(CALLABLE, async (req) => {
@@ -132,6 +163,7 @@ exports.shopifyGetStatus = onCall(CALLABLE, async (req) => {
 // ── Phases 2 to 4 (built 2026-12-03, NOT exported from index.js) ─────────────
 //
 //   shopifySaveReview      (callable) seller's answers for one item
+//   shopifyListItems       (callable) the review page's items (Shopify's price, stock and photos read-only)
 //   shopifySetItem         (callable) skip / unskip one item
 //   shopifyPublishItems    (callable) queue up to 25 ready items
 //   shopifyStartImport     (callable) start a product import for the seller's shop
@@ -174,6 +206,12 @@ exports.shopifySaveReview = onCall(CALLABLE, async (req) => {
     const d = req.data || {};
     return await publisher.saveReview(deps(), {uid: req.auth && req.auth.uid, itemId: d.itemId, draft: d.draft,
       applyToProductType: d.applyToProductType === true});
+  } catch (e) { throw toHttps(e); }
+});
+
+exports.shopifyListItems = onCall(CALLABLE, async (req) => {
+  try {
+    return await publisher.listItems(deps(), {uid: req.auth && req.auth.uid, shop: String((req.data && req.data.shop) || "")});
   } catch (e) { throw toHttps(e); }
 });
 
@@ -235,13 +273,20 @@ exports.shopifyEventWorker = onDocumentWritten({...WORKER, document: "shopifyEve
 });
 
 exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minutes", memory: "512MiB", timeoutSeconds: 540,
-  secrets: [SHOPIFY_TOKEN_KEY]}, async () => {
+  secrets: [SHOPIFY_TOKEN_KEY, RESEND_API_KEY]}, async () => {
   const d = workerDeps("reconcile");
   const conns = await d.db.collection("shopifyConnections").where("status", "in", ["active", "uninstalled", "disconnected"]).get();
   for (const c of conns.docs) {
     const x = c.data();
     if (x.status !== "active" && !x.listingsPendingOffSale) continue;
     try {
+      // The app was removed in Shopify: tell the seller once (the webhook itself sends no email).
+      if (x.status === "uninstalled" && x.uid && !x.uninstallEmailAtMs) {
+        await c.ref.update({uninstallEmailAtMs: Date.now()});
+        const live = Number((x.counts && x.counts.live) || 0) + Number((x.counts && x.counts.held) || 0);
+        await emailOwner(x.uid, "ShopifyDisconnected", {shopName: x.shopName || "", shopDomain: c.id, how: "uninstalled",
+          listings: "end", live}, `shopify-uninstalled-${c.id}-${x.uninstalledAt && x.uninstalledAt.toMillis ? x.uninstalledAt.toMillis() : "x"}`);
+      }
       const r = await syncCore.reconcileShop(d, c.id);
       if (x.status === "active" && !x.webhooksSubscribedAtMs && require("./lib/shopify/config").syncWebhooksOn()) {
         await shopApi.ensureSubscriptions(d, c.id);
@@ -256,8 +301,10 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
 // the listing came from Shopify sync. Reads quantitySold only.
 exports.shopifyOnListingSold = onDocumentUpdated({...WORKER, memory: "256MiB", timeoutSeconds: 60, maxInstances: 10,
   document: "listings/{listingId}"}, async (event) => {
-  const before = event.data.before.data(); const after = event.data.after.data();
-  if (!soldSync.soldIncreased(before, after)) return;
+  // Runs on EVERY listing update in prod. First check, no reads: only listings
+  // published by Shopify sync (source "shopify") whose sold count went up.
+  if (!soldSync.shouldPush(event.data && event.data.before && event.data.before.data(),
+      event.data && event.data.after && event.data.after.data())) return;
   const r = await soldSync.pushSold(workerDeps("sold-" + event.id), event.params.listingId);
   logger.info("shopifyOnListingSold", {listingId: event.params.listingId, outcome: r});
 });

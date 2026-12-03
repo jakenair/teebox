@@ -25,6 +25,14 @@ function soldIncreased(before, after) {
   return a > b;
 }
 
+/**
+ * The trigger's first check: a listing made by Shopify sync whose sold count
+ * went up. Pure, no reads; every other listing update stops here.
+ */
+function shouldPush(before, after) {
+  return !!after && after.source === "shopify" && soldIncreased(before, after);
+}
+
 async function leaseItem(deps, ref, holder) {
   return deps.db.runTransaction(async (tx) => {
     const s = await tx.get(ref);
@@ -93,4 +101,4 @@ async function pushSold(deps, listingId) {
   return "retry";
 }
 
-module.exports = {soldIncreased, pushSold, MAX_STALE_RETRIES};
+module.exports = {shouldPush, soldIncreased, pushSold, MAX_STALE_RETRIES};

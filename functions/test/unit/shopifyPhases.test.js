@@ -358,3 +358,79 @@ test("item ids from webhook bodies are only numeric Shopify ids", () => {
   for (const bad of ["../x", "1/2", "", "a".repeat(5), "1".repeat(21)]) assert.equal(shopApi.gid("InventoryItem", bad), null);
   assert.equal(D.itemId(SHOP, "gid://shopify/InventoryItem/21"), IID(1));
 });
+
+// ── review list, disconnect choice, sold-hook gate, emails (2026-12-03 pm) ──
+
+test("the sold hook's first check needs no read: only source 'shopify' with a higher sold count", () => {
+  assert.equal(soldSync.shouldPush({quantitySold: 0}, {quantitySold: 1, source: "shopify"}), true);
+  for (const [b, a] of [[{quantitySold: 0}, {quantitySold: 1}], [{quantitySold: 0}, {quantitySold: 1, source: "api"}],
+    [{quantitySold: 1}, {quantitySold: 1, source: "shopify"}], [{}, null], [null, {source: "shopify", quantitySold: 1, status: "active"}]]) {
+    assert.equal(soldSync.shouldPush(b, a), b === null ? true : false);
+  }
+  // The wiring calls shouldPush before anything else (no db, no deps).
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "shopifySync.js"), "utf8");
+  const body = src.slice(src.indexOf("exports.shopifyOnListingSold"));
+  assert.ok(body.indexOf("shouldPush") < body.indexOf("workerDeps"), "gate first");
+  assert.ok(!/admin\.firestore|\.get\(/.test(body.slice(0, body.indexOf("return;"))), "no reads before the gate");
+});
+
+test("review list: the seller's items only, Shopify fields read-only, no condition suggested, readable while paused", async () => {
+  const w = world({products: [product(1), product(2, {variants: {nodes: [variant(2, {price: "2.00"})]}})]});
+  await importAll(w);
+  const r = await publisher.listItems(w.deps, {uid: "u1", shop: SHOP});
+  assert.equal(r.items.length, 2);
+  const a = r.items.find((i) => i.itemId === IID(1));
+  assert.equal(a.price, "249.99"); assert.equal(a.quantity, 3); assert.equal(a.photos.length, 1);
+  assert.equal(a.suggested.category, "driver"); assert.equal("condition" in a.suggested, false);
+  assert.equal(r.items.find((i) => i.itemId === IID(2)).blocked.reason, "under_floor");
+  await assert.rejects(publisher.listItems(w.deps, {uid: "u2", shop: SHOP}), /isn't available/);
+  w.f.store.set("config/shopifySync", {...w.f.store.get("config/shopifySync"), paused: true});
+  assert.equal((await publisher.listItems(w.deps, {uid: "u1", shop: SHOP})).paused, true);
+});
+
+test("disconnect: 'end' takes the Shopify listings off sale through reconcile; 'keep' leaves them", async () => {
+  for (const choice of ["end", "keep"]) {
+    const w = world();
+    const listingId = await publishLive(w);
+    await importer.recount(w.deps, SHOP);
+    const r = await S.disconnect({...w.deps, flags: {enabled: true}}, {uid: "u1", data: {shopDomain: SHOP, listings: choice}});
+    assert.equal(r.listings, choice); assert.equal(r.live, 1);
+    assert.equal(w.f.store.get(`shopifySecrets/${SHOP}`), undefined, "tokens deleted");
+    await syncCore.reconcileShop(w.deps, SHOP);
+    assert.equal(w.f.store.get("listings/" + listingId).status, choice === "end" ? "removed" : "active");
+    assert.equal((await S.disconnect({...w.deps, flags: {enabled: true}}, {uid: "u1", data: {shopDomain: SHOP}})).already, true);
+  }
+});
+
+test("status for the card carries the consent text and hides a pending connection", async () => {
+  const w = world({conn: {status: "pending_claim"}});
+  const st = await S.getStatus({...w.deps, flags: {enabled: true, open: false}}, {uid: "u1"});
+  assert.equal(st.available, true); assert.equal(st.open, false);
+  assert.ok(st.consent.allows.length && st.consent.never.length && st.consent.version);
+  assert.deepEqual(st.connections, []);
+});
+
+const fs = require("node:fs");
+const path = require("node:path");
+const FN = path.join(__dirname, "..", "..");
+const built = (n) => path.join(FN, "emails-build", "transactional", n + ".js");
+const haveBuild = ["ShopifyConnected", "ShopifyDisconnected"].every((n) => fs.existsSync(built(n)) &&
+  fs.statSync(built(n)).mtimeMs >= fs.statSync(path.join(FN, "emails", "transactional", n + ".jsx")).mtimeMs);
+
+test("emails: connected and disconnected say what happens, plainly, no claims or emoji", {skip: !haveBuild && "run `npm run build:emails` first"}, async () => {
+  const {render} = require("@react-email/render");
+  const text = async (n, ctx) => (await render(require(built(n))(ctx))).replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ")
+      .replace(/&#x27;|&#39;|’/g, "'").replace(/\s+/g, " ");
+  const c = await text("ShopifyConnected", {shopName: "Fairway Finds", shopDomain: SHOP});
+  assert.match(c, /Fairway Finds/); assert.match(c, /Nothing is listed until you review/); assert.match(c, /can't see your Shopify orders/);
+  assert.equal(require(built("ShopifyConnected")).subject({}), "Shopify was connected to your TeeBox account");
+  const end = await text("ShopifyDisconnected", {shopName: "Fairway Finds", listings: "end", live: 3});
+  assert.match(end, /Your 3 listings made from Shopify will come off TeeBox/);
+  const keep = await text("ShopifyDisconnected", {shopName: "Fairway Finds", listings: "keep", live: 1});
+  assert.match(keep, /Your 1 listing made from Shopify stays on TeeBox, but no longer follows Shopify/);
+  assert.match(await text("ShopifyDisconnected", {how: "uninstalled", listings: "end", live: 0}), /app was removed[\s\S]*No TeeBox listings were made/);
+  for (const n of ["ShopifyConnected", "ShopifyDisconnected"]) {
+    const src = fs.readFileSync(path.join(FN, "emails", "transactional", n + ".jsx"), "utf8");
+    assert.doesNotMatch(src, /verified|authentic|refund|held until|[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/iu, n);
+  }
+});

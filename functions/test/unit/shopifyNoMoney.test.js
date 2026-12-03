@@ -62,7 +62,7 @@ test("functions/index.js exports ONLY the phase-1 sign-in and webhook functions"
 test("index.js loads with the Shopify exports and nothing else from shopifySync", () => {
   const m = require(path.join(FN, "shopifySync.js"));
   assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyEventWorker",
-    "shopifyGetStatus", "shopifyImportWorker", "shopifyOnListingSold", "shopifyPublishItems", "shopifyPublishWorker", "shopifyReconcile",
+    "shopifyGetStatus", "shopifyImportWorker", "shopifyListItems", "shopifyOnListingSold", "shopifyPublishItems", "shopifyPublishWorker", "shopifyReconcile",
     "shopifySaveReview", "shopifySetItem", "shopifyStartImport", "shopifyWebhook"]);
   const index = require(path.join(FN, "index.js"));
   for (const k of Object.keys(m)) assert.equal(typeof index[k], ["shopifyAuth", "shopifyWebhook"].includes(k) ? "function" : "undefined", k);

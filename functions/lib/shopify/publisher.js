@@ -12,7 +12,7 @@ const config = require("./config");
 const docs = require("./docs");
 const {ShopifyError} = require("./oauth");
 const {toListingInput} = require("./mapping");
-const {reviewState, AUTO_STATES} = require("./importer");
+const {reviewState, AUTO_STATES, connectionUsable} = require("./importer");
 const schema = require("../listingSchema");
 const lc = require("../listingCreate");
 const cwp = require("../listingCreateWithPhotos");
@@ -191,4 +191,45 @@ async function publishOne(deps, itemId) {
   }
 }
 
-module.exports = {DRAFT_FIELDS, MAX_PUBLISH_PER_CALL, SOURCE, cleanDraft, saveReview, setItem, queuePublish, publishOne, ownItem};
+const {REASONS} = require("./mapping");
+const PAGE_ITEMS = 200;
+
+/**
+ * One item as the review page shows it. Shopify's price, quantity and photos
+ * are read-only; condition is never suggested.
+ */
+function reviewView(id, it) {
+  const snap = it.snapshot || {};
+  const sug = it.suggested || {};
+  return {
+    itemId: id, state: it.state, listingId: it.listingId || null,
+    title: (it.mapped && it.mapped.title) || snap.productTitle || "", variantTitle: snap.variantTitle || "", sku: snap.sku || "",
+    brand: (it.mapped && it.mapped.brand) || "", price: snap.price || null,
+    quantity: (it.mapped && it.mapped.quantity) || 0, photos: (snap.imageUrls || []).slice(0, 10),
+    productType: snap.productType || "",
+    suggested: {category: sug.category || null, categoryFrom: sug.categoryFrom || null, specs: sug.specs || {}},
+    draft: it.draft || {}, errors: ((it.validation && it.validation.errors) || []).slice(0, 30),
+    blocked: it.blockedReason ? {reason: it.blockedReason, message: (REASONS[it.blockedReason] || {}).message || "",
+      fix: (REASONS[it.blockedReason] || {}).fix || ""} : null,
+    lastError: it.state === "error" ? it.lastError || null : null,
+    backInStock: it.backInStock === true, endedBySeller: it.listingRemovedBySeller === true,
+  };
+}
+
+/** The seller's imported items for one shop (the review page). */
+async function listItems(deps, {uid, shop}) {
+  const ctx = await ctxFor(deps, shop);
+  if (!ctx.connection || ctx.connection.uid !== uid || !connectionUsable(ctx, deps.flags)) { // reading is fine while paused
+    throw refuse("not_available", "Shopify sync isn't available for this shop right now.", 404);
+  }
+  const q = await deps.db.collection("shopifyItems").where("shopDomain", "==", shop).get();
+  const items = q.docs.filter((d) => d.data().uid === uid).slice(0, PAGE_ITEMS).map((d) => reviewView(d.id, d.data()));
+  const order = {needs_info: 0, ready: 1, error: 2, publishing: 3, blocked: 4, live: 5, held: 6, ended: 7, skipped: 8};
+  items.sort((a, b) => (order[a.state] - order[b.state]) || a.title.localeCompare(b.title));
+  const imp = await deps.db.collection("shopifyImports").where("shopDomain", "==", shop).get();
+  const last = imp.docs.map((d) => d.data()).sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0))[0] || null;
+  return {shopDomain: shop, shopName: ctx.connection.shopName || "", paused: config.readSyncConfig(ctx.cfg).paused, items, truncated: q.docs.length > PAGE_ITEMS,
+    importStatus: last ? {status: last.status, items: last.items || 0, startedAtMs: last.startedAtMs || null} : null};
+}
+
+module.exports = {listItems, reviewView, DRAFT_FIELDS, MAX_PUBLISH_PER_CALL, SOURCE, cleanDraft, saveReview, setItem, queuePublish, publishOne, ownItem};
