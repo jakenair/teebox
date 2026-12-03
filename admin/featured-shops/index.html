@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Featured Shops · TeeBox</title>
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.firebasestorage.app https://firebasestorage.googleapis.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://*.firebasestorage.app; frame-src https://teebox-market.firebaseapp.com https://apis.google.com; object-src 'none'; base-uri 'self'">
+<style>
+  :root { --green-900: #0b1a0e; --green-700: #1f4827; --gold-500: #c5a253; --cream: #faf8f3; --ink: #1d2420; --muted: #5d665f; --line: #e3e0d6; --bad: #a3321f; --bad-bg: #fbecea; --ok: #2d6a3a; --ok-bg: #e9f3eb; --warn: #7a5712; --warn-bg: #fdf4e1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--cream); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 16px; line-height: 1.5; }
+  header { background: var(--green-900); padding: 18px 16px; }
+  header .in, main { max-width: 860px; margin: 0 auto; }
+  header .in { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  header .logo { font-family: Georgia, "Times New Roman", serif; font-size: 1.6rem; font-weight: 900; color: #fff; text-decoration: none; letter-spacing: -0.5px; }
+  header .logo span { color: var(--gold-500); }
+  header .back { color: rgba(255,255,255,.85); font-size: .9rem; font-weight: 600; text-decoration: none; }
+  main { padding: 28px 16px 64px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 1.9rem; margin: 0 0 6px; letter-spacing: -0.5px; }
+  .lede { color: var(--muted); margin: 0 0 20px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+  .card h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: .9rem; margin: 4px 0; overflow-wrap: anywhere; }
+  .state { display: inline-block; font-size: .8rem; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+  .state.on { background: var(--ok-bg); color: var(--ok); }
+  .shop { display: flex; gap: 16px; align-items: flex-start; }
+  .shop .body { flex: 1; min-width: 0; }
+  .logo-box { flex: none; width: 152px; height: 104px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fff; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: .8rem; text-align: center; }
+  .logo-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  label { display: block; font-size: .9rem; font-weight: 600; margin: 10px 0 4px; }
+  label.check { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 6px 0 0; }
+  input[type="text"] { width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+  input[type="file"] { font: inherit; max-width: 100%; }
+  input[type="checkbox"] { width: 20px; height: 20px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+  .row.tight { margin-top: 0; flex-wrap: nowrap; }
+  .row.tight input { flex: 1; min-width: 0; }
+  button, .btn { min-height: 44px; padding: 0 20px; border-radius: 50px; border: 1px solid var(--green-700); background: var(--green-700); color: #fff; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  .ghost { background: #fff; color: var(--green-700); }
+  .danger { background: #fff; color: var(--bad); border-color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--gold-500); outline-offset: 2px; }
+  .note { padding: 12px 14px; border-radius: 10px; margin: 0 0 16px; background: var(--ok-bg); color: var(--ok); }
+  .note.bad { background: var(--bad-bg); color: var(--bad); }
+  .note:empty { display: none; }
+  [hidden] { display: none !important; }
+  @media (max-width: 560px) { .shop { flex-direction: column; } }
+</style>
+</head>
+<body>
+<header><div class="in"><a class="logo" href="/">Tee<span>Box</span></a><a class="back" href="/">Back to TeeBox</a></div></header>
+<main>
+  <h1>Featured Shops</h1>
+  <p class="lede" id="lede" hidden>The logo row at the bottom of the home page. Only shops that are turned on are shown, in this order. A shop is added only after it has agreed to be featured.</p>
+  <p class="note" id="note" role="status" aria-live="polite"></p>
+  <div id="gate"></div>
+  <div id="admin" hidden>
+    <section class="card" aria-labelledby="addTitle">
+      <h2 id="addTitle">Add a shop</h2>
+      <label for="addId">Seller id</label>
+      <div class="row tight">
+        <input type="text" id="addId" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="button" class="ghost" id="addLookup">Look up</button>
+      </div>
+      <p class="meta" id="addSeller" aria-live="polite"></p>
+      <div id="addMore" hidden>
+        <label for="addName">Display name</label>
+        <input type="text" id="addName" maxlength="60" autocomplete="off">
+        <label for="addLogo">Logo (PNG, JPEG or WebP, up to 1 MB)</label>
+        <div class="shop">
+          <div class="logo-box" id="addPreview">No logo yet</div>
+          <div class="body">
+            <input type="file" id="addLogo" accept="image/png,image/jpeg,image/webp">
+            <label class="check" for="addActive"><input type="checkbox" id="addActive"> Show on the home page now</label>
+          </div>
+        </div>
+        <div class="row"><button type="button" id="addSave">Add shop</button></div>
+      </div>
+    </section>
+    <div id="list"></div>
+  </div>
+</main>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js';
+import { initializeAuth, browserLocalPersistence, browserPopupRedirectResolver, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js';
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js';
+import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js';
+const app = initializeApp({
+    apiKey: "AIzaSyAQ7vikZutCQfAaXybQnJcfgnlqpXxHTr4",
+    authDomain: "teebox-market.firebaseapp.com",
+    projectId: "teebox-market",
+    storageBucket: "teebox-market.firebasestorage.app",
+    messagingSenderId: "982122063122",
+    appId: "1:982122063122:web:416617dcacf912c907bfcb"
+  });
+// Same store as the main site. getAuth() would move the session to another
+// one and sign the person out of TeeBox.
+const auth = initializeAuth(app, { persistence: browserLocalPersistence, popupRedirectResolver: browserPopupRedirectResolver });
+const db = getFirestore(app);
+const storage = getStorage(app);
+const MAX_BYTES = 1024 * 1024, TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+const $ = (id) => document.getElementById(id);
+const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => k && n.append(k)); return n; };
+const note = (text, bad) => { $('note').textContent = text || ''; $('note').className = bad ? 'note bad' : 'note'; };
+const stamp = () => ({ updatedAt: serverTimestamp(), updatedBy: auth.currentUser.uid });
+const shopRef = (id) => doc(db, 'featuredShops', id);
+let shops = [], found = null, busy = false;
+
+function fileProblem(f) {
+  if (!f) return 'Choose a logo file.';
+  if (!TYPES[f.type]) return 'The logo must be a PNG, JPEG or WebP image.';
+  if (f.size > MAX_BYTES) return 'The logo is ' + (f.size / 1048576).toFixed(1) + ' MB. The limit is 1 MB.';
+  return '';
+}
+function preview(box, f) {
+  if (box.dataset.url) URL.revokeObjectURL(box.dataset.url);
+  delete box.dataset.url;
+  if (!f) { box.replaceChildren('No logo yet'); return; }
+  box.dataset.url = URL.createObjectURL(f);
+  box.replaceChildren(el('img', { src: box.dataset.url, alt: 'Logo preview' }));
+}
+async function uploadLogo(sellerId, f) {
+  const r = ref(storage, 'featured-shops/' + sellerId + '_' + Date.now() + '.' + TYPES[f.type]);
+  await uploadBytes(r, f, { contentType: f.type, cacheControl: 'public, max-age=31536000' });
+  return getDownloadURL(r);
+}
+// Best effort: an old logo left behind is harmless.
+const dropLogo = (url) => deleteObject(ref(storage, url)).catch(() => {});
+async function sellerName(id) {
+  const snap = await getDoc(doc(db, 'profiles', id));
+  return snap.exists() ? (String(snap.data().displayName || '').trim() || 'no name on file') : null;
+}
+// One step at a time; the list is re-read after every change.
+async function run(what, fn) {
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll('#admin button').forEach((b) => { b.disabled = true; });
+  try { const msg = await fn(); await load(); note(msg || what + '.'); }
+  catch (e) { await load().catch(() => {}); note(what + ' did not work: ' + (e.code || e.message || 'unknown error'), true); }
+  finally { busy = false; $('addLookup').disabled = $('addSave').disabled = false; }
+}
+
+function resetAdd() {
+  found = null;
+  $('addId').value = $('addName').value = $('addLogo').value = '';
+  $('addActive').checked = false;
+  $('addSeller').textContent = '';
+  $('addMore').hidden = true;
+  preview($('addPreview'), null);
+}
+$('addId').oninput = () => { found = null; $('addMore').hidden = true; $('addSeller').textContent = ''; };
+$('addLookup').onclick = async () => {
+  const id = $('addId').value.trim();
+  found = null; $('addMore').hidden = true;
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) { $('addSeller').textContent = 'Enter the seller id: letters, numbers, dashes and underscores only.'; return; }
+  if (shops.some((s) => s.id === id)) { $('addSeller').textContent = 'This shop is already in the list below.'; return; }
+  $('addSeller').textContent = 'Looking up.';
+  try {
+    const name = await sellerName(id);
+    if (name === null) { $('addSeller').textContent = 'No seller with this id.'; return; }
+    found = id;
+    $('addSeller').replaceChildren('Seller: ' + name + ' · ',
+      el('a', { href: '/?seller=' + encodeURIComponent(id), target: '_blank', rel: 'noopener', textContent: 'Open seller page' }));
+    if (!$('addName').value && name !== 'no name on file') $('addName').value = name.slice(0, 60);
+    $('addMore').hidden = false;
+  } catch (e) { $('addSeller').textContent = 'Could not look up this seller: ' + (e.code || e.message); }
+};
+$('addLogo').onchange = () => {
+  const f = $('addLogo').files[0], bad = f ? fileProblem(f) : '';
+  if (bad) { $('addLogo').value = ''; preview($('addPreview'), null); note(bad, true); return; }
+  note(''); preview($('addPreview'), f);
+};
+$('addSave').onclick = () => {
+  const id = found, name = $('addName').value.trim(), f = $('addLogo').files[0];
+  if (!id || id !== $('addId').value.trim()) { note('Look up the seller first.', true); return; }
+  if (!name) { note('Add a display name.', true); $('addName').focus(); return; }
+  const bad = fileProblem(f);
+  if (bad) { note(bad, true); return; }
+  const active = $('addActive').checked;
+  run('Adding ' + name, async () => {
+    if ((await getDoc(shopRef(id))).exists()) throw new Error('this shop is already in the list');
+    const logoUrl = await uploadLogo(id, f);
+    const sortOrder = shops.reduce((m, s) => Math.max(m, Number(s.sortOrder) || 0), 0) + 10;
+    await setDoc(shopRef(id), { sellerId: id, displayName: name, logoUrl, sortOrder, active, ...stamp() });
+    resetAdd();
+    return 'Added ' + name + (active ? '. It is on the home page.' : '. It is hidden until you turn it on.');
+  });
+};
+
+async function move(i, by) {
+  const next = shops.slice();
+  const [s] = next.splice(i, 1);
+  next.splice(i + by, 0, s);
+  const batch = writeBatch(db);
+  next.forEach((x, n) => { if (x.sortOrder !== (n + 1) * 10) batch.update(shopRef(x.id), { sortOrder: (n + 1) * 10, ...stamp() }); });
+  await batch.commit();
+}
+function card(s, i) {
+  const name = el('input', { type: 'text', id: 'n-' + s.id, maxLength: 60, value: s.displayName || '' });
+  const file = el('input', { type: 'file', id: 'f-' + s.id, accept: 'image/png,image/jpeg,image/webp' });
+  const box = el('div', { className: 'logo-box' }, s.logoUrl ? el('img', { src: s.logoUrl, alt: (s.displayName || 'Shop') + ' logo' }) : 'No logo yet');
+  const seller = el('p', { className: 'meta', textContent: 'Seller id ' + s.id });
+  sellerName(s.id).then((n) => { seller.textContent = 'Seller: ' + (n === null ? 'no seller with this id' : n) + ' · ' + s.id; }).catch(() => {});
+  const btn = (text, cls, fn, off) => { const b = el('button', { type: 'button', className: cls || '', textContent: text, disabled: !!off }); b.onclick = fn; return b; };
+  file.onchange = () => {
+    const f = file.files[0], bad = fileProblem(f);
+    if (bad) { file.value = ''; note(bad, true); return; }
+    run('Replacing the logo for ' + s.displayName, async () => {
+      const logoUrl = await uploadLogo(s.id, f);
+      await updateDoc(shopRef(s.id), { logoUrl, ...stamp() });
+      if (s.logoUrl) await dropLogo(s.logoUrl);
+      return 'New logo saved for ' + s.displayName + '.';
+    });
+  };
+  return el('section', { className: 'card' }, el('div', { className: 'shop' }, box, el('div', { className: 'body' },
+    el('h2', { textContent: (i + 1) + '. ' + (s.displayName || 'No name') }),
+    seller,
+    el('span', { className: 'state' + (s.active === true ? ' on' : ''), textContent: s.active === true ? 'on the home page' : 'hidden' }),
+    el('label', { htmlFor: name.id, textContent: 'Display name' }),
+    el('div', { className: 'row tight' }, name, btn('Save name', 'ghost', () => {
+      const v = name.value.trim();
+      if (!v) { note('Add a display name.', true); name.focus(); return; }
+      run('Renaming', async () => { await updateDoc(shopRef(s.id), { displayName: v, ...stamp() }); return 'Saved the name ' + v + '.'; });
+    })),
+    el('label', { htmlFor: file.id, textContent: 'Replace logo (PNG, JPEG or WebP, up to 1 MB)' }), file,
+    el('div', { className: 'row' },
+      btn(s.active === true ? 'Turn off' : 'Turn on', '', () => run(s.active === true ? 'Turning off' : 'Turning on', async () => {
+        await updateDoc(shopRef(s.id), { active: s.active !== true, ...stamp() });
+        return s.displayName + (s.active === true ? ' is now hidden.' : ' is now on the home page.');
+      })),
+      btn('Move up', 'ghost', () => run('Moving', async () => { await move(i, -1); return 'Moved ' + s.displayName + ' up.'; }), i === 0),
+      btn('Move down', 'ghost', () => run('Moving', async () => { await move(i, 1); return 'Moved ' + s.displayName + ' down.'; }), i === shops.length - 1),
+      el('a', { className: 'btn ghost', href: '/?seller=' + encodeURIComponent(s.id), target: '_blank', rel: 'noopener', textContent: 'Open seller page' }),
+      btn('Remove', 'danger', () => {
+        if (!window.confirm('Remove "' + s.displayName + '" from Featured Shops? Its logo is deleted too.')) return;
+        run('Removing', async () => { await deleteDoc(shopRef(s.id)); if (s.logoUrl) await dropLogo(s.logoUrl); return 'Removed ' + s.displayName + '.'; });
+      })))));
+}
+async function load() {
+  const snap = await getDocs(collection(db, 'featuredShops'));
+  shops = snap.docs.map((d) => ({ ...d.data(), id: d.id }))
+    .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0) || String(a.displayName).localeCompare(String(b.displayName)));
+  $('list').replaceChildren(...(shops.length ? shops.map(card) : [el('p', { className: 'lede', textContent: 'No shops yet. The row stays off the home page until one is turned on.' })]));
+}
+function closed(signIn) {
+  $('admin').hidden = $('lede').hidden = true;
+  note('');
+  $('gate').replaceChildren(el('p', { className: 'lede', textContent: 'This page is not available.' }));
+  if (signIn) {
+    const b = el('button', { type: 'button', className: 'ghost', textContent: 'Sign in' });
+    b.onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => note(e.message, true));
+    $('gate').append(b);
+  }
+}
+onAuthStateChanged(auth, async (u) => {
+  if (!u) { closed(true); return; }
+  try {
+    let t = await u.getIdTokenResult();
+    if (!t.claims.admin) t = await u.getIdTokenResult(true);
+    if (t.claims.admin !== true) { closed(false); return; }
+    $('gate').replaceChildren();
+    note('Loading.');
+    await load();
+    $('admin').hidden = $('lede').hidden = false;
+    note('');
+  } catch (e) { closed(false); note(e.message || 'Could not load the list.', true); }
+});
+</script>
+</body>
+</html>
