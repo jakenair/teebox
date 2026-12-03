@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review Shopify items · TeeBox</title>
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.shopify.com https://*.firebasestorage.app https://firebasestorage.googleapis.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://us-central1-teebox-market.cloudfunctions.net https://*.run.app; frame-src https://teebox-market.firebaseapp.com https://apis.google.com; object-src 'none'; base-uri 'self'">
+<meta name="referrer" content="no-referrer">
+<style>
+  :root { --green-900: #0b1a0e; --green-700: #1f4827; --green-600: #2d5e36; --gold-500: #c5a253; --cream: #faf8f3; --ink: #1d2420; --muted: #5d665f; --line: #e3e0d6; --bad: #a3321f; --bad-bg: #fbecea; --ok: #2d6a3a; --ok-bg: #e9f3eb; --warn: #7a5712; --warn-bg: #fdf4e1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--cream); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 16px; line-height: 1.5; }
+  header { background: var(--green-900); padding: 18px 16px; }
+  header .in, main { max-width: 1080px; margin: 0 auto; }
+  header .in { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  header .logo { font-family: Georgia, "Times New Roman", serif; font-size: 1.6rem; font-weight: 900; color: #fff; text-decoration: none; letter-spacing: -0.5px; }
+  header .logo span { color: var(--gold-500); }
+  header .back { color: rgba(255,255,255,.85); font-size: .9rem; font-weight: 600; text-decoration: none; }
+  main { padding: 28px 16px 120px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 1.9rem; margin: 0 0 6px; letter-spacing: -0.5px; }
+  .lede { color: var(--muted); margin: 0 0 18px; max-width: 720px; }
+  .note { padding: 12px 14px; border-radius: 10px; margin: 0 0 16px; background: var(--ok-bg); color: var(--ok); }
+  .note.bad { background: var(--bad-bg); color: var(--bad); }
+  .note:empty { display: none; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 16px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+  .pill { font-size: .82rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #f1efe8; color: var(--ink); border: 0; font-family: inherit; cursor: pointer; min-height: 32px; }
+  .pill[aria-pressed="true"] { background: var(--green-700); color: #fff; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; display: grid; gap: 14px; grid-template-columns: 1fr; }
+  @media (min-width: 760px) { .card { grid-template-columns: 220px 1fr; } }
+  .card h2 { font-size: 1.05rem; margin: 0; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: .9rem; margin: 2px 0; overflow-wrap: anywhere; }
+  .shopify { background: #f7f5ef; border-radius: 10px; padding: 8px 10px; font-size: .88rem; color: var(--muted); margin: 8px 0; }
+  .shopify strong { color: var(--ink); }
+  .photos { display: flex; gap: 6px; overflow-x: auto; }
+  .photos img { width: 100%; max-width: 220px; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; background: #f1efe8; }
+  .photos img + img { width: 64px; height: 64px; }
+  .thumbs { display: flex; gap: 6px; margin-top: 6px; } .thumbs img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  .nophoto { aspect-ratio: 1; max-width: 220px; border-radius: 10px; background: #f1efe8; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: .85rem; text-align: center; padding: 10px; }
+  .state { display: inline-block; font-size: .78rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: #f1efe8; margin-left: 6px; vertical-align: middle; }
+  .state.needs_info, .state.error { background: var(--warn-bg); color: var(--warn); }
+  .state.ready, .state.live { background: var(--ok-bg); color: var(--ok); }
+  .state.blocked { background: var(--bad-bg); color: var(--bad); }
+  .fields { display: grid; gap: 10px; grid-template-columns: 1fr; }
+  @media (min-width: 560px) { .fields { grid-template-columns: 1fr 1fr; } }
+  label { display: block; font-size: .85rem; font-weight: 600; margin: 0 0 4px; }
+  label .opt { font-weight: 400; color: var(--muted); }
+  select, input[type="text"] { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; color: var(--ink); }
+  .hint { font-size: .8rem; color: var(--muted); margin-top: 2px; }
+  .err { color: var(--bad); font-size: .85rem; margin: 6px 0 0; padding-left: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; font-size: .9rem; margin: 0; } .check input { width: 20px; height: 20px; margin-top: 1px; flex: none; }
+  button, .btn { min-height: 44px; padding: 0 20px; border-radius: 50px; border: 1px solid var(--green-700); background: var(--green-700); color: #fff; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  .ghost { background: #fff; color: var(--green-700); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--gold-500); outline-offset: 2px; }
+  details summary { cursor: pointer; font-weight: 600; color: var(--green-700); font-size: .9rem; margin-top: 10px; }
+  .dock { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 16px; }
+  .dock .in { max-width: 1080px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .dock .count { font-size: .9rem; color: var(--muted); }
+  .dock button { white-space: nowrap; flex: none; }
+  .card > div > .check { margin: 10px 0 12px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header><div class="in"><a class="logo" href="/">Tee<span>Box</span></a><a class="back" href="/settings/tools/">Connected tools</a></div></header>
+<main>
+  <h1>Review Shopify items</h1>
+  <p class="lede" id="lede">Each Shopify item needs a category, a condition and a few details before it can go on TeeBox. Price, stock and photos come from Shopify and stay in step with it. Nothing is listed until you publish it.</p>
+  <p class="note" id="note" role="status" aria-live="polite"></p>
+  <div class="bar" id="bar"></div>
+  <div class="pills" id="pills" role="group" aria-label="Show"></div>
+  <div id="list"></div>
+</main>
+<div class="dock hidden" id="dock"><div class="in"><span class="count" id="count"></span><button type="button" id="publish" disabled>Publish selected</button></div></div>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js';
+import { initializeAuth, browserLocalPersistence, browserPopupRedirectResolver, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js';
+import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
+const app = initializeApp({
+    apiKey: "AIzaSyAQ7vikZutCQfAaXybQnJcfgnlqpXxHTr4",
+    authDomain: "teebox-market.firebaseapp.com",
+    projectId: "teebox-market",
+    storageBucket: "teebox-market.firebasestorage.app",
+    messagingSenderId: "982122063122",
+    appId: "1:982122063122:web:416617dcacf912c907bfcb"
+  });
+// Same store as the main site (see settings/tools/index.html).
+const auth = initializeAuth(app, { persistence: browserLocalPersistence, popupRedirectResolver: browserPopupRedirectResolver }), fns = getFunctions(app, 'us-central1');
+const $ = (id) => document.getElementById(id);
+const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => k && n.append(k)); return n; };
+const note = (text, bad) => { $('note').textContent = text || ''; $('note').className = bad ? 'note bad' : 'note'; };
+const call = async (name, data) => (await httpsCallable(fns, name)(data || {})).data;
+const money = (p) => p == null ? 'no price' : '$' + Number(p).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const STATE = { needs_info: 'Needs info', ready: 'Ready', publishing: 'Publishing', live: 'On TeeBox', held: 'Waiting on a checkout', ended: 'Ended', skipped: 'Skipped', blocked: "Can't list", error: 'Not published' };
+const FILTERS = [['todo', 'To review', (i) => ['needs_info', 'ready', 'error'].includes(i.state)], ['live', 'On TeeBox', (i) => ['live', 'held', 'publishing'].includes(i.state)],
+  ['blocked', "Can't list", (i) => i.state === 'blocked'], ['other', 'Ended or skipped', (i) => ['ended', 'skipped'].includes(i.state)]];
+const ERRORS = { content_violation: "This item's text breaks the TeeBox listing rules.", photo_fetch_failed: "Its photos couldn't be downloaded from Shopify.",
+  daily_limit_reached: 'You reached your daily listing limit. Try again tomorrow.', photo_limit_reached: 'You reached your daily photo limit. Try again tomorrow.',
+  seller_cannot_list: 'Your account needs to finish seller setup before listing.', validation_failed: 'Some details are missing.', not_available: 'Shopify sync is paused.' };
+let SPECS = null, shop = new URLSearchParams(location.search).get('shop') || '', items = [], filter = 'todo', chosen = new Set(), poll = null;
+
+function optionFor(f, v) {
+  if (v == null || v === '') return '';
+  const s = String(v).trim();
+  if (!f.options) return s;
+  return f.options.find((o) => o.toLowerCase() === s.toLowerCase()) || f.options.find((o) => o.replace(/°$/, '') === s.replace(/°$/, '')) || '';
+}
+function field(f, value, id) {
+  const lab = el('label', { htmlFor: id, textContent: f.label }); if (!f.req) lab.append(el('span', { className: 'opt', textContent: ' (optional)' }));
+  let input;
+  if (f.options) {
+    input = el('select', { id, name: f.k }, el('option', { value: '', textContent: 'Choose' }), ...f.options.map((o) => el('option', { value: o, textContent: o })));
+    input.value = optionFor(f, value);
+  } else input = el('input', { type: 'text', id, name: f.k, value: value == null ? '' : String(value), maxLength: 200 });
+  return el('div', {}, lab, input);
+}
+function selectOf(id, label, opts, value, first) {
+  const s = el('select', { id }, el('option', { value: '', textContent: first }), ...opts.map(([v, t]) => el('option', { value: v, textContent: t })));
+  s.value = value || '';
+  return el('div', {}, el('label', { htmlFor: id, textContent: label }), s);
+}
+
+function photoBlock(i) {
+  if (!i.photos.length) return el('div', { className: 'nophoto', textContent: 'No photo in Shopify' });
+  const main = el('img', { src: i.photos[0], alt: i.title, loading: 'lazy', width: 220, height: 220 });
+  const wrap = el('div', {}, main);
+  if (i.photos.length > 1) wrap.append(el('div', { className: 'thumbs' }, ...i.photos.slice(1, 4).map((u) => el('img', { src: u, alt: '', loading: 'lazy', width: 48, height: 48 }))));
+  return wrap;
+}
+
+function reviewForm(i) {
+  const d = i.draft || {}, idp = 'f-' + i.itemId;
+  const cats = Object.entries(SPECS.categories).map(([k, c]) => [k, c.label]);
+  const catVal = d.category || i.suggested.category || '';
+  const box = el('form', { noValidate: true });
+  const catSel = selectOf(idp + '-cat', 'Category', cats, catVal, 'Choose a category');
+  const hint = !d.category && i.suggested.category ? el('p', { className: 'hint', textContent: 'Suggested from Shopify. Check it before saving.' }) : null;
+  if (hint) catSel.append(hint);
+  // Condition is never filled in for the seller.
+  const cond = selectOf(idp + '-cond', 'Condition', SPECS.conditions.map((c) => [c, c]), d.condition || '', 'Choose a condition');
+  const grid = el('div', { className: 'fields' }, catSel, cond);
+  const specsReq = el('div', { className: 'fields' }), specsOpt = el('div', { className: 'fields' });
+  const more = el('details', {}, el('summary', { textContent: 'More details (optional)' }), specsOpt);
+  const browse = el('div', {});
+  const brandNeeded = !i.brand;
+  const brand = brandNeeded ? el('div', {}, el('label', { htmlFor: idp + '-brand', textContent: 'Brand' }), el('input', { type: 'text', id: idp + '-brand', value: d.brand || '', maxLength: 60 })) : null;
+  if (brand) grid.append(brand);
+  grid.append(browse);
+  const drawSpecs = () => {
+    const c = SPECS.categories[box.querySelector('#' + CSS.escape(idp + '-cat')).value];
+    specsReq.replaceChildren(); specsOpt.replaceChildren(); browse.replaceChildren();
+    if (!c) return;
+    const have = { ...(i.suggested.specs || {}), ...((d.category === undefined || d.category === box.querySelector('#' + CSS.escape(idp + '-cat')).value) ? d.specs || {} : {}) };
+    c.fields.forEach((f) => (f.req ? specsReq : specsOpt).append(field(f, have[f.k], idp + '-s-' + f.k)));
+    more.classList.toggle('hidden', !c.fields.some((f) => !f.req));
+    if (!c.browse) browse.append(selectOf(idp + '-browse', 'Browse section', SPECS.browseCats.map((b) => [b, b[0].toUpperCase() + b.slice(1)]), d.browseCategory || '', 'Choose a section'));
+  };
+  box.append(grid, specsReq, more);
+  const same = i.productType ? el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'applyType' }),
+    el('span', { textContent: 'Use this category for every Shopify item of type "' + i.productType + '"' })) : null;
+  const errs = el('ul', { className: 'err' }, ...i.errors.filter((e) => e.field !== 'price').map((e) => el('li', { textContent: e.message })));
+  const save = el('button', { type: 'submit', className: i.state === 'ready' ? 'ghost' : '', textContent: i.state === 'ready' ? 'Save changes' : 'Save' });
+  const skip = el('button', { type: 'button', className: 'ghost', textContent: 'Skip' });
+  box.append(errs.childElementCount && i.state !== 'ready' ? errs : '', el('div', { className: 'row' }, save, skip, same));
+  box.querySelector('#' + CSS.escape(idp + '-cat')).onchange = drawSpecs;
+  drawSpecs();
+  box.onsubmit = async (ev) => {
+    ev.preventDefault(); save.disabled = true;
+    const v = (k) => { const n = box.querySelector('#' + CSS.escape(k)); return n ? n.value.trim() : ''; };
+    const category = v(idp + '-cat'), c = SPECS.categories[category];
+    const specs = {}; if (c) c.fields.forEach((f) => { const x = v(idp + '-s-' + f.k); if (x) specs[f.k] = x; });
+    const draft = { category, condition: v(idp + '-cond'), specs };
+    if (brandNeeded) draft.brand = v(idp + '-brand');
+    if (c && !c.browse) draft.browseCategory = v(idp + '-browse');
+    try {
+      const r = await call('shopifySaveReview', { itemId: i.itemId, draft, applyToProductType: !!(same && same.querySelector('input').checked) });
+      note(r.state === 'ready' ? 'Saved. ' + (i.title || 'This item') + ' is ready to publish.' : 'Saved. Some details are still missing.', r.state !== 'ready');
+      await load();
+    } catch (e) { note(e.message || 'Could not save. Please try again.', true); save.disabled = false; }
+  };
+  skip.onclick = async () => { skip.disabled = true; try { await call('shopifySetItem', { itemId: i.itemId, action: 'skip' }); chosen.delete(i.itemId); await load(); } catch (e) { note(e.message, true); skip.disabled = false; } };
+  return box;
+}
+
+function itemCard(i) {
+  const head = el('h2', { textContent: i.title + (i.variantTitle ? ' · ' + i.variantTitle : '') }, el('span', { className: 'state ' + i.state, textContent: STATE[i.state] || i.state }));
+  const pick = i.state === 'ready' ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: chosen.has(i.itemId), onchange: (e) => { e.target.checked ? chosen.add(i.itemId) : chosen.delete(i.itemId); dock(); } }), el('span', { textContent: 'Publish this item' })) : null;
+  const facts = el('div', { className: 'shopify' }, el('span', { textContent: 'From Shopify: ' }), el('strong', { textContent: money(i.price) }),
+    el('span', { textContent: ' · ' + i.quantity + ' in stock · ' + i.photos.length + (i.photos.length === 1 ? ' photo' : ' photos') + (i.brand ? ' · ' + i.brand : '') + (i.sku ? ' · SKU ' + i.sku : '') }));
+  const right = el('div', {}, head, facts);
+  if (i.state === 'blocked' && i.blocked) right.append(el('p', { className: 'meta', textContent: i.blocked.message + ' ' + i.blocked.fix }));
+  else if (['needs_info', 'ready', 'error'].includes(i.state)) {
+    if (i.state === 'error' && i.lastError) right.append(el('p', { className: 'err', textContent: ERRORS[i.lastError] || 'It could not be published. Check the details and try again.' }));
+    if (pick) right.append(pick);
+    right.append(reviewForm(i));
+  } else if (i.state === 'live' || i.state === 'held') {
+    right.append(el('p', { className: 'meta', textContent: i.state === 'held' ? 'A buyer is checking out. The change from Shopify waits until that checkout ends.' : 'On TeeBox. Price and stock follow Shopify.' }),
+      i.listingId ? el('a', { className: 'btn ghost', href: '/?listing=' + encodeURIComponent(i.listingId), textContent: 'View listing' }) : '');
+  } else if (i.state === 'skipped') {
+    const b = el('button', { type: 'button', className: 'ghost', textContent: 'Review it after all' });
+    b.onclick = async () => { b.disabled = true; try { await call('shopifySetItem', { itemId: i.itemId, action: 'unskip' }); await load(); } catch (e) { note(e.message, true); b.disabled = false; } };
+    right.append(el('div', { className: 'row' }, b));
+  } else if (i.state === 'ended') {
+    right.append(el('p', { className: 'meta', textContent: i.endedBySeller ? 'You ended this listing in TeeBox. It stays ended.' : i.backInStock ? 'Back in stock in Shopify.' : 'Ended: sold out or removed in Shopify.' }));
+  } else if (i.state === 'publishing') right.append(el('p', { className: 'meta', textContent: 'Publishing. This takes a few seconds.' }));
+  return el('section', { className: 'card', ariaLabel: i.title }, photoBlock(i), right);
+}
+
+function dock() {
+  const n = [...chosen].filter((id) => items.some((i) => i.itemId === id && i.state === 'ready')).length;
+  $('dock').classList.toggle('hidden', !items.some((i) => i.state === 'ready'));
+  $('count').textContent = n ? n + (n === 1 ? ' item selected' : ' items selected') : 'Select ready items to publish';
+  $('publish').disabled = !n;
+  $('publish').textContent = n ? 'Publish ' + n : 'Publish selected';
+}
+
+function render() {
+  $('pills').replaceChildren(...FILTERS.map(([k, t, f]) => {
+    const b = el('button', { type: 'button', className: 'pill', textContent: t + ' ' + items.filter(f).length });
+    b.setAttribute('aria-pressed', String(filter === k)); b.onclick = () => { filter = k; render(); };
+    return b;
+  }));
+  const f = FILTERS.find((x) => x[0] === filter)[2];
+  const shown = items.filter(f);
+  $('list').replaceChildren(...(shown.length ? shown.map(itemCard) : [el('p', { className: 'lede', textContent: items.length ? 'Nothing here.' : 'No items yet. Import your Shopify products to start.' })]));
+  dock();
+}
+
+async function load() {
+  const r = await call('shopifyListItems', { shop });
+  items = r.items;
+  $('lede').textContent = (r.shopName ? r.shopName + ': ' : '') + 'each item needs a category, a condition and a few details before it can go on TeeBox. Price, stock and photos come from Shopify and stay in step with it. Nothing is listed until you publish it.';
+  const running = r.importStatus && r.importStatus.status === 'running';
+  const imp = el('button', { type: 'button', className: 'ghost', textContent: running ? 'Importing' : items.length ? 'Import again' : 'Import from Shopify', disabled: running || r.paused });
+  imp.onclick = async () => { imp.disabled = true; try { await call('shopifyStartImport', { shop }); note('Importing your Shopify products. This page updates on its own.'); await load(); } catch (e) { note(e.message, true); imp.disabled = false; } };
+  $('bar').replaceChildren(imp, r.paused ? el('span', { className: 'meta', textContent: 'Shopify sync is paused. You can look, but not change or publish.' }) : '');
+  const busy = running || items.some((i) => i.state === 'publishing');
+  clearTimeout(poll); if (busy) poll = setTimeout(() => load().catch(() => {}), 4000);
+  render();
+}
+
+$('publish').onclick = async () => {
+  const ids = [...chosen].filter((id) => items.some((i) => i.itemId === id && i.state === 'ready'));
+  $('publish').disabled = true;
+  try {
+    const r = await call('shopifyPublishItems', { shop, itemIds: ids });
+    r.queued.forEach((id) => chosen.delete(id));
+    note(r.queued.length + (r.queued.length === 1 ? ' item is' : ' items are') + ' being published.' + (r.skipped.length ? ' ' + r.skipped.length + ' could not be published. Check their details.' : ''), !!r.skipped.length && !r.queued.length);
+    filter = 'live'; await load();
+  } catch (e) { note(e.message || 'Could not publish. Please try again.', true); dock(); }
+};
+
+onAuthStateChanged(auth, async (u) => {
+  $('list').replaceChildren(); $('bar').replaceChildren(); $('pills').replaceChildren();
+  if (!u) {
+    const b = el('button', { type: 'button', textContent: 'Sign in with Google' });
+    b.onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => note(e.message, true));
+    note('Sign in to review your Shopify items.'); $('list').append(b); return;
+  }
+  try {
+    note('Loading.');
+    if (!SPECS) SPECS = await (await fetch('/assets/listing-specs.json', { cache: 'no-cache' })).json();
+    if (!shop) {
+      const st = await call('shopifyGetStatus');
+      const c = (st.connections || []).find((x) => x.status === 'active');
+      if (!c) { note('No Shopify shop is connected. Go to Connected tools to connect one.', true); return; }
+      shop = c.shopDomain;
+    }
+    await load(); note('');
+  } catch (e) { note(e.message || 'Could not load your Shopify items.', true); }
+});
+</script>
+</body>
+</html>

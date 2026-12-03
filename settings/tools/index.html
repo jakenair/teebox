@@ -40,6 +40,10 @@
   .list { list-style: none; margin: 0; padding: 0; } .list li { padding: 2px 0; } h3 { font-size: 1rem; margin: 16px 0 4px; }
   .key { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: .9rem; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--cream); overflow-wrap: anywhere; }
   .check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; } .check input { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+  .state.ok { background: var(--ok-bg); color: var(--ok); }
+  .card h2 .state { margin-left: 8px; vertical-align: middle; }
+  .hidden { display: none !important; }
+  .choice { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 12px 0 0; } .choice legend { font-weight: 600; font-size: .9rem; padding: 0 4px; }
 </style>
 </head>
 <body>
@@ -48,6 +52,7 @@
   <h1>Connected tools</h1>
   <p class="lede">Listing tools you let post to TeeBox for you. You can disconnect one at any time; it stops working right away.</p>
   <p class="note" id="note" role="status" aria-live="polite"></p>
+  <div id="shopify"></div>
   <div id="list"></div>
 </main>
 <script type="module">
@@ -131,19 +136,101 @@ async function load(fresh) {
   const has = new Set(on.map((c) => c.partnerId));
   const parts = [];
   if (fresh) parts.push(keyCard(fresh));
-  parts.push(...(on.length ? on.map(connectedCard) : [el('p', { className: 'lede', textContent: 'No tools are connected.' })]));
+  parts.push(...(on.length ? on.map(connectedCard) : [el('p', { className: 'lede', id: 'no-tools', textContent: 'No tools are connected.' })]));
   if (!tools.open) parts.push(el('p', { className: 'lede', textContent: 'Connecting new tools isn\'t open yet.' }));
   else parts.push(el('h1', { textContent: 'Connect a tool' }), ...(tools.partners.length ? tools.partners.map((p) => connectCard(p, has.has(p.partnerId))) : [el('p', { className: 'lede', textContent: 'No tools are available yet.' })]));
   $('list').replaceChildren(...parts);
+  noToolsWording();
+}
+// ── Shopify (pilot: shown only to accounts Shopify sync is open to) ─────────
+const SHOP_STATE = { active: ['Connected', 'ok'], blocked: ["Connected, but its items can't be listed", ''], needs_reauth: ['Needs to be connected again', 'rejected'], uninstalled: ['App removed in Shopify', 'rejected'] };
+const claimCode = (() => {
+  const q = new URLSearchParams(location.search), c = q.get('shopify_claim');
+  if (c) { q.delete('shopify_claim'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '')); }
+  return c;
+})();
+let pendingClaim = claimCode;
+function consentBlock(c) {
+  const ul = (items) => el('ul', { className: 'list' }, ...items.map((t) => el('li', { textContent: t })));
+  return [el('h3', { textContent: 'TeeBox can' }), ul(c.allows), el('h3', { textContent: 'TeeBox can never' }), ul(c.never), ...(c.notes || []).map((t) => el('p', { className: 'meta', textContent: t }))];
+}
+function claimCard(st) {
+  const box = el('input', { type: 'checkbox', id: 'ok-shopify' });
+  const b = el('button', { type: 'button', textContent: 'Connect Shopify', disabled: true });
+  box.onchange = () => { b.disabled = !box.checked; };
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await callFresh('shopifyClaimConnection', { code: pendingClaim, consent: { accepted: true, version: st.consent.version, surface: 'web' } });
+      pendingClaim = null; await loadShopify(); note((r.shopName || r.shopDomain) + ' is connected. Import your products to start.');
+    } catch (e) { note(e.message || 'Could not connect Shopify. Please try again.', true); b.disabled = !box.checked; }
+  };
+  return el('section', { className: 'card' }, el('h2', { textContent: 'Connect your Shopify shop' }),
+    el('p', { className: 'meta', textContent: 'You installed the TeeBox app in Shopify. Confirm to link the shop to this TeeBox account.' }),
+    ...consentBlock(st.consent),
+    el('label', { className: 'check', htmlFor: box.id }, box, el('span', { textContent: 'I allow TeeBox to do this with my Shopify shop and my TeeBox listings.' })),
+    el('div', { className: 'row' }, b));
+}
+function shopCard(c) {
+  const [label, cls] = SHOP_STATE[c.status] || [c.status, ''];
+  const counts = c.counts || {}, waiting = (counts.needsInfo || 0) + (counts.ready || 0), live = (counts.live || 0) + (counts.held || 0);
+  const last = c.lastWebhookAt || c.lastFullSyncAt;
+  const parts = [el('h2', { textContent: 'Shopify: ' + (c.shopName || c.shopDomain) }, el('span', { className: 'state ' + cls, textContent: label })),
+    el('p', { className: 'meta', textContent: c.shopDomain + ' · connected ' + day(c.claimedAt) + ' · last sync ' + day(last) + ' · ' + live + (live === 1 ? ' listing' : ' listings') + ' on TeeBox' })];
+  if (c.status === 'active') parts.push(el('p', { className: 'meta', textContent: waiting ? waiting + (waiting === 1 ? ' item is' : ' items are') + ' waiting for your review.' : 'No items are waiting for review.' }));
+  if (c.status === 'needs_reauth') parts.push(el('p', { className: 'meta', textContent: 'Open the TeeBox app in your Shopify admin to connect it again. Your listings are unchanged.' }));
+  const row = el('div', { className: 'row' });
+  if (c.status === 'active') row.append(el('a', { className: 'btn', href: '/settings/tools/shopify/?shop=' + encodeURIComponent(c.shopDomain), textContent: waiting ? 'Review items' : 'Shopify items' }));
+  let choice = null;
+  if (c.status !== 'uninstalled') {
+    const d = el('button', { type: 'button', className: 'danger', textContent: 'Disconnect' });
+    if (live) {
+      const opt = (v, t, checked) => el('label', { className: 'check' }, el('input', { type: 'radio', name: 'shopify-listings', value: v, checked }), el('span', { textContent: t }));
+      choice = el('fieldset', { className: 'choice hidden' }, el('legend', { textContent: 'Your ' + live + (live === 1 ? ' listing' : ' listings') + ' from Shopify' }),
+        opt('end', 'Take them off TeeBox', true), opt('keep', 'Keep them on TeeBox. They stop following Shopify, so you update price and stock yourself.', false));
+    }
+    d.onclick = async () => {
+      if (choice && choice.classList.contains('hidden')) { choice.classList.remove('hidden'); d.textContent = 'Confirm disconnect'; return; }
+      const listings = choice ? choice.querySelector('input:checked').value : 'keep';
+      if (!window.confirm('Disconnect ' + (c.shopName || c.shopDomain) + '? TeeBox will stop reading and changing your Shopify shop.')) return;
+      d.disabled = true;
+      try { await call('shopifyDisconnect', { shopDomain: c.shopDomain, listings }); await loadShopify(); note('Shopify is disconnected.' + (live && listings === 'end' ? ' Your Shopify listings come off TeeBox within about 15 minutes.' : '')); }
+      catch (e) { note(e.message || 'Could not disconnect. Please try again.', true); d.disabled = false; }
+    };
+    row.append(d);
+  }
+  return el('section', { className: 'card' }, ...parts, choice, row);
+}
+// With a Shopify shop connected, "No tools" would contradict the card above it (founder, 2026-12-03).
+let shopConnected = false;
+function noToolsWording() { const p = $('no-tools'); if (p) p.textContent = shopConnected ? 'No listing tools are connected.' : 'No tools are connected.'; }
+async function loadShopify() {
+  shopConnected = false;
+  let st;
+  try { st = await call('shopifyGetStatus'); } catch (_e) { $('shopify').replaceChildren(); return; }
+  if (!st || !st.available) {
+    $('shopify').replaceChildren(...(pendingClaim ? [el('section', { className: 'card' }, el('h2', { textContent: 'Shopify' }),
+      el('p', { className: 'meta', textContent: "This TeeBox account can't connect Shopify yet. Sign in with the account TeeBox set up for the pilot, then open the link from Shopify again." }))] : []));
+    return;
+  }
+  const shown = (st.connections || []).filter((c) => SHOP_STATE[c.status]);
+  const parts = [];
+  if (pendingClaim) parts.push(claimCard(st));
+  parts.push(...shown.map(shopCard));
+  if (!pendingClaim && !shown.length) parts.push(el('section', { className: 'card' }, el('h2', { textContent: 'Shopify' }),
+    el('p', { className: 'meta', textContent: 'List your Shopify products on TeeBox and keep price and stock in step. Shopify sync is in a small pilot: TeeBox sends you an install link to get set up.' })));
+  $('shopify').replaceChildren(...parts);
+  shopConnected = shown.some((c) => c.status === 'active');
+  noToolsWording();
 }
 onAuthStateChanged(auth, async (u) => {
-  $('list').replaceChildren();
+  $('list').replaceChildren(); $('shopify').replaceChildren();
   if (!u) {
     const b = el('button', { type: 'button', textContent: 'Sign in with Google' });
     b.onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => note(e.message, true));
-    note('Sign in to see your connected tools.'); $('list').append(b); return;
+    note(pendingClaim ? 'Sign in to the TeeBox account you want to connect your Shopify shop to.' : 'Sign in to see your connected tools.'); $('list').append(b); return;
   }
-  try { note('Loading.'); await load(); note(''); } catch (e) { note(e.message || 'Could not load your tools.', true); }
+  try { note('Loading.'); await Promise.all([load(), loadShopify()]); note(''); } catch (e) { note(e.message || 'Could not load your tools.', true); }
 });
 </script>
 </body>
