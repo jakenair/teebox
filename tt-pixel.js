@@ -64,13 +64,19 @@ var TEEBOX_TIKTOK_PIXEL_ID = 'DBSAT0BC77UDGS03KQN0'; // dataset "TeeBox Web"
     };
     if (!document.getElementById('productGrid')) { idle(boot, 1200); }
     else {
-      var t0 = Date.now();
-      var tick = function () {
-        var grid = document.getElementById('productGrid');
-        if ((grid && grid.querySelector('.product-card')) || Date.now() - t0 > 7000) return idle(boot, 400);
-        setTimeout(tick, 200);
-      };
-      setTimeout(tick, 200);
+      // 2026-12-03 (founder): start only once the page is interactive. The
+      // old trigger (first card painted) fired while the app script was still
+      // downloading, and this library competed with it. Now: wait for the
+      // app's catalog to be ready (its last start-up step), then for an idle
+      // moment. A 12 s cap covers a failed catalog load. Events fired earlier
+      // wait in the pending queue and are sent, with the same ids, at boot.
+      var started = false;
+      var go = function () { if (started) return; started = true; idle(boot, 400); };
+      if (window.__listingsLoaded === true) go();
+      else {
+        window.addEventListener('teebox-listings-loaded', go, {once: true});
+        setTimeout(go, 12000);
+      }
     }
   } catch (_e) { setTimeout(boot, 2500); }
 })();

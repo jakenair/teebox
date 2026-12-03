@@ -684,6 +684,13 @@
         document.body.classList.add('is-anon');
         document.body.classList.remove('is-signed-in');
       }
+      // 2026-12-03: the footer's Sell link (/?sell=1) did nothing for a
+      // signed-out visitor. Same call as the Sell tab: it asks them to sign
+      // in and carries on to the sell form afterwards.
+      if (window.__pendingDeepLink === 'sell') {
+        window.__pendingDeepLink = null;
+        setTimeout(() => { try { window.handleSellClick && window.handleSellClick(); } catch {} }, 500);
+      }
       window.__splashAuthKnown = true; // r172: content readiness drives dismissal
       if (window.__maybeDismissSplash) window.__maybeDismissSplash();
       else console.error('[boot] __maybeDismissSplash missing (anon branch) — splash dismissal path lost; earlier script error is the root cause');
