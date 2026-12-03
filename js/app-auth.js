@@ -180,6 +180,14 @@
   // data never goes stale. Best-effort: resolves to null on failure and
   // loadListings falls back to a live fetch. Cap must match LISTINGS_FETCH_CAP
   // in loadListings.
+  // Test listings (2026-12-02): QA and money-gate listings never appear in
+  // the feed, search, categories or "more like this". Same test as the
+  // server's lib/testAccounts (flags, fixed QA ids, fixed QA seller ids). A
+  // test listing still opens from its own link, so it can be tried on a phone
+  // without ever being shown to buyers.
+  window.__tbIsTestListing = (p) => !!p && (p.isTest === true || p.isTestListing === true ||
+    /^(mg_|qa_)/.test(String(p.id || '')) || /^(mg_|qa_|pwbuyer_)/.test(String(p.sellerId || '')));
+
   try {
     window.__listingsPrefetch = getDocs(query(
       collection(db, 'listings'),
@@ -3549,6 +3557,7 @@
         // r348: `hidden` = list-first auto-pause (seller never set up payouts
         // within 7 days). Owner still sees it on their storefront + dashboard.
         .filter(p => p.status !== 'expired' && p.status !== 'sold' && p.status !== 'removed' && p.status !== 'flagged' && p.status !== 'hidden')
+        .filter(p => !window.__tbIsTestListing(p))
         // Hide listings with no photos — orphans from before the rollback fix
         // shipped, plus any in-progress listing where photo upload failed.
         // Sellers can still see + delete these from My Shop.
@@ -3582,6 +3591,7 @@
         const items = snap.docs
           .map(d => ({ id: d.id, name: d.data().title, ...d.data() }))
           .filter(p => p.status !== 'expired' && p.status !== 'sold' && p.status !== 'removed' && p.status !== 'flagged' && p.status !== 'hidden')
+        .filter(p => !window.__tbIsTestListing(p))
           .filter(p => Array.isArray(p.photos) && p.photos.length > 0)
           .filter(p => !have.has(String(p.id)));
         if (items.length) window.PRODUCTS = [...(window.PRODUCTS || []), ...items];
