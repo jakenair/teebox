@@ -113,6 +113,24 @@ async function loadTestUids(ctx) {
   return out;
 }
 
+/**
+ * 2026-12-03: the web feed can only see what is ON the listing, so a listing
+ * from a seller flagged as a test account (users.isTestAccount, or a QA Auth
+ * email) is stamped isTestListing:true. Called from the listing-create
+ * trigger and from scripts/stamp-test-listings.cjs (backfill).
+ * @param {{db: object, auth: object, cache?: Map}} ctx
+ * @param {object} listing listing data
+ * @param {string} listingId
+ * @return {Promise<boolean>} true when a stamp was written
+ */
+async function stampIfTestListing(ctx, listing, listingId) {
+  const l = listing || {};
+  if (!listingId || l.isTestListing === true) return false;
+  if (!(await isTestListing(l, listingId, ctx))) return false;
+  await ctx.db.collection("listings").doc(String(listingId)).update({isTestListing: true});
+  return true;
+}
+
 /** Default ctx from firebase-admin (lazy so pure tests never load it). */
 function adminCtx(cache) {
   const admin = require("firebase-admin");
@@ -122,5 +140,6 @@ function adminCtx(cache) {
 module.exports = {
   TEST_EMAIL_RE, TEST_UID_RE, TEST_LISTING_ID_RE,
   isTestEmail, isTestUserDoc, isTestListingDoc,
+  stampIfTestListing,
   isTestUid, isTestListing, isTestListingId, loadTestUids, adminCtx,
 };

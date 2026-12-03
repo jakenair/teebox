@@ -55,6 +55,16 @@ exports.countListingCreate = onDocumentCreated(
       const d = (event.data && event.data.data()) || {};
       const uid = d.sellerId;
       if (!uid) return;
+      // 2026-12-03: a listing from a test account is marked on the listing
+      // itself, so the web feed (which sees only the listing) leaves it out.
+      try {
+        const ta = require("./lib/testAccounts");
+        if (await ta.stampIfTestListing(ta.adminCtx(), d, event.params.listingId)) {
+          logger.info("countListingCreate: test listing stamped", {listingId: event.params.listingId});
+        }
+      } catch (e) {
+        logger.warn("countListingCreate: test-listing stamp failed", {error: String(e && e.message || e)});
+      }
       // Admin re-creates (releaseListingHold) don't count against the seller.
       if (d.moderationCleared === true) return;
       const db = admin.firestore();

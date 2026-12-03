@@ -10,14 +10,20 @@
 const crypto = require("node:crypto");
 
 const CONSENT = {
-  version: "2026-11-23",
+  // 2026-12-03 (founder ruling): the API tells a tool whether payouts are set
+  // up (payouts_ready on GET /v1/me), so the text says so. Amounts, balances
+  // and bank details are never exposed. Grants made under 2026-11-23 keep
+  // that version and hash on their record.
+  version: "2026-12-03",
   allows: [
     "Create listings on TeeBox for you",
     "Edit and end your listings",
     "See your listings and whether they have sold",
+    "See whether your payouts are set up (yes or no)",
   ],
   never: [
-    "See your orders, buyers, messages, payouts or bank details",
+    "See your orders, buyers or messages",
+    "See payout amounts, balances or bank details",
     "Take or refund payments",
     "Agree to TeeBox's terms for you",
   ],
