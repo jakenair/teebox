@@ -184,6 +184,47 @@ const listingsOf = async (uid) => (await db.collection("listings").where("seller
   await page1b.waitForSelector("#doneRow:not(.hidden)", {timeout: 120000});
   check("1o re-uploading the same file creates no duplicates", (await listingsOf(s1.uid)).length === 5);
 
+  // ── Scenario 1x: an Excel (.xlsx) file goes through the same checks as CSV ──
+  {
+    const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const col = (j) => String.fromCharCode(65 + j);
+    const head = ["title", "brand", "category", "condition", "price", "quantity", "photo_urls", "spec_apparelType", "spec_size", "spec_model", "spec_ballCount"];
+    const strings = []; const si = (v) => { let i = strings.indexOf(v); if (i < 0) i = strings.push(v) - 1; return i; };
+    // Shared strings, a number Excel stores imprecisely, an inline string, and a blank row.
+    const cell = (r, j, v) => v === "" ? "" : typeof v === "number" ? `<c r="${col(j)}${r}"><v>${v === 44.99 ? "44.990000000000002" : v}</v></c>` :
+      v && v.inline ? `<c r="${col(j)}${r}" t="inlineStr"><is><t>${esc(v.inline)}</t></is></c>` : `<c r="${col(j)}${r}" t="s"><v>${si(v)}</v></c>`;
+    const data = [head,
+      ["Excel Polo & Co <L>", "Peter Millar", "apparel", {inline: "New with Tags"}, 44.99, 2, L, "Polo", "L", "", ""],
+      [],
+      ["Excel cheap balls", "Titleist", "balls", "Good", 3, "", L, "", "", "Pro V1", 12]];
+    const rowsXml = data.map((cells, i) => cells.length ? `<row r="${i + 1}">${cells.map((v, j) => cell(i + 1, j, v)).join("")}</row>` : "").join("");
+    const enc = (t) => new TextEncoder().encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + t);
+    const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    fs.writeFileSync(path.join(SP, "inventory.xlsx"), Buffer.from(zipSync({
+      "[Content_Types].xml": enc('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'),
+      "xl/workbook.xml": enc(`<workbook xmlns="${NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Inventory" sheetId="1" r:id="rId7"/></sheets></workbook>`),
+      "xl/_rels/workbook.xml.rels": enc('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="x" Target="worksheets/inv.xml"/></Relationships>'),
+      "xl/worksheets/inv.xml": enc(`<worksheet xmlns="${NS}"><sheetData>${rowsXml}</sheetData></worksheet>`),
+      "xl/sharedStrings.xml": enc(`<sst xmlns="${NS}">${strings.map((x) => `<si><t>${esc(x)}</t></si>`).join("")}</sst>`),
+    })));
+    const px = await browser.newPage();
+    px.on("pageerror", (e) => console.log("PAGE ERROR", e.message));
+    await px.goto("http://127.0.0.1:8766/bulk-upload.html?emu=1");
+    await px.evaluate(([e]) => window.__emuSignIn(e, "qa-pass-123456"), [s1.email]);
+    await px.waitForSelector("#app:not(.hidden)");
+    await px.setInputFiles("#csvInput", path.join(SP, "inventory.xlsx"));
+    await px.waitForFunction(() => document.querySelectorAll("#preview tr").length >= 3, null, {timeout: 30000});
+    const xrows = await px.$$eval("#preview tr", (trs) => trs.slice(1).map((tr) => tr.textContent));
+    const xlast = await px.$$eval("#preview tr", (trs) => trs.slice(1).map((tr) => tr.lastChild.textContent));
+    check("1x Excel: two listings read from the first sheet, blank row skipped", xrows.length === 2, xrows.length);
+    check("1x Excel: text, symbols and the typed price come through", /Excel Polo & Co <L>/.test(xrows[0]) && /44\.99/.test(xrows[0]) && !/44\.990000/.test(xrows[0]), xrows[0]);
+    check("1x Excel: same per-row rules as CSV", xlast[0] === "Ready" && /Minimum listing price is \$5/.test(xlast[1]), xlast);
+    await px.setInputFiles("#csvInput", {name: "old.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("x")});
+    await px.waitForFunction(() => /\.xlsx or \.csv/.test(document.getElementById("pickMsg").textContent), null, {timeout: 10000});
+    check("1x old .xls is refused with what to do", true);
+    await px.close();
+  }
+
   // ── Scenario 2: first 5 rows all flagged -> whole upload held, admin review ─
   const s2 = await mkUser("bulk2", {...CONSENTED});
   const bad = ["title,brand,category,condition,price,photo_urls,spec_apparelType,spec_size"];

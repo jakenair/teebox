@@ -102,7 +102,7 @@
     <div class="card">
       <h2><span class="step">2</span>Choose your files</h2>
       <div class="row">
-        <label class="file"><strong>Spreadsheet (CSV)</strong><span>Up to 200 rows</span><br><input type="file" id="csvInput" accept=".csv,text/csv"></label>
+        <label class="file"><strong>Spreadsheet (CSV or Excel)</strong><span>Up to 200 rows. Excel files must be .xlsx; the first sheet is used.</span><br><input type="file" id="csvInput" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
         <label class="file"><strong>Photos (optional)</strong><span>A .zip, or select the image files. Matched by file name.</span><br><input type="file" id="photoInput" accept=".zip,application/zip,image/*" multiple></label>
       </div>
       <label class="toggle"><input type="checkbox" id="aiToggle">
@@ -268,6 +268,57 @@ function parseCsv(text) {
   return out.filter((r) => r.some((c) => String(c).trim() !== ""));
 }
 
+// ── Excel (.xlsx) reading: first sheet -> the same grid of text the CSV parser makes ──
+// An .xlsx is a zip of XML. Only the cell values are read (no formulas are run,
+// nothing else in the file is used), so every rule after this point is shared with CSV.
+function parseXlsx(bytes) {
+  const LIMIT = 20 * 1024 * 1024;
+  let files;
+  try {
+    files = window.fflate.unzipSync(bytes, { filter: (e) =>
+      /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/.test(e.name) && e.originalSize <= LIMIT });
+  } catch (_e) { throw new Error("That file couldn't be read as an Excel workbook. Save it as .xlsx or .csv and try again."); }
+  const xml = (name) => files[name] ? new DOMParser().parseFromString(new TextDecoder().decode(files[name]), "application/xml") : null;
+  const tags = (node, name) => Array.from(node.getElementsByTagNameNS("*", name));
+  const wb = xml("xl/workbook.xml");
+  if (!wb) throw new Error("That file couldn't be read as an Excel workbook. Save it as .xlsx or .csv and try again.");
+  let sheetPath = "xl/worksheets/sheet1.xml";
+  const first = tags(wb, "sheet")[0]; const rels = xml("xl/_rels/workbook.xml.rels");
+  if (first && rels) {
+    const rid = first.getAttribute("r:id") || first.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+    const rel = tags(rels, "Relationship").find((r) => r.getAttribute("Id") === rid);
+    if (rel) { const t = rel.getAttribute("Target") || ""; sheetPath = t.startsWith("/") ? t.slice(1) : "xl/" + t.replace(/^\.\//, ""); }
+  }
+  const sheet = xml(sheetPath);
+  if (!sheet) throw new Error("The first sheet of that workbook couldn't be read. Save it as .csv and try again.");
+  const sst = xml("xl/sharedStrings.xml");
+  const textOf = (node) => tags(node, "t").filter((t) => t.parentNode.localName !== "rPh").map((t) => t.textContent).join("");
+  const shared = sst ? tags(sst, "si").map(textOf) : [];
+  const colOf = (ref) => { let n = 0; for (const ch of String(ref).replace(/[^A-Za-z]/g, "").toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
+  const out = [];
+  for (const row of tags(sheet, "row")) {
+    const cells = []; let next = 0;
+    for (const c of tags(row, "c")) {
+      const ref = c.getAttribute("r"); const j = ref ? colOf(ref) : next; next = j + 1;
+      if (j < 0 || j > 500) continue;
+      const t = c.getAttribute("t"); const v = tags(c, "v")[0]; const raw = v ? v.textContent : "";
+      let val;
+      if (t === "s") val = shared[Number(raw)] || "";
+      else if (t === "inlineStr") val = textOf(c);
+      else if (t === "b") val = raw === "1" ? "TRUE" : "FALSE";
+      else if (t === "str" || t === "e") val = raw;
+      // Numbers: Excel stores 44.99 as 44.990000000000002; print the value a person typed.
+      else val = raw !== "" && Number.isFinite(Number(raw)) ? String(Number(raw)) : raw;
+      cells[j] = val;
+    }
+    for (let k = 0; k < cells.length; k++) if (cells[k] == null) cells[k] = "";
+    out.push(cells);
+  }
+  return out.filter((r) => r.some((c) => String(c).trim() !== ""));
+}
+// The upload's identity comes from its contents, so the same sheet saved as CSV or Excel is the same upload.
+const gridToCsv = (grid) => grid.map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
+
 function rowsFromCsv(grid) {
   if (grid.length < 2) throw new Error("The file has a header row but no listings.");
   const head = grid[0].map((h) => String(h).trim().replace(/^spec[ _-]/i, "spec_").toLowerCase());
@@ -315,8 +366,13 @@ async function refresh() {
   const f = $("csvInput").files[0];
   if (!f) return;
   try {
-    const text = await f.text();
-    const { list, unknown } = rowsFromCsv(parseCsv(text));
+    let text, grid;
+    if (/\.xls$/i.test(f.name)) throw new Error("Old-style .xls files aren't supported. In Excel choose Save As, pick .xlsx or .csv, and upload that.");
+    if (/\.xlsx$/i.test(f.name) || f.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+      if (f.size > 20 * 1024 * 1024) throw new Error("That workbook is over 20 MB. Remove any pictures from it, or save the sheet as .csv.");
+      grid = parseXlsx(new Uint8Array(await f.arrayBuffer())); text = gridToCsv(grid);
+    } else { text = await f.text(); grid = parseCsv(text); }
+    const { list, unknown } = rowsFromCsv(grid);
     photoMap = await loadPhotos([...$("photoInput").files]);
     rows = list; uploadId = await stableUploadId(text);
     for (const r of rows) {
