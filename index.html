@@ -7189,6 +7189,9 @@ window.tbEvent = function (name, surface) {
     <div>
       <h1>My Shop</h1>
       <p id="dashSubtitle">Your seller dashboard</p>
+      <!-- Bulk upload (CSV or Excel), 2026-12 build. Web only; hidden in the app. -->
+      <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;margin-top:6px;font-size:13px;font-weight:700;color:var(--green-700);text-decoration:underline;">Bulk upload (CSV or Excel)</a>
+      <script>(function(){try{var n=window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform();if(!n)document.getElementById('dashBulkLink').style.display='inline-block';}catch(_e){}})();</script>
     </div>
     <button class="dash-close" data-action="close-shop-dashboard" type="button" aria-label="Close My Shop">×</button>
   </div>
