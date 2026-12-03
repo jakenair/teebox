@@ -128,7 +128,8 @@ function listingPage(l) {
   header a { color:#fff; font-family:Georgia,serif; font-weight:900; font-size:1.4rem; text-decoration:none; }
   header a span { color:var(--gold-400); }
   main { max-width:640px; margin:0 auto; padding:1.5rem 1.2rem 3rem; }
-  img.photo { width:100%; border-radius:14px; background:#eee; }
+  /* 2026-12-03: height follows the width (the 600x600 attributes squashed tall photos). */
+  img.photo { width:100%; height:auto; aspect-ratio:1 / 1; object-fit:cover; border-radius:14px; background:#eee; }
   .brand { text-transform:uppercase; letter-spacing:1px; font-size:12px; color:var(--gray-500); font-weight:700; margin-top:1.2rem; }
   h1 { font-family:Georgia,serif; font-size:1.6rem; line-height:1.25; margin:4px 0 8px; }
   .price { font-family:Georgia,serif; font-size:2rem; font-weight:800; }
