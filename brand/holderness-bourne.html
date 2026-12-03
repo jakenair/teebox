@@ -231,6 +231,8 @@
       grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><strong>Couldn't load live listings</strong>Browse the full ${escapeHtml(BRAND_NAME)} selection on the main marketplace.<br><a href="/?brand=${encodeURIComponent(BRAND_SLUG)}">Open TeeBox</a></div>`;
     }
     function renderListings(items) {
+      // Test listings (2026-12-02): QA and money-gate listings never show on brand pages.
+      items = items.filter(it => !(it.isTest === true || it.isTestListing === true || /^(mg_|qa_)/.test(String(it.id || '')) || /^(mg_|qa_|pwbuyer_)/.test(String(it.sellerId || ''))));
       if (!items.length) { renderEmpty(); return; }
       grid.innerHTML = items.map(it => {
         const photo = (Array.isArray(it.photos) && it.photos.length > 0) ? it.photos[0] : 'https://images.unsplash.com/photo-1535132011086-b8818f016104?auto=format&fit=crop&w=600&q=70';
