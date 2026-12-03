@@ -1578,6 +1578,39 @@ service cloud.firestore {
     }
 
     // ─────────────────────────────────────────────
+    // FEATURED SHOPS — the "Featured Shops on TeeBox" row at the bottom of
+    // the home page. Doc id = the shop's sellerId. Opt-in only: an admin
+    // adds a shop at /admin/featured-shops, and only docs with
+    // active == true are public. Everyone else can neither see an inactive
+    // shop nor write anything. A public list query must itself be
+    // constrained to active == true or it is refused.
+    //   read:   anyone, when active == true; admins, everything
+    //   write:  admins only (custom claim admin:true), validated below
+    // logoUrl must be a download URL for a file in featured-shops/ in this
+    // project's bucket (storage.rules keeps that folder admin-write).
+    // ─────────────────────────────────────────────
+    match /featuredShops/{sellerId} {
+      function isValidFeaturedShop(d) {
+        return d.keys().hasOnly(['sellerId','displayName','logoUrl','sortOrder','active','updatedAt','updatedBy'])
+          && d.keys().hasAll(['sellerId','displayName','logoUrl','sortOrder','active','updatedAt','updatedBy'])
+          && d.sellerId is string && d.sellerId == sellerId
+          && d.displayName is string
+          && d.displayName.size() >= 1 && d.displayName.size() <= 60
+          && d.logoUrl is string && d.logoUrl.size() <= 1000
+          && d.logoUrl.matches('https://firebasestorage[.]googleapis[.]com/v0/b/teebox-market[.]firebasestorage[.]app/o/featured-shops%2F[^/?#]+[?].*')
+          && d.sortOrder is number
+          && d.sortOrder >= 0 && d.sortOrder <= 100000
+          && d.active is bool
+          && d.updatedAt == request.time
+          && d.updatedBy == request.auth.uid;
+      }
+
+      allow read: if isAdmin() || resource.data.active == true;
+      allow create, update: if isAdmin() && isValidFeaturedShop(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ─────────────────────────────────────────────
     // DEFAULT DENY
     // ─────────────────────────────────────────────
     match /{document=**} {
