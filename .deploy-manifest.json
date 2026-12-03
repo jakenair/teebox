@@ -384,8 +384,9 @@
     "region": "us-central1"
   },
   "notifySecurityEvent": {
-    "at": "2026-09-11",
-    "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
+    "sha": "2901fe104dbfce22f689ec84f44bfe70d5b33d7e",
+    "at": "2026-12-03",
+    "region": "us-central1"
   },
   "notifySellerInterest": {
     "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
@@ -844,8 +845,9 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "welcomeOnFirstProfileWrite": {
-    "at": "2026-09-11",
-    "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
+    "sha": "2901fe104dbfce22f689ec84f44bfe70d5b33d7e",
+    "at": "2026-12-03",
+    "region": "us-central1"
   },
   "winBackScheduler": {
     "at": "2026-09-11",
