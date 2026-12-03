@@ -1823,13 +1823,33 @@ async function openDetailModal(id) {
     // r448: the first photo loads the 800px copy; tap still opens the original.
     const firstSmall = (window.variantImgUrl && p.photos && photos[0] === window.safeImgUrl(p.photos[0]))
       ? window.variantImgUrl(p, 0, 'w800') : '';
-    window.buildIgSwiper(galleryEl, photos, p.name || '', firstSmall);
+    // Perf E (founder-approved edit 2026-12-03): photos 2 onward use the
+    // 1200px copy and the thumbnail strip the 400px copy (both loaded the
+    // original). Only where the index still lines up with p.photos; '' keeps
+    // the original.
+    const lined = (i) => !!(p.photos && photos[i] === window.safeImgUrl(p.photos[i]));
+    const small = {
+      slides: photos.map((_u, i) => (i > 0 && lined(i)) ? tbSmallPhoto(p, i, 'w1200') : ''),
+      thumbs: photos.map((_u, i) => lined(i) ? tbSmallPhoto(p, i, 'w400') : ''),
+    };
+    window.buildIgSwiper(galleryEl, photos, p.name || '', firstSmall, small);
   }
   // Phase 3: heart with count on the detail photo too (same button, same
   // toggle); double-tap keeps working alongside it.
   if (window.favButtonHtml) galleryEl.insertAdjacentHTML('beforeend', window.favButtonHtml(p, 'card-fav detail-fav'));
   // "More like this" row — same category, current listing excluded, max 6.
   renderMoreLikeThis(p);
+  // 2026-12-03 (founder-approved edit): a listing tapped on a seller's profile
+  // opened BEHIND the profile (the profile's layer is above the listing's), so
+  // the tap looked dead. When the profile is open, the listing goes above it
+  // (index.html: .detail-backdrop.over-profile); closing it returns to the profile.
+  const __profBd = document.getElementById('profileBackdrop');
+  document.getElementById('detailBackdrop').classList.toggle('over-profile', !!(__profBd && __profBd.classList.contains('open')));
+  // 2026-12-03 (founder-approved edit): listing fast path handover. If the
+  // page painted this listing early (index.html, class fp-pending hides the
+  // buttons), everything above has now filled the sheet and set the button
+  // states, so show them.
+  document.getElementById('detailBackdrop').classList.remove('fp-pending');
   document.getElementById('detailBackdrop').classList.add('open');
   if (window.tbDetailStickyBar) window.tbDetailStickyBar.attach();
   // r156: single choke point for detail-overlay history — every entry route
@@ -2062,7 +2082,20 @@ window.setMainPhoto = function() {};
 // - Tap on any slide opens the existing lightbox at the right index
 // - Photo count badge ("3/5") in the top-right
 // - 1 photo: no dots, no arrows, no badge — just the image
-window.buildIgSwiper = function(container, urls, alt, firstSmall) {
+// Perf E (2026-12-01): a pre-generated smaller copy of photo `idx` (w400 /
+// w800 / w1200 in photoVariants, written by optimizeListingPhoto), or '' when
+// the listing has none. Unlike variantImgUrl it returns exactly the size asked
+// for and never the original: the caller keeps the original as the fallback
+// for a copy that fails to load.
+function tbSmallPhoto(d, idx, size) {
+  try {
+    const v = d && d.photoVariants && d.photoVariants[String(idx || 0)];
+    return (v && v[size] && window.safeImgUrl && window.safeImgUrl(v[size])) || '';
+  } catch (_e) { return ''; }
+}
+// `small` (optional): { slides: [...], thumbs: [...] }, a smaller copy per
+// photo index ('' = use the original). The lightbox always opens `urls`.
+window.buildIgSwiper = function(container, urls, alt, firstSmall, small) {
   container.textContent = '';
   if (!urls || !urls.length) return;
   const single = urls.length < 2;
@@ -2092,9 +2125,12 @@ window.buildIgSwiper = function(container, urls, alt, firstSmall) {
     slide.className = 'ig-slide';
     slide.setAttribute('data-idx', String(i));
     const img = document.createElement('img');
-    if (i === 0 && firstSmall && firstSmall !== url) {
+    // Perf E: photos 2 onward load their 1200px copy; same fallback to the
+    // original as the first photo if the copy fails.
+    const slideSmall = i === 0 ? firstSmall : (small && small.slides && small.slides[i]);
+    if (slideSmall && slideSmall !== url) {
       img.addEventListener('error', () => { img.src = url; }, { once: true });
-      img.src = firstSmall;
+      img.src = slideSmall;
     } else img.src = url;
     img.alt = alt || '';
     img.loading = i === 0 ? 'eager' : 'lazy';
@@ -2137,7 +2173,12 @@ window.buildIgSwiper = function(container, urls, alt, firstSmall) {
       th.className = 'ig-thumb' + (i === 0 ? ' active' : '');
       th.setAttribute('aria-label', `Go to photo ${i + 1} of ${urls.length}`);
       const timg = document.createElement('img');
-      timg.src = url;
+      // Perf E: the strip shows the 400px copy, original on failure.
+      const thumbSmall = small && small.thumbs && small.thumbs[i];
+      if (thumbSmall && thumbSmall !== url) {
+        timg.addEventListener('error', () => { timg.src = url; }, { once: true });
+        timg.src = thumbSmall;
+      } else timg.src = url;
       timg.alt = '';
       timg.loading = 'lazy';
       timg.draggable = false;
@@ -10019,6 +10060,12 @@ const loadSellerReviews = loadUserReviews;
 // Shows up to 5 most-recent delivered orders. NEVER include buyer info.
 async function loadRecentSoldOrders(sellerId) {
   if (!sellerId) return [];
+  // 2026-12-03 (founder-approved edit): an order can be read only by its
+  // buyer and its seller (firestore.rules), so for anyone else this request
+  // was always refused and logged an error on every profile view. Only the
+  // seller looking at their own profile asks. Rules are unchanged.
+  const __me = window.CURRENT_USER && window.CURRENT_USER.uid;
+  if (!__me || __me !== sellerId) return [];
   try {
     const { getFirestore, collection, query, where, getDocs, orderBy, limit } =
       await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
