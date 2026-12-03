@@ -61,6 +61,7 @@
   td .ok { color: var(--ok); font-weight: 700; }
   td .warn { color: var(--warn); display: block; }
   td .ai { color: var(--green-600); font-size: .8rem; display: block; }
+  td .note { display: block; }
   td a { color: var(--green-700); font-weight: 700; }
   .bar { height: 10px; background: #ece9df; border-radius: 999px; overflow: hidden; margin: 10px 0 6px; }
   .bar > div { height: 100%; width: 0; background: var(--green-600); transition: width .3s; }
@@ -71,6 +72,11 @@
   .terms-text { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: .85rem; color: var(--ink); background: #fcfbf8; margin: 10px 0; }
   .terms-text h4 { margin: 12px 0 4px; font-size: .9rem; }
   code { background: #f1efe8; padding: 1px 5px; border-radius: 5px; font-size: .85em; }
+  select, input.fill { font: inherit; font-size: .92rem; padding: 9px 12px; border: 1.5px solid #c9c4b5; border-radius: 10px; background: #fff; color: var(--ink); max-width: 100%; min-width: 0; }
+  label.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-width: 100%; font-size: .95rem; }
+  .mapgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 16px; margin-top: 12px; }
+  .mapgrid label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 700; min-width: 0; }
+  th.sel, td.sel { width: 1%; }
   @media (max-width: 600px) { h1 { font-size: 1.6rem; } .card { padding: 16px; } }
 </style>
 </head>
@@ -101,6 +107,8 @@
 
     <div class="card">
       <h2><span class="step">2</span>Choose your files</h2>
+      <div class="row"><label class="pick"><strong>Import from</strong><select id="preset"></select></label></div>
+      <p class="note hidden" id="presetNote"></p>
       <div class="row">
         <label class="file"><strong>Spreadsheet (CSV or Excel)</strong><span>Up to 200 rows. Excel files must be .xlsx; the first sheet is used.</span><br><input type="file" id="csvInput" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
         <label class="file"><strong>Photos (optional)</strong><span>A .zip, or select the image files. Matched by file name.</span><br><input type="file" id="photoInput" accept=".zip,application/zip,image/*" multiple></label>
@@ -109,6 +117,16 @@
         <span><strong>Use AI to fill missing details and suggest prices</strong><br>
         <span class="note">Off by default. Reads your uploaded photos (not photo links) for rows with blank details or price. Uses your daily AI assists (25 a day) and only fills blank cells; you review everything before listing.</span></span></label>
       <div id="pickMsg"></div>
+      <div id="mapSaved" class="row hidden"><span class="note">Used your saved column mapping for this file layout.</span><button class="btn ghost" id="mapChange" type="button">Change mapping</button></div>
+    </div>
+
+    <div id="mapCard" class="card hidden">
+      <h2>Match your columns</h2>
+      <p>Pick the column in your file for each TeeBox field. Title and Price are required. Fields left as (none) show as needs info.</p>
+      <div class="mapgrid" id="mapGrid"></div>
+      <p class="note" style="margin-top:10px">Photo links: numbered columns (Image 1, Image 2, ...) are read together. Links must start with https.</p>
+      <div class="row"><button class="btn" id="mapApply" type="button">Apply mapping</button></div>
+      <div id="mapMsg"></div>
     </div>
 
     <div id="termsBox" class="card hidden">
@@ -130,6 +148,20 @@
         <button class="btn ghost" id="dlErrors" type="button">Download error report</button>
       </div>
       <div id="aiMsg"></div>
+      <div id="fillBar" class="hidden" style="margin-bottom:12px">
+        <p class="note" style="margin:0">Tick rows, then set a value for all of them. Changed rows are checked again.</p>
+        <div class="row">
+          <button class="btn ghost" id="selNeed" type="button">Select rows that need info</button>
+          <button class="btn ghost" id="confirmCat" type="button">Confirm suggested categories</button>
+          <span class="note" id="selCount"></span>
+        </div>
+        <div class="row">
+          <select id="fillField" aria-label="Field to set"></select>
+          <span id="fillValue"></span>
+          <button class="btn" id="fillBtn" type="button">Set for selected</button>
+        </div>
+        <div id="fillMsg"></div>
+      </div>
       <div class="tablewrap"><table id="preview"></table></div>
     </div>
 
@@ -145,6 +177,7 @@
 </main>
 
 <script src="/assets/vendor/fflate-0.8.2.min.js"></script>
+<script src="/assets/bulk-import-presets.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
 import { initializeAuth, browserLocalPersistence, onAuthStateChanged, connectAuthEmulator, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
@@ -179,8 +212,13 @@ const MAX_ROWS = 200, BATCH = 10;
 const BASE_COLS = ["title", "brand", "category", "browse_category", "condition", "price", "quantity", "description", "photo_urls", "photo_files"];
 let SPECS = null, SPEC_COLS = [];
 let user = null, rows = [], photoMap = new Map(), uploadId = null, lastResults = [];
+// Import presets (assets/bulk-import-presets.js): another tool's export -> the same rows.
+const TBI = window.TBImport;
+let preset = "template", importInfo = null, lastFile = null;
+const isImport = () => preset !== "template";
 
 function msg(el, kind, text) { el.innerHTML = ""; if (!text) return; const d = document.createElement("div"); d.className = "msg " + kind; d.textContent = text; el.appendChild(d); }
+function addMsg(el, kind, text) { const d = document.createElement("div"); d.className = "msg " + kind; d.textContent = text; el.appendChild(d); }
 // Same seller + same file = same upload: re-uploading a file resumes it (rows
 // already listed are skipped, e.g. after a held upload is approved).
 async function stableUploadId(text) {
@@ -363,6 +401,8 @@ async function loadPhotos(fileList) {
 // ── Preview (server check-only pass: identical rules and messages) ───────
 async function refresh() {
   const pick = $("pickMsg"); msg(pick, "", "");
+  for (const id of ["mapCard", "mapSaved", "fillBar"]) $(id).classList.add("hidden");
+  msg($("fillMsg"), "", "");
   const f = $("csvInput").files[0];
   if (!f) return;
   try {
@@ -372,8 +412,23 @@ async function refresh() {
       if (f.size > 20 * 1024 * 1024) throw new Error("That workbook is over 20 MB. Remove any pictures from it, or save the sheet as .csv.");
       grid = parseXlsx(new Uint8Array(await f.arrayBuffer())); text = gridToCsv(grid);
     } else { text = await f.text(); grid = parseCsv(text); }
+    let id = $("preset").value;
+    // Left on the template but the file is another tool's export: switch to it.
+    if (id === "template" && grid.length) {
+      const d = TBI.detect(grid[0]);
+      if (d) { id = d; $("preset").value = d; presetNote(); addMsg(pick, "ok", `Detected: ${presetLabel(d)}.`); }
+    }
+    if (id !== "template") {
+      lastFile = { id, grid, text };
+      if (!TBI.isGeneric(id)) return await runImport(id, grid, text, null);
+      const saved = grid.length ? loadMapping(grid[0]) : null;
+      if (!saved) return showMapper(TBI.suggestMapping(grid[0] || []));
+      $("mapSaved").classList.remove("hidden");
+      return await runImport(id, grid, text, saved);
+    }
     const { list, unknown } = rowsFromCsv(grid);
     photoMap = await loadPhotos([...$("photoInput").files]);
+    preset = "template"; importInfo = null;
     rows = list; uploadId = await stableUploadId(text);
     for (const r of rows) {
       r.files = []; r.missingFiles = [];
@@ -387,9 +442,114 @@ $("csvInput").addEventListener("change", refresh);
 $("photoInput").addEventListener("change", refresh);
 $("aiToggle").addEventListener("change", () => render());
 
+// ── Import presets ───────────────────────────────────────────────────────
+const presetLabel = (id) => (TBI.PRESETS.find((p) => p.id === id) || {}).label || id;
+for (const p of TBI.PRESETS) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.label; $("preset").appendChild(o); }
+function presetNote() {
+  const id = $("preset").value, n = $("presetNote");
+  const who = { vendoo: "Vendoo", listperfectly: "List Perfectly" }[id];
+  n.textContent = who ? `There's no ${who} preset yet, so you match the columns yourself, as for a generic CSV.` : "";
+  n.classList.toggle("hidden", !who);
+}
+$("preset").addEventListener("change", () => { presetNote(); refresh(); });
+
+// Converted rows -> the same row objects the template makes. Nothing is guessed
+// except a suggested category, which the seller must confirm before listing.
+async function runImport(id, grid, text, mapping) {
+  const res = TBI.convert(id, grid, { mapping: mapping || {}, conditions: SPECS.conditions });
+  const skippedText = res.skipped.map((x) => `${x.count} ${x.reason}`).join(", ");
+  if (!res.rows.length) throw new Error("Nothing to import from this file." + (skippedText ? ` Skipped: ${skippedText}.` : ""));
+  if (res.rows.length > MAX_ROWS) throw new Error(`This file has ${res.rows.length} rows. Up to ${MAX_ROWS} per upload: split it and upload the rest separately.`);
+  photoMap = await loadPhotos([...$("photoInput").files]);
+  preset = id; importInfo = { skipped: res.skipped, skippedText };
+  rows = res.rows.map((c, i) => ({ rowNumber: i + 1,
+    input: { title: c.title, brand: c.brand, category: c.category, cat: c.browse_category, condition: c.condition, price: c.price,
+      quantity: c.quantity, description: c.description, specs: { ...c.specs } },
+    photoUrls: c.photoUrls, photoFileNames: c.photoFiles, aiFilled: [],
+    categoryGuessed: c.categoryGuessed, needQuantity: c.needQuantity, refuse: c.refuse, sel: false }));
+  // A different preset or mapping of the same file is a different upload.
+  const m = TBI.isGeneric(id) ? TBI.GENERIC_FIELDS.map((f) => [f.key, (mapping || {})[f.key] || ""]) : null;
+  uploadId = await stableUploadId(`preset:${id}\nmapping:${JSON.stringify(m)}\n${text}`);
+  for (const r of rows) {
+    r.files = []; r.missingFiles = [];
+    for (const n of r.photoFileNames) { const file = photoMap.get(n.toLowerCase()); if (file) r.files.push(file); else r.missingFiles.push(n); }
+  }
+  await check(rows);
+}
+
+// Generic column mapper, remembered in this browser per header row.
+const mapKey = (headers) => "tbImportMap:" + headers.map((h) => String(h).trim()).join("\u001f");
+function loadMapping(headers) {
+  try { const m = JSON.parse(localStorage.getItem(mapKey(headers)) || "null"); return m && m.title && m.price ? m : null; } catch (_e) { return null; }
+}
+function saveMapping(headers, m) { try { localStorage.setItem(mapKey(headers), JSON.stringify(m)); } catch (_e) { /* private mode: not remembered */ } }
+function showMapper(m) {
+  $("previewCard").classList.add("hidden"); $("mapSaved").classList.add("hidden"); $("fillBar").classList.add("hidden");
+  const heads = [...new Set(lastFile.grid[0].map((h) => String(h).trim()).filter(Boolean))];
+  const g = $("mapGrid"); g.innerHTML = "";
+  for (const f of TBI.GENERIC_FIELDS) {
+    const l = document.createElement("label"); l.textContent = f.label + (f.required ? " (required)" : "");
+    const s = document.createElement("select"); s.dataset.key = f.key;
+    for (const h of ["", ...heads]) { const o = document.createElement("option"); o.value = h; o.textContent = h || "(none)"; s.appendChild(o); }
+    s.value = m[f.key] && heads.includes(m[f.key]) ? m[f.key] : "";
+    l.appendChild(s); g.appendChild(l);
+  }
+  msg($("mapMsg"), "", "");
+  $("mapCard").classList.remove("hidden");
+}
+$("mapApply").addEventListener("click", async () => {
+  const m = {};
+  for (const s of $("mapGrid").querySelectorAll("select")) if (s.value) m[s.dataset.key] = s.value;
+  if (!m.title || !m.price) return msg($("mapMsg"), "bad", "Pick the columns for Title and Price.");
+  saveMapping(lastFile.grid[0], m);
+  $("mapCard").classList.add("hidden");
+  try { await runImport(lastFile.id, lastFile.grid, lastFile.text, m); }
+  catch (e) { msg($("pickMsg"), "bad", e.message || String(e)); $("previewCard").classList.add("hidden"); }
+});
+$("mapChange").addEventListener("click", () => showMapper(loadMapping(lastFile.grid[0]) || TBI.suggestMapping(lastFile.grid[0])));
+
+// "Needs info" (blank fields the seller can fill) vs real errors.
+const NEED_FIELDS = { condition: "condition", category: "category", cat: "browse category", brand: "brand", price: "price", photos: "photos" };
+const catKey = (r) => String(r.input.category || "").trim().toLowerCase().replace(/ /g, "-");
+const blank = (v) => !String(v == null ? "" : v).trim();
+function blankFor(r, field) {
+  if (field === "photos") return !(r.photoUrls.length + r.files.length);
+  if (field.startsWith("spec:")) return blank(r.input.specs[field.slice(5)]);
+  return blank(r.input[field]);
+}
+function specLabel(r, k) {
+  const c = SPECS.categories[catKey(r)]; const f = c && c.fields.find((x) => x.k === k);
+  return (f ? f.label : k).toLowerCase();
+}
+function triage(r) {
+  if (r.refuse) return { need: [], errs: [r.refuse] };
+  const need = [], errs = [];
+  for (const e of (r.check && r.check.errors) || []) {
+    const f = String(e.field || "");
+    if ((NEED_FIELDS[f] || f.startsWith("spec:")) && blankFor(r, f)) need.push(f.startsWith("spec:") ? specLabel(r, f.slice(5)) : NEED_FIELDS[f]);
+    else errs.push(e.message);
+  }
+  if (r.needQuantity && blank(r.input.quantity)) need.push("quantity");
+  if (r.missingFiles.length) errs.push(`Photo file${r.missingFiles.length > 1 ? "s" : ""} not found in your photos: ${r.missingFiles.join(", ")}.`);
+  return { need: [...new Set(need)], errs };
+}
+function rowState(r) {
+  if (ready(r)) return "ready";
+  return triage(r).errs.length ? "fix" : "info";
+}
+// Everything that keeps a row from listing, as text (error report, results).
+function rowProblems(r) {
+  if (!isImport()) return rowErrors(r);
+  const t = triage(r); const out = [...t.errs];
+  if (t.need.length) out.push("Needs info: " + t.need.join(", "));
+  if (r.categoryGuessed && !r.refuse) out.push("Confirm the suggested category.");
+  return out;
+}
+
 function payload(r) { return { rowNumber: r.rowNumber, input: r.input, photoUrls: r.photoUrls, photoFiles: r.files.length }; }
 
 async function check(list) {
+  list = list.filter((r) => !r.refuse); // refused rows (for parts) are never sent
   $("previewCard").classList.remove("hidden"); $("goBtn").disabled = true;
   $("summary").innerHTML = '<span class="pill">Checking…</span>';
   for (let i = 0; i < list.length; i += BATCH) {
@@ -411,9 +571,11 @@ function rowErrors(r) {
   if (r.missingFiles.length) errs.push(`Photo file${r.missingFiles.length > 1 ? "s" : ""} not found in your photos: ${r.missingFiles.join(", ")}.`);
   return errs;
 }
-const ready = (r) => r.check && r.check.status === "ok" && !r.missingFiles.length;
+const ready = (r) => r.check && r.check.status === "ok" && !r.missingFiles.length &&
+  !r.refuse && !r.categoryGuessed && !(r.needQuantity && blank(r.input.quantity));
 
 function render() {
+  if (isImport()) return renderImport();
   const ok = rows.filter(ready).length, bad = rows.length - ok;
   $("summary").innerHTML = "";
   const pill = (cls, t) => { const s = document.createElement("span"); s.className = "pill " + cls; s.textContent = t; $("summary").appendChild(s); };
@@ -440,9 +602,153 @@ function render() {
   }
 }
 
+// Preview for imported rows: ready / need info / need fixing, row selection and bulk-fill.
+function renderImport() {
+  const states = rows.map(rowState);
+  const count = (k) => states.filter((x) => x === k).length;
+  const ok = count("ready"), info = count("info"), fix = count("fix");
+  $("summary").innerHTML = "";
+  const pill = (cls, t) => { const s = document.createElement("span"); s.className = "pill " + cls; s.textContent = t; $("summary").appendChild(s); };
+  pill("ok", `${ok} ready`); if (info) pill("warn", `${info} need info`); if (fix) pill("bad", `${fix} need fixing`); pill("", `${rows.length} rows`);
+  if (importInfo && importInfo.skippedText) pill("", `Skipped: ${importInfo.skippedText}`);
+  if (info || fix) pill("warn", "Rows that aren't ready are skipped when you list.");
+  const go = $("goBtn"); go.disabled = !ok; go.textContent = ok ? `List ${ok} item${ok === 1 ? "" : "s"}` : "List items";
+  const aiRows = rows.filter(aiEligible);
+  $("aiBtn").classList.toggle("hidden", !$("aiToggle").checked || !aiRows.length);
+  $("aiBtn").textContent = `Run AI assist on ${aiRows.length} row${aiRows.length === 1 ? "" : "s"}`;
+  const t = $("preview");
+  t.innerHTML = '<tr><th class="sel"><input type="checkbox" id="selAll" aria-label="Select all"></th><th>Row</th><th>Title</th><th>Category</th><th>Condition</th><th>Price</th><th>Photos</th><th>Check</th></tr>';
+  const line = (parent, cls, text) => { const s = document.createElement("span"); s.className = cls; s.textContent = text; parent.appendChild(s); };
+  rows.forEach((r, i) => {
+    const tr = document.createElement("tr");
+    const td = (text, cls) => { const x = document.createElement("td"); if (cls) x.className = cls; x.textContent = text; return x; };
+    const box = document.createElement("input"); box.type = "checkbox"; box.checked = !!r.sel; box.disabled = !!r.refuse;
+    box.setAttribute("aria-label", "Select row " + r.rowNumber);
+    box.addEventListener("change", () => { r.sel = box.checked; syncSelAll(); updateFillBar(); });
+    const selTd = td("", "sel"); selTd.appendChild(box);
+    const catTd = td(r.input.category || "");
+    if (r.categoryGuessed && !r.refuse) line(catTd, "warn", "suggested");
+    const st = document.createElement("td");
+    const tri = triage(r);
+    if (states[i] === "ready") line(st, "ok", "Ready");
+    if (tri.need.length) line(st, "warn", "Needs info: " + tri.need.join(", "));
+    if (r.categoryGuessed && !r.refuse) line(st, "warn", "Confirm the suggested category.");
+    for (const e of tri.errs) line(st, "err", e);
+    if (preset === "ebay-report" && !r.refuse && blank(r.input.description)) line(st, "note", "No description in this file (optional).");
+    if (r.aiFilled.length) line(st, "ai", "AI filled: " + r.aiFilled.join(", "));
+    const n = r.check && r.check.normalized;
+    tr.append(selTd, td(String(r.rowNumber), "num"), td(r.input.title || "(no title)"), catTd, td(r.input.condition || ""),
+      td(n ? "$" + Number(n.ask).toLocaleString() : (r.input.price || ""), "num"),
+      td(`${r.files.length + r.photoUrls.length}` + (r.photoUrls.length ? ` (${r.photoUrls.length} link${r.photoUrls.length > 1 ? "s" : ""})` : ""), "num"), st);
+    t.appendChild(tr);
+  });
+  $("selAll").addEventListener("change", (e) => { for (const r of rows) if (!r.refuse) r.sel = e.target.checked; render(); });
+  syncSelAll();
+  $("fillBar").classList.remove("hidden");
+  updateFillBar();
+}
+function syncSelAll() {
+  const el = $("selAll"); if (!el) return;
+  const can = rows.filter((r) => !r.refuse);
+  el.checked = can.length > 0 && can.every((r) => r.sel);
+}
+
+// Bulk-fill: one value for every selected row. Refused rows can't be changed.
+const selected = () => rows.filter((r) => r.sel && !r.refuse);
+// Detail fields every selected row's category has (select options: the ones all share).
+function commonSpecFields(sel) {
+  if (!sel.length) return [];
+  const cats = [...new Set(sel.map(catKey))];
+  if (cats.some((c) => !SPECS.categories[c])) return [];
+  const lists = cats.map((c) => SPECS.categories[c].fields);
+  return lists[0].map((f) => {
+    const all = lists.map((l) => l.find((g) => g.k === f.k));
+    if (all.some((g) => !g)) return null;
+    if (all.every((g) => !g.options)) return { k: f.k, label: f.label };
+    if (all.some((g) => !g.options)) return null;
+    const options = f.options.filter((o) => all.every((g) => g.options.includes(o)));
+    return options.length ? { k: f.k, label: f.label, options } : null;
+  }).filter(Boolean);
+}
+function fillChoices(sel) {
+  const list = [
+    { v: "category", label: "Category", options: Object.keys(SPECS.categories) },
+    { v: "condition", label: "Condition", options: SPECS.conditions },
+    { v: "brand", label: "Brand" },
+    { v: "quantity", label: "Quantity" },
+  ];
+  if (sel.some((r) => catKey(r) === "other")) list.push({ v: "cat", label: "Browse category", options: SPECS.browseCats });
+  for (const f of commonSpecFields(sel)) list.push({ v: "spec:" + f.k, label: f.label, options: f.options, spec: true });
+  return list;
+}
+let fillSig = "";
+function updateFillBar() {
+  const sel = selected();
+  $("selCount").textContent = `${sel.length} selected`;
+  const anyGuess = rows.some((r) => r.categoryGuessed && !r.refuse);
+  $("confirmCat").classList.toggle("hidden", !anyGuess);
+  $("confirmCat").disabled = !sel.some((r) => r.categoryGuessed);
+  $("fillBtn").disabled = !sel.length;
+  const choices = fillChoices(sel);
+  const fld = $("fillField"), prev = fld.value;
+  fld.innerHTML = "";
+  let group = null;
+  for (const c of choices) {
+    const o = document.createElement("option"); o.value = c.v; o.textContent = c.label;
+    if (c.spec) { if (!group) { group = document.createElement("optgroup"); group.label = "Details"; fld.appendChild(group); } group.appendChild(o); }
+    else fld.appendChild(o);
+  }
+  if (choices.some((c) => c.v === prev)) fld.value = prev;
+  renderFillValue(choices);
+}
+function renderFillValue(choices) {
+  const c = (choices || fillChoices(selected())).find((x) => x.v === $("fillField").value);
+  const sig = c ? c.v + "|" + JSON.stringify(c.options || null) : "";
+  if (sig === fillSig) return;
+  fillSig = sig;
+  const wrap = $("fillValue"); wrap.innerHTML = "";
+  if (!c) return;
+  let el;
+  if (c.options) {
+    el = document.createElement("select");
+    for (const v of ["", ...c.options]) { const o = document.createElement("option"); o.value = v; o.textContent = v || "Choose " + c.label.toLowerCase(); el.appendChild(o); }
+  } else {
+    el = document.createElement("input"); el.type = "text"; el.className = "fill"; el.placeholder = c.label;
+    if (c.v === "quantity") el.inputMode = "numeric";
+  }
+  el.id = "fillVal"; el.setAttribute("aria-label", "Value for " + c.label);
+  wrap.appendChild(el);
+}
+$("fillField").addEventListener("change", () => renderFillValue());
+$("selNeed").addEventListener("click", () => { for (const r of rows) r.sel = !r.refuse && rowState(r) === "info"; render(); });
+$("confirmCat").addEventListener("click", () => {
+  let n = 0;
+  for (const r of selected()) if (r.categoryGuessed) { r.categoryGuessed = false; n++; }
+  msg($("fillMsg"), "ok", `Confirmed the category on ${n} row${n === 1 ? "" : "s"}.`);
+  render();
+});
+$("fillBtn").addEventListener("click", async () => {
+  const sel = selected(); const field = $("fillField").value;
+  const val = String(($("fillVal") || {}).value || "").trim();
+  if (!sel.length || !field) return;
+  if (!val) return msg($("fillMsg"), "bad", "Choose or type a value first.");
+  const label = ($("fillField").selectedOptions[0] || {}).textContent || field;
+  const changed = [];
+  for (const r of sel) {
+    let before;
+    if (field.startsWith("spec:")) { const k = field.slice(5); before = r.input.specs[k]; r.input.specs[k] = val; }
+    else { before = r.input[field]; r.input[field] = val; }
+    if (field === "category") r.categoryGuessed = false;
+    if (String(before == null ? "" : before) !== val) changed.push(r);
+  }
+  msg($("fillMsg"), "ok", `${label} set on ${sel.length} row${sel.length === 1 ? "" : "s"}.`);
+  $("fillBtn").disabled = true;
+  if (changed.length) await check(changed); else render();
+});
+
 $("dlErrors").addEventListener("click", () => {
   const lines = ["row,title,problem"];
-  for (const r of rows) for (const e of rowErrors(r)) lines.push([r.rowNumber, r.input.title, e].map(csvCell).join(","));
+  for (const r of rows) for (const e of rowProblems(r)) lines.push([r.rowNumber, r.input.title, e].map(csvCell).join(","));
   download("teebox-bulk-errors.csv", lines.join("\r\n") + "\r\n");
 });
 
@@ -543,8 +849,9 @@ $("goBtn").addEventListener("click", async () => {
   const list = rows.filter(ready);
   if (!list.length) return;
   $("goBtn").disabled = true; $("aiBtn").disabled = true; $("csvInput").disabled = true; $("photoInput").disabled = true;
+  $("preset").disabled = true; $("fillBar").classList.add("hidden");
   $("progressCard").classList.remove("hidden"); $("progressCard").scrollIntoView({ behavior: "smooth" });
-  lastResults = rows.filter((r) => !ready(r)).map((r) => ({ row: r, status: "skipped", errors: rowErrors(r) }));
+  lastResults = rows.filter((r) => !ready(r)).map((r) => ({ row: r, status: "skipped", errors: rowProblems(r) }));
   let done = 0, held = false;
   const step = () => { $("barFill").style.width = Math.round((done / list.length) * 100) + "%"; $("progressText").textContent = `${done} of ${list.length} rows processed`; };
   step();
