@@ -128,3 +128,136 @@ exports.shopifyGetStatus = onCall(CALLABLE, async (req) => {
     return await service.getStatus(deps(), {uid: req.auth && req.auth.uid});
   } catch (e) { throw toHttps(e); }
 });
+
+// ── Phases 2 to 4 (built 2026-12-03, NOT exported from index.js) ─────────────
+//
+//   shopifySaveReview      (callable) seller's answers for one item
+//   shopifySetItem         (callable) skip / unskip one item
+//   shopifyPublishItems    (callable) queue up to 25 ready items
+//   shopifyStartImport     (callable) start a product import for the seller's shop
+//   shopifyImportWorker    (Firestore) one page of products per step
+//   shopifyPublishWorker   (Firestore) publishes one queued item through the seller API's create path
+//   shopifyEventWorker     (Firestore) queued stock/product webhooks -> price/quantity/removal sync
+//   shopifyReconcile       (schedule)  every 15 minutes: held items, live items, off-sale after uninstall
+//   shopifyOnListingSold   (Firestore) a TeeBox sale lowers Shopify stock (reads quantitySold only)
+
+const {onDocumentWritten, onDocumentUpdated} = require("firebase-functions/v2/firestore");
+const {onSchedule} = require("firebase-functions/v2/scheduler");
+const publisher = require("./lib/shopify/publisher");
+const importer = require("./lib/shopify/importer");
+const syncCore = require("./lib/shopify/syncCore");
+const soldSync = require("./lib/shopify/soldSync");
+const shopApi = require("./lib/shopify/shopApi");
+
+async function scanListingText(fields, uid) {
+  const {scanFields} = require("./moderation/contentFilter");
+  try { return await scanFields(fields, "listing", uid, null); } catch (e) {
+    logger.error("shopify: content scan threw", {error: String(e && e.code || "unexpected")});
+    return {clean: true, degraded: true}; // same as the seller API; moderateListingOnCreate still scans
+  }
+}
+
+function workerDeps(holder) {
+  const {fetchPhoto, storeListingPhoto} = require("./lib/photoFetch");
+  const sellerCfg = require("./lib/sellerApiConfig").resolve("live");
+  const bucket = admin.storage().bucket(sellerCfg.bucket);
+  return {...deps(), holder, auth: admin.auth(), FieldValue: admin.firestore.FieldValue, Timestamp: admin.firestore.Timestamp,
+    nowMs: () => Date.now(), scanText: scanListingText, fetchPhoto: (url) => fetchPhoto(url),
+    storePhoto: ({uid, listingId, index, buffer, contentType, ext}) => storeListingPhoto({bucket, uid, listingId, index, buffer, contentType, ext}),
+    logError: (m, e) => logger.error(m, {error: String(e && e.code || "unexpected")})};
+}
+
+const WORKER = {region: REGION, memory: "512MiB", timeoutSeconds: 300, maxInstances: 5, secrets: [SHOPIFY_TOKEN_KEY]};
+
+exports.shopifySaveReview = onCall(CALLABLE, async (req) => {
+  try {
+    const d = req.data || {};
+    return await publisher.saveReview(deps(), {uid: req.auth && req.auth.uid, itemId: d.itemId, draft: d.draft,
+      applyToProductType: d.applyToProductType === true});
+  } catch (e) { throw toHttps(e); }
+});
+
+exports.shopifySetItem = onCall(CALLABLE, async (req) => {
+  try {
+    const d = req.data || {};
+    return await publisher.setItem(deps(), {uid: req.auth && req.auth.uid, itemId: d.itemId, action: d.action});
+  } catch (e) { throw toHttps(e); }
+});
+
+exports.shopifyPublishItems = onCall(CALLABLE, async (req) => {
+  try {
+    const d = req.data || {};
+    return await publisher.queuePublish(deps(), {uid: req.auth && req.auth.uid, shop: d.shop, itemIds: d.itemIds});
+  } catch (e) { throw toHttps(e); }
+});
+
+exports.shopifyStartImport = onCall({...CALLABLE, secrets: [SHOPIFY_TOKEN_KEY]}, async (req) => {
+  try {
+    const uid = req.auth && req.auth.uid;
+    const shop = String((req.data && req.data.shop) || "");
+    const c = await admin.firestore().doc(`shopifyConnections/${shop}`).get();
+    const a = await admin.firestore().doc(`shopifyApps/${shop}`).get();
+    const cfg = await admin.firestore().doc("config/shopifySync").get();
+    if (!uid || !c.exists || c.data().uid !== uid ||
+        !importer.connectionUsable({cfg: cfg.exists ? cfg.data() : undefined, connection: c.data(), app: a.exists ? a.data() : null})) {
+      throw new ShopifyError("not_available", "Shopify sync isn't available for this shop right now.", 404);
+    }
+    return {importId: await importer.startImport(deps(), {shop, uid})};
+  } catch (e) { throw toHttps(e); }
+});
+
+exports.shopifyImportWorker = onDocumentWritten({...WORKER, document: "shopifyImports/{importId}"}, async (event) => {
+  const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+  const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
+  if (!after || after.status !== "running" || (before && before.step === after.step)) return;
+  await importer.importStep(workerDeps("import-" + event.id), event.params.importId);
+});
+
+exports.shopifyPublishWorker = onDocumentUpdated({...WORKER, document: "shopifyItems/{itemId}"}, async (event) => {
+  const before = event.data.before.data(); const after = event.data.after.data();
+  if (!after || after.state !== "publishing" || (before && before.state === "publishing")) return;
+  const r = await publisher.publishOne(workerDeps("publish-" + event.id), event.params.itemId);
+  logger.info("shopifyPublishWorker", {itemId: event.params.itemId, state: r.state, error: r.error || null});
+});
+
+exports.shopifyEventWorker = onDocumentWritten({...WORKER, document: "shopifyEvents/{webhookId}"}, async (event) => {
+  const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+  const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
+  if (!after || after.status !== "queued" || (before && before.status === "queued")) return;
+  const ref = admin.firestore().doc(`shopifyEvents/${event.params.webhookId}`);
+  try {
+    const r = await syncCore.processEvent(workerDeps("event-" + event.id), {shop: after.shopDomain, topic: after.topic, payload: after.payload});
+    await ref.set({status: "done", items: r.items, doneAtMs: Date.now()}, {merge: true});
+  } catch (e) {
+    logger.error("shopifyEventWorker: failed", {topic: after.topic, error: String(e && e.code || "unexpected")});
+    await ref.set({status: "failed", lastError: String(e && e.code || "unexpected").slice(0, 60)}, {merge: true}); // reconcile covers it
+  }
+});
+
+exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minutes", memory: "512MiB", timeoutSeconds: 540,
+  secrets: [SHOPIFY_TOKEN_KEY]}, async () => {
+  const d = workerDeps("reconcile");
+  const conns = await d.db.collection("shopifyConnections").where("status", "in", ["active", "uninstalled", "disconnected"]).get();
+  for (const c of conns.docs) {
+    const x = c.data();
+    if (x.status !== "active" && !x.listingsPendingOffSale) continue;
+    try {
+      const r = await syncCore.reconcileShop(d, c.id);
+      if (x.status === "active" && !x.webhooksSubscribedAtMs && require("./lib/shopify/config").syncWebhooksOn()) {
+        await shopApi.ensureSubscriptions(d, c.id);
+        await c.ref.update({webhooksSubscribedAtMs: Date.now()});
+      }
+      logger.info("shopifyReconcile", {shop: c.id, done: r.done || 0, ended: r.ended || 0, held: r.held || 0});
+    } catch (e) { logger.error("shopifyReconcile: shop failed", {shop: c.id, error: String(e && e.code || "unexpected")}); }
+  }
+});
+
+// Fires on every listing write; does nothing unless quantitySold went up AND
+// the listing came from Shopify sync. Reads quantitySold only.
+exports.shopifyOnListingSold = onDocumentUpdated({...WORKER, memory: "256MiB", timeoutSeconds: 60, maxInstances: 10,
+  document: "listings/{listingId}"}, async (event) => {
+  const before = event.data.before.data(); const after = event.data.after.data();
+  if (!soldSync.soldIncreased(before, after)) return;
+  const r = await soldSync.pushSold(workerDeps("sold-" + event.id), event.params.listingId);
+  logger.info("shopifyOnListingSold", {listingId: event.params.listingId, outcome: r});
+});
