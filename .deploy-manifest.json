@@ -764,8 +764,68 @@
     "at": "2026-12-03",
     "region": "us-central1"
   },
+  "shopifyClaimConnection": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyDisconnect": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyGetStatus": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyImportWorker": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyListItems": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyOnListingSold": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyPublishItems": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyPublishWorker": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyReconcile": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifySaveReview": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifySetItem": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "shopifyStartImport": {
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
   "shopifyWebhook": {
-    "sha": "697c3906f772264cd6b02e95dce2a2940354cac4",
+    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
     "at": "2026-12-03",
     "region": "us-central1"
   },
