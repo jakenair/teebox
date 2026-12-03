@@ -490,7 +490,7 @@ function showMapper(m) {
   const g = $("mapGrid"); g.innerHTML = "";
   for (const f of TBI.GENERIC_FIELDS) {
     const l = document.createElement("label"); l.textContent = f.label + (f.required ? " (required)" : "");
-    const s = document.createElement("select"); s.dataset.key = f.key;
+    const s = document.createElement("select"); s.dataset.key = f.key; s.addEventListener("change", () => msg($("mapMsg"), "", ""));
     for (const h of ["", ...heads]) { const o = document.createElement("option"); o.value = h; o.textContent = h || "(none)"; s.appendChild(o); }
     s.value = m[f.key] && heads.includes(m[f.key]) ? m[f.key] : "";
     l.appendChild(s); g.appendChild(l);
