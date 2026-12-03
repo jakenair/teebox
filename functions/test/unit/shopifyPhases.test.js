@@ -1,0 +1,360 @@
+"use strict";
+// Shopify sync phases 2 to 4 on an in-memory database and a fake Shopify.
+// Every value here is made up in the test; nothing talks to a network.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const {fakeFirestore, Timestamp, FieldValue} = require("./helpers/fakeFirestore");
+const K = require("../../lib/shopify/tokenCrypto");
+const {sealedTokenFields} = require("../../lib/shopify/tokenRefresh");
+const importer = require("../../lib/shopify/importer");
+const publisher = require("../../lib/shopify/publisher");
+const syncCore = require("../../lib/shopify/syncCore");
+const soldSync = require("../../lib/shopify/soldSync");
+const shopApi = require("../../lib/shopify/shopApi");
+const S = require("../../lib/shopify/service");
+const C = require("../../lib/shopify/config");
+const D = require("../../lib/shopify/docs");
+
+const SHOP = "teebox-sync-test.myshopify.com";
+const LOC = "gid://shopify/Location/9";
+const BUCKET = "https://firebasestorage.googleapis.com/v0/b/teebox-market.firebasestorage.app/o/";
+const DRAFT = {category: "driver", condition: "Very Good", specs: {model: "Qi10", loft: "10.5", flex: "S", dexterity: "RH"}};
+
+const variant = (n, o = {}) => ({id: `gid://shopify/ProductVariant/1${n}`, title: "Default Title", price: "249.99", sku: "S" + n,
+  inventoryPolicy: "DENY", selectedOptions: [{name: "Title", value: "Default Title"}], media: {nodes: []},
+  inventoryItem: {id: `gid://shopify/InventoryItem/2${n}`, tracked: true, requiresShipping: true,
+    inventoryLevel: {quantities: [{name: "available", quantity: 3}]}}, ...o});
+const product = (n, o = {}) => ({id: `gid://shopify/Product/${n}`, title: "TaylorMade Qi10 Driver", vendor: "TaylorMade",
+  productType: "Drivers", tags: [], status: "ACTIVE", isGiftCard: false, requiresSellingPlan: false,
+  descriptionHtml: "<p>Light marks.</p>", description: "Light marks.",
+  media: {nodes: [{mediaContentType: "IMAGE", image: {url: `https://cdn.shopify.com/s/files/1/p${n}.jpg?v=1`}}]},
+  variants: {nodes: [variant(n)], pageInfo: {hasNextPage: false}}, ...o});
+
+/** A fake shop: products, per-item stock/price/status, and a record of every call. */
+function fakeShop(products) {
+  const st = {products, stock: {}, price: {}, status: {}, gone: new Set(), calls: [], adjust: [], keys: new Map(), staleOnce: false, subs: []};
+  for (const p of products) for (const v of p.variants.nodes) {
+    st.stock[v.inventoryItem.id] = v.inventoryItem.inventoryLevel.quantities[0].quantity;
+    st.price[v.inventoryItem.id] = v.price; st.status[v.inventoryItem.id] = p.status;
+  }
+  const answer = (q, vars) => {
+    if (q.includes("TeeBoxProducts")) {
+      const i = vars.after ? Number(vars.after) : 0;
+      const page = st.products.slice(i, i + vars.first);
+      return {products: {nodes: page, pageInfo: {hasNextPage: i + vars.first < st.products.length, endCursor: String(i + vars.first)}}};
+    }
+    if (q.includes("TeeBoxItemState")) {
+      if (st.gone.has(vars.id)) return {inventoryItem: null};
+      return {inventoryItem: {id: vars.id, tracked: true, requiresShipping: true,
+        inventoryLevel: {quantities: [{name: "available", quantity: st.stock[vars.id]}]},
+        variant: {id: "v", price: st.price[vars.id], inventoryPolicy: "DENY", product: {id: "p", status: st.status[vars.id]}}}};
+    }
+    if (q.includes("TeeBoxSold")) {
+      const ch = vars.input.changes[0];
+      if (st.keys.has(vars.key)) return st.keys.get(vars.key);
+      if (st.staleOnce || ch.changeFromQuantity !== st.stock[ch.inventoryItemId]) {
+        st.staleOnce = false;
+        return {inventoryAdjustQuantities: {inventoryAdjustmentGroup: null, userErrors: [{field: ["input"], message: "stale", code: "CHANGE_FROM_QUANTITY_STALE"}]}};
+      }
+      st.stock[ch.inventoryItemId] += ch.delta; st.adjust.push({key: vars.key, delta: ch.delta});
+      const ok = {inventoryAdjustQuantities: {inventoryAdjustmentGroup: {id: "g" + st.adjust.length}, userErrors: []}};
+      st.keys.set(vars.key, ok);
+      return ok;
+    }
+    if (q.includes("TeeBoxSubscriptions")) return {webhookSubscriptions: {nodes: st.subs}};
+    if (q.includes("TeeBoxSubscribe")) { const n = {id: "w" + st.subs.length, topic: vars.topic, uri: vars.uri}; st.subs.push(n); return {webhookSubscriptionCreate: {webhookSubscription: n, userErrors: []}}; }
+    throw new Error("unexpected query");
+  };
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    st.calls.push({url, query: body.query.match(/(query|mutation) (\w+)/)[2], token: init.headers["X-Shopify-Access-Token"]});
+    return {ok: true, status: 200, json: async () => ({data: answer(body.query, body.variables)}), headers: {get: () => C.API_VERSION}};
+  };
+  return {st, fetch};
+}
+
+function world({products = [product(1)], paused = false, conn = {}} = {}) {
+  let clock = 1.75e12;
+  const ring = K.makeKeyring([crypto.randomBytes(32).toString("hex")]);
+  const access = "at_" + crypto.randomBytes(12).toString("hex");
+  const shop = fakeShop(products);
+  const f = fakeFirestore({
+    [`shopifyApps/${SHOP}`]: {shopDomain: SHOP, clientId: "client_abc12345", secretName: "shopify-app-teebox-sync-test", expectedUid: "u1",
+      distribution: "custom", status: "registered"},
+    "config/shopifySync": {paused, testUids: ["u1"], testShops: [SHOP]},
+    [`shopifyConnections/${SHOP}`]: {shopDomain: SHOP, uid: "u1", status: "active", locationGid: LOC, currency: "USD", shopName: "Fairway Finds", ...conn},
+    [`shopifySecrets/${SHOP}`]: sealedTokenFields(ring, SHOP, {accessToken: access, accessTokenExpiresAtMs: clock + 3600e3,
+      refreshToken: "rt_" + crypto.randomBytes(8).toString("hex"), refreshTokenExpiresAtMs: clock + 90 * 864e5}),
+    "users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true},
+    "users/u2": {sellerVerified: true, sellerAge18At: 1},
+  });
+  const stored = [];
+  const deps = {db: f.db, now: () => clock, nowMs: () => clock, serverNow: () => FieldValue.serverTimestamp(), at: (ms) => Timestamp.fromMillis(ms),
+    FieldValue, Timestamp, fetch: shop.fetch, keyring: () => ring, getAppSecret: async () => { throw new Error("not needed"); },
+    sleep: async () => {}, log: {info() {}, warn() {}, error() {}},
+    auth: {getUser: async (uid) => ({uid, emailVerified: true, disabled: false, providerData: []})},
+    scanText: async () => ({clean: true}),
+    fetchPhoto: async (u) => ({buffer: Buffer.from(u), contentType: "image/jpeg", ext: "jpg"}),
+    storePhoto: async ({uid, listingId, index}) => { const u = `${BUCKET}listings%2F${uid}%2F${listingId}%2F${index}.jpg?alt=media`; stored.push(u); return u; },
+    logError: () => {}};
+  return {f, deps, shop, access, stored, tick: (ms) => { clock += ms; }, item: (id) => f.store.get("shopifyItems/" + id)};
+}
+
+const IID = (n) => `teebox-sync-test_2${n}`;
+
+async function importAll(w) {
+  const id = await importer.startImport(w.deps, {shop: SHOP, uid: "u1"});
+  for (let i = 0; i < 20; i++) { const r = await importer.importStep(w.deps, id); if (r !== "continued") return {id, r}; }
+  throw new Error("import did not finish");
+}
+
+async function publishLive(w, n = 1) {
+  await importAll(w);
+  await publisher.saveReview(w.deps, {uid: "u1", itemId: IID(n), draft: DRAFT});
+  const q = await publisher.queuePublish(w.deps, {uid: "u1", shop: SHOP, itemIds: [IID(n)]});
+  assert.deepEqual(q.queued, [IID(n)]);
+  const r = await publisher.publishOne(w.deps, IID(n));
+  assert.equal(r.state, "live", JSON.stringify(r) + JSON.stringify(w.item(IID(n))));
+  return r.listingId;
+}
+
+// ── phase 2 ─────────────────────────────────────────────────────────────────
+
+test("import pages through every product, one item per variant, and creates no listing", async () => {
+  const w = world({products: [1, 2, 3, 4, 5, 6].map((n) => product(n))});
+  const {r, id} = await importAll(w);
+  assert.equal(r, "done");
+  assert.equal(w.f.list("shopifyItems").length, 6);
+  assert.equal(w.f.list("listings").length, 0);
+  const job = w.f.store.get("shopifyImports/" + id);
+  assert.equal(job.status, "done"); assert.equal(job.pages, 2);
+  assert.equal(w.item(IID(1)).state, "needs_info", "category and condition still to answer");
+  assert.ok(w.shop.st.calls.every((c) => c.token === w.access && c.url.includes(`/admin/api/${C.API_VERSION}/graphql.json`)));
+  assert.equal(w.f.store.get(`shopifyConnections/${SHOP}`).counts.needsInfo, 6);
+});
+
+test("import refuses a shop that isn't listed, a disabled app, or an account not on the test list", async () => {
+  for (const tweak of [(w) => w.f.store.set("config/shopifySync", {paused: false, testUids: ["u1"], testShops: []}),
+    (w) => w.f.store.set(`shopifyApps/${SHOP}`, {...w.f.store.get(`shopifyApps/${SHOP}`), status: "disabled"}),
+    (w) => w.f.store.set("config/shopifySync", {paused: false, testUids: ["u9"], testShops: [SHOP]})]) {
+    const w = world(); tweak(w);
+    const {r} = await importAll(w);
+    assert.equal(r, "stopped");
+    assert.equal(w.shop.st.calls.length, 0, "no Shopify call");
+  }
+});
+
+test("a re-import keeps the seller's answers and never moves a live item back to review", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  w.shop.st.products[0].title = "TaylorMade Qi10 Driver Head Only";
+  await importAll(w);
+  const it = w.item(IID(1));
+  assert.equal(it.state, "live"); assert.equal(it.listingId, listingId); assert.deepEqual(it.draft, DRAFT);
+});
+
+test("review: only the seller's own item; price and quantity can't be set; blocked stays blocked", async () => {
+  const w = world({products: [product(1), product(2, {variants: {nodes: [variant(2, {price: "2.00"})]}})]});
+  await importAll(w);
+  await assert.rejects(publisher.saveReview(w.deps, {uid: "u2", itemId: IID(1), draft: DRAFT}), /not found/i);
+  const r = await publisher.saveReview(w.deps, {uid: "u1", itemId: IID(1), draft: {...DRAFT, price: "1.00", quantity: 50}});
+  assert.equal(r.state, "ready");
+  assert.equal(w.item(IID(1)).draft.price, undefined);
+  assert.equal((await publisher.saveReview(w.deps, {uid: "u1", itemId: IID(2), draft: DRAFT})).state, "blocked");
+  const q = await publisher.queuePublish(w.deps, {uid: "u1", shop: SHOP, itemIds: [IID(2)]});
+  assert.deepEqual(q.queued, []);
+});
+
+test("category for a whole product type is remembered and pre-fills the next import", async () => {
+  const w = world({products: [product(1)]});
+  await importAll(w);
+  await publisher.saveReview(w.deps, {uid: "u1", itemId: IID(1), draft: {category: "driver"}, applyToProductType: true});
+  assert.equal(w.f.store.get(`shopifyConnections/${SHOP}`).categoryMap.Drivers, "driver");
+  w.shop.st.products.push(product(2));
+  await importAll(w);
+  assert.equal(w.item(IID(2)).draft.category, "driver");
+});
+
+test("publish: one listing through the shared create path, with its link, at Shopify's price and stock", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  const l = w.f.store.get("listings/" + listingId);
+  assert.equal(l.sellerId, "u1"); assert.equal(l.source, "shopify"); assert.equal(l.ask, 249.99); assert.equal(l.quantity, 3);
+  assert.equal(l.photos.length, 1);
+  assert.deepEqual(w.f.store.get("shopifyLinks/" + listingId).itemId, IID(1));
+  assert.equal(w.item(IID(1)).teeboxSoldSynced, 0);
+  // Counted against the shared daily cap, not the Sell form's.
+  assert.ok(w.f.store.get("users/u1/rateLimits/bulkListingCreate"));
+  // A second publish of the same item does nothing.
+  assert.deepEqual((await publisher.queuePublish(w.deps, {uid: "u1", shop: SHOP, itemIds: [IID(1)]})).queued, []);
+  assert.equal(w.f.list("listings").length, 1);
+});
+
+test("publish while paused, or with text the filter refuses, makes no listing", async () => {
+  const w = world();
+  await importAll(w);
+  await publisher.saveReview(w.deps, {uid: "u1", itemId: IID(1), draft: DRAFT});
+  await publisher.queuePublish(w.deps, {uid: "u1", shop: SHOP, itemIds: [IID(1)]});
+  w.deps.scanText = async () => ({clean: false, category: "x"});
+  assert.deepEqual(await publisher.publishOne(w.deps, IID(1)), {state: "error", error: "content_violation"});
+  assert.equal(w.f.list("listings").length, 0);
+  const p = world({paused: true});
+  await importAll(p);
+  await assert.rejects(publisher.saveReview(p.deps, {uid: "u1", itemId: IID(1), draft: DRAFT}), /isn't available/);
+});
+
+// ── phase 3 ─────────────────────────────────────────────────────────────────
+
+test("sync: Shopify's price and stock reach the listing; a sale on TeeBox not yet pushed is held back", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  w.shop.st.price["gid://shopify/InventoryItem/21"] = "199.00";
+  w.shop.st.stock["gid://shopify/InventoryItem/21"] = 5;
+  assert.equal(await syncCore.syncItem(w.deps, IID(1)), "edited");
+  let l = w.f.store.get("listings/" + listingId);
+  assert.equal(l.ask, 199); assert.equal(l.quantity, 5);
+  // TeeBox sells 2 that Shopify doesn't know yet, and the seller adds 1 in Shopify (5 -> 6):
+  // TeeBox offers 6 - 2 = 4, never 6.
+  w.f.store.set("listings/" + listingId, {...l, quantitySold: 2});
+  w.shop.st.stock["gid://shopify/InventoryItem/21"] = 6;
+  assert.equal(await syncCore.syncItem(w.deps, IID(1)), "edited");
+  l = w.f.store.get("listings/" + listingId);
+  assert.equal(l.quantity - l.quantitySold, 4);
+});
+
+test("sync ends the listing when Shopify sells out, deletes it, or drafts it; never one in checkout", async () => {
+  for (const change of [(st) => { st.stock["gid://shopify/InventoryItem/21"] = 0; },
+    (st) => { st.gone.add("gid://shopify/InventoryItem/21"); },
+    (st) => { st.status["gid://shopify/InventoryItem/21"] = "DRAFT"; }]) {
+    const w = world();
+    const listingId = await publishLive(w);
+    change(w.shop.st);
+    const l = w.f.store.get("listings/" + listingId);
+    w.f.store.set("listings/" + listingId, {...l, quantityReserved: 1, pendingUntil: Timestamp.fromMillis(w.deps.now() + 600e3)});
+    assert.equal(await syncCore.syncItem(w.deps, IID(1)), "held");
+    assert.equal(w.f.store.get("listings/" + listingId).status, "active");
+    assert.equal(w.item(IID(1)).state, "held");
+    w.tick(601e3); // the checkout window lapses: reconcile finishes the job
+    await syncCore.reconcileShop(w.deps, SHOP);
+    const after = w.f.store.get("listings/" + listingId);
+    assert.equal(after.status, "removed"); assert.equal(after.removedVia, "shopify");
+    assert.equal(w.item(IID(1)).state, "ended");
+  }
+});
+
+test("sync leaves a listing the seller ended in TeeBox ended, and a re-import doesn't relist it", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), status: "removed", removedVia: "teebox"});
+  await syncCore.syncItem(w.deps, IID(1));
+  assert.equal(w.item(IID(1)).state, "ended");
+  assert.equal(w.item(IID(1)).listingRemovedBySeller, true);
+  await importAll(w);
+  assert.equal(w.item(IID(1)).state, "ended");
+  assert.equal(w.item(IID(1)).backInStock, false);
+});
+
+test("a price under TeeBox's floor ends the listing instead of leaving a stale price", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  w.shop.st.price["gid://shopify/InventoryItem/21"] = "2.00";
+  assert.equal(await syncCore.syncItem(w.deps, IID(1)), "ended");
+  assert.equal(w.f.store.get("listings/" + listingId).removedReason, "shopify_price_rejected");
+});
+
+test("after an uninstall every synced listing goes off sale (reconcile)", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  w.f.store.set(`shopifyConnections/${SHOP}`, {...w.f.store.get(`shopifyConnections/${SHOP}`), status: "uninstalled", listingsPendingOffSale: true});
+  const r = await syncCore.reconcileShop(w.deps, SHOP);
+  assert.deepEqual(r, {shop: SHOP, ended: 1, held: 0});
+  assert.equal(w.f.store.get("listings/" + listingId).removedReason, "shopify_uninstalled");
+  assert.equal(w.f.store.get(`shopifyConnections/${SHOP}`).listingsPendingOffSale, false);
+});
+
+test("webhook switch: stock topics are ignored while phase 3 is off, queued when on; the event worker syncs by id only", async () => {
+  const secret = crypto.randomBytes(24).toString("hex");
+  const w = world();
+  const listingId = await publishLive(w);
+  w.deps.getAppSecret = async () => secret;
+  const body = JSON.stringify({inventory_item_id: 21, location_id: 9, available: 999});
+  const send = (id, flags) => S.handleWebhook({...w.deps, flags}, {method: "POST", rawBody: Buffer.from(body), headers: {
+    "x-shopify-shop-domain": SHOP, "x-shopify-topic": "inventory_levels/update", "x-shopify-webhook-id": id,
+    "x-shopify-hmac-sha256": crypto.createHmac("sha256", secret).update(body).digest("base64"),
+    "x-shopify-event-id": "e" + id, "x-shopify-triggered-at": new Date(w.deps.now()).toISOString()}});
+  assert.equal((await send("11111111-1111-4111-8111-111111111111", {enabled: true})).status, 200);
+  assert.equal(w.f.store.get("shopifyEvents/11111111-1111-4111-8111-111111111111").status, "ignored");
+  assert.equal(C.SHOPIFY_SYNC_WEBHOOKS, false, "shipped off");
+  assert.equal((await send("22222222-2222-4222-8222-222222222222", {enabled: true, syncWebhooks: true})).status, 200);
+  const ev = w.f.store.get("shopifyEvents/22222222-2222-4222-8222-222222222222");
+  assert.equal(ev.status, "queued");
+  assert.equal(ev.payload.available, undefined, "the body's count is never kept");
+  w.shop.st.stock["gid://shopify/InventoryItem/21"] = 1;
+  const r = await syncCore.processEvent(w.deps, {shop: SHOP, topic: ev.topic, payload: ev.payload});
+  assert.deepEqual(r.outcomes, ["edited"]);
+  assert.equal(w.f.store.get("listings/" + listingId).quantity, 1, "from the fresh read, not the body's 999");
+});
+
+test("subscriptions: only the four sync topics, to our webhook URL, created once", async () => {
+  const w = world();
+  const a = await shopApi.ensureSubscriptions(w.deps, SHOP);
+  assert.deepEqual(a.created, shopApi.SYNC_TOPICS);
+  const b = await shopApi.ensureSubscriptions(w.deps, SHOP);
+  assert.deepEqual(b.created, []);
+  assert.ok(w.shop.st.subs.every((s) => s.uri === C.WEBHOOK_URL));
+});
+
+// ── phase 4 ─────────────────────────────────────────────────────────────────
+
+test("a TeeBox sale lowers Shopify stock once, by the units sold, keyed by the sold count", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  assert.equal(soldSync.soldIncreased({quantitySold: 0}, {quantitySold: 0, status: "sold"}), false);
+  assert.equal(soldSync.soldIncreased({quantitySold: 0}, {quantitySold: 1}), true);
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 2});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "decremented");
+  assert.deepEqual(w.shop.st.adjust, [{key: `teebox-${listingId}-sold-2`, delta: -2}]);
+  assert.equal(w.shop.st.stock["gid://shopify/InventoryItem/21"], 1);
+  assert.equal(w.item(IID(1)).teeboxSoldSynced, 2);
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "up_to_date");
+  // A lost write retried with the same key changes nothing at Shopify.
+  w.f.store.set("shopifyItems/" + IID(1), {...w.item(IID(1)), teeboxSoldSynced: 0});
+  await soldSync.pushSold(w.deps, listingId);
+  assert.equal(w.shop.st.adjust.length, 1);
+  // The sync after our own decrement doesn't put the units back.
+  await syncCore.syncItem(w.deps, IID(1));
+  const l = w.f.store.get("listings/" + listingId);
+  assert.equal(l.quantity - l.quantitySold, 1);
+});
+
+test("a stale count is read again; a double sale is only recorded; a listing not from Shopify is ignored", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  w.shop.st.staleOnce = true;
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 1});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "decremented");
+  w.shop.st.stock["gid://shopify/InventoryItem/21"] = 0; // sold on Shopify too
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 2});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "decremented_oversold");
+  assert.equal(w.item(IID(1)).doubleSaleSuspected, true);
+  assert.equal(w.f.list("orders").length, 0);
+  assert.equal(await soldSync.pushSold(w.deps, "someOtherListing"), "not_synced");
+});
+
+test("a paused sync still lowers Shopify stock; a disabled app does not", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  w.f.store.set("config/shopifySync", {...w.f.store.get("config/shopifySync"), paused: true});
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 1});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "decremented");
+  w.f.store.set(`shopifyApps/${SHOP}`, {...w.f.store.get(`shopifyApps/${SHOP}`), status: "disabled"});
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 2});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "unavailable");
+});
+
+test("item ids from webhook bodies are only numeric Shopify ids", () => {
+  assert.equal(shopApi.gid("InventoryItem", "21"), "gid://shopify/InventoryItem/21");
+  for (const bad of ["../x", "1/2", "", "a".repeat(5), "1".repeat(21)]) assert.equal(shopApi.gid("InventoryItem", bad), null);
+  assert.equal(D.itemId(SHOP, "gid://shopify/InventoryItem/21"), IID(1));
+});

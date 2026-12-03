@@ -21,9 +21,12 @@ const FORBIDDEN = new Function(`return ${block[1]};`)();
 const EXTRA = [
   [/collection\(\s*["']orders["']|doc\(\s*[`"']orders\//, "reads or writes orders"],
   [/require\(\s*["'][^"']*(stripe|paymentIntent|refund|payout)[^"']*["']\s*\)/i, "requires a money module"],
-  // Phase 1 never creates, edits or ends a listing. Relax this line when phase 2 lands.
-  [/collection\(\s*["']listings["']|doc\(\s*[`"']listings\//, "touches listings (phase 1)"],
 ];
+// Phases 2 to 4: listings are touched only by the sync (edits and ends through
+// lib/listingEdit.js) and read by the sold hook (quantitySold only). Creates go
+// through lib/listingCreateWithPhotos.js, never a direct write.
+const LISTING_FILES = ["lib/shopify/syncCore.js", "lib/shopify/soldSync.js"];
+const LISTINGS_RE = /collection\(\s*["']listings["']|doc\(\s*[`"']listings\//;
 
 const FILES = ["shopifySync.js", ...readdirSync(path.join(FN, "lib", "shopify")).filter((f) => f.endsWith(".js")).map((f) => `lib/shopify/${f}`)];
 
@@ -39,6 +42,7 @@ for (const f of FILES) {
         .replace(/\/\*[\s\S]*?\*\//g, "")
         .split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
     for (const [re, why] of [...FORBIDDEN, ...EXTRA]) assert.ok(!re.test(code), `${f} ${why} (${re})`);
+    if (!LISTING_FILES.includes(f)) assert.ok(!LISTINGS_RE.test(code), `${f} touches listings directly`);
   });
 }
 
@@ -57,5 +61,31 @@ test("functions/index.js exports ONLY the phase-1 sign-in and webhook functions"
 
 test("index.js loads with the Shopify exports and nothing else from shopifySync", () => {
   const m = require(path.join(FN, "shopifySync.js"));
-  assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyGetStatus", "shopifyWebhook"]);
+  assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyEventWorker",
+    "shopifyGetStatus", "shopifyImportWorker", "shopifyOnListingSold", "shopifyPublishItems", "shopifyPublishWorker", "shopifyReconcile",
+    "shopifySaveReview", "shopifySetItem", "shopifyStartImport", "shopifyWebhook"]);
+  const index = require(path.join(FN, "index.js"));
+  for (const k of Object.keys(m)) assert.equal(typeof index[k], ["shopifyAuth", "shopifyWebhook"].includes(k) ? "function" : "undefined", k);
+});
+
+test("the sold hook reads quantitySold only from the listing and never writes a listing", () => {
+  const code = readFileSync(path.join(FN, "lib/shopify/soldSync.js"), "utf8").split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
+  const listingReads = [...code.matchAll(/lsnap\.data\(\)\.(\w+)/g)].map((x) => x[1]);
+  assert.deepEqual([...new Set(listingReads)], ["quantitySold"]);
+  assert.ok(!/listings\/\$\{listingId\}`\)\.(set|update|delete)/.test(code));
+  assert.ok(!/tx\.(set|update)\([^)]*listings/.test(code));
+});
+
+test("TeeBox writes to Shopify only a stock DECREASE and its own webhook subscriptions", () => {
+  const api = readFileSync(path.join(FN, "lib/shopify/shopApi.js"), "utf8").split("\n").map((l) => l.replace(/^\s*\/\/.*$/, "")).join("\n");
+  const mutations = [...api.matchAll(/mutation \w+[^{]*\{\s*(\w+)/g)].map((x) => x[1]).sort();
+  assert.deepEqual(mutations, ["inventoryAdjustQuantities", "webhookSubscriptionCreate"]);
+  const {adjustInput} = require(path.join(FN, "lib/shopify/shopApi.js"));
+  const i = adjustInput({inventoryItemGid: "gid://shopify/InventoryItem/1", locationGid: "gid://shopify/Location/2", units: 2, changeFrom: 5, listingId: "L"});
+  assert.equal(i.changes[0].delta, -2);
+  for (const bad of [0, -1, 1.5]) assert.throws(() => adjustInput({inventoryItemGid: "x", locationGid: "y", units: bad, changeFrom: 1, listingId: "L"}));
+  for (const f of FILES) {
+    const code = readFileSync(path.join(FN, f), "utf8");
+    if (f !== "lib/shopify/shopApi.js") assert.ok(!/\bmutation\s+\w+\s*[({]/.test(code), `${f} has a GraphQL mutation`);
+  }
 });
