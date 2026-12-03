@@ -37,6 +37,16 @@
     "region": "us-central1",
     "note": "raw gcloud, topic teebox-budget-guard, env FUNCTION_SIGNATURE_TYPE=cloudevent GUARD_BUDGET_ID GUARD_EMAIL, RESEND_API_KEY"
   },
+  "bulkCreateListings": {
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
+  "bulkPhotoSweep": {
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
   "capiPurchaseOnOrderCreated": {
     "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
     "at": "2026-11-19",
@@ -72,15 +82,14 @@
     "sha": "59ad7e8b71c017f3f51140790f1d4b6fea8e185d"
   },
   "countListingCreate": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
     "at": "2026-12-03",
     "region": "us-central1"
   },
   "createApiConnection": {
-    "sha": "6c80f11",
-    "at": "2026-11-23",
-    "region": "us-central1",
-    "note": "created with raw gcloud, 256Mi max 5"
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
+    "at": "2026-12-03",
+    "region": "us-central1"
   },
   "createBillingPortalSession": {
     "at": "2026-05-15",
@@ -196,6 +205,11 @@
     "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
     "sha": null
   },
+  "finishBulkListings": {
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
   "freezeAccount": {
     "at": "2026-05-29",
     "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
@@ -279,16 +293,14 @@
     "sha": null
   },
   "listApiConnections": {
-    "sha": "6c80f11",
-    "at": "2026-11-23",
-    "region": "us-central1",
-    "note": "created with raw gcloud, 256Mi max 5"
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
+    "at": "2026-12-03",
+    "region": "us-central1"
   },
   "listApiPartners": {
-    "sha": "6c80f11",
-    "at": "2026-11-23",
-    "region": "us-central1",
-    "note": "created with raw gcloud, 256Mi max 5"
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
+    "at": "2026-12-03",
+    "region": "us-central1"
   },
   "listAuthReviews": {
     "sha": "9707bbd79e80ff335269f0fbe66a31647b877156",
@@ -384,7 +396,7 @@
     "region": "us-central1"
   },
   "notifySecurityEvent": {
-    "sha": "2901fe104dbfce22f689ec84f44bfe70d5b33d7e",
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
     "at": "2026-12-03",
     "region": "us-central1"
   },
@@ -653,6 +665,11 @@
     "at": "2026-12-01",
     "region": "us-central1"
   },
+  "reviewBulkUpload": {
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
+    "at": "2026-12-03",
+    "region": "us-central1"
+  },
   "reviewRequestScheduler": {
     "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
     "at": "2026-11-19",
@@ -684,7 +701,7 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "sellerApi": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
+    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
     "at": "2026-12-03",
     "region": "us-central1"
   },
