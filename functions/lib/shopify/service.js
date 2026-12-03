@@ -323,14 +323,15 @@ async function handleWebhook(deps, req) {
     // A repeat delivery. Finished before: nothing runs. Left unfinished by a
     // failed attempt: run again (every phase-1 action is idempotent).
     const prev = await eventRef.get();
-    if (!prev.exists || ["done", "ignored"].includes(prev.data().status)) return page(200, "OK");
+    if (!prev.exists || ["done", "ignored", "queued"].includes(prev.data().status)) return page(200, "OK");
   }
   let status = "done";
   try {
     if (route === "uninstall") await onUninstall(deps, h.shop);
     else if (route === "shop_redact") await redactShop(deps, h.shop);
     else if (route === "customer_compliance") status = "done"; // v1 stores no Shopify customer data: nothing to return or delete
-    else status = "ignored"; // stock and product topics: phase 3
+    else if (route === "later" && config.syncWebhooksOn(deps.flags)) status = "queued"; // phase 3 worker (shopifyEventWorker)
+    else status = "ignored"; // stock and product topics while phase 3 is off
   } catch (e) {
     deps.log && deps.log.error("shopifyWebhook: processing failed", {shop: h.shop, topic: h.topic, error: String(e && e.code || "unexpected")});
     await eventRef.set({status: "retry", attempts: 1, lastError: "processing_failed"}, {merge: true}).catch(() => {});

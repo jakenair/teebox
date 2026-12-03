@@ -13,7 +13,7 @@ const {API_VERSION, EVENT_TTL_DAYS, CLAIM_TTL_MS} = require("./config");
 const APP_STATUSES = ["registered", "installed", "disabled"];
 const CONNECTION_STATUSES = ["pending_claim", "active", "paused", "needs_reauth", "blocked", "uninstalled", "disconnected"];
 const ITEM_STATES = ["needs_info", "ready", "publishing", "live", "held", "ended", "skipped", "blocked", "error"];
-const EVENT_STATUSES = ["received", "done", "retry", "ignored", "failed", "duplicate"];
+const EVENT_STATUSES = ["received", "queued", "done", "retry", "ignored", "failed", "duplicate"];
 const DAY = 86400000;
 
 // Secret Manager secret names a registry row may point at. Anything else is

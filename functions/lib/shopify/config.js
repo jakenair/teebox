@@ -21,6 +21,10 @@
 
 const SHOPIFY_SYNC_ENABLED = true; // test store only: see SHOPIFY_SYNC_OPEN and config/shopifySync
 const SHOPIFY_SYNC_OPEN = false;
+// Phase 3: queue stock and product webhooks for the sync worker instead of
+// ignoring them. OFF: the deployed phase-1 webhook behaves exactly as before
+// (and no such webhooks are subscribed until ensureSubscriptions runs).
+const SHOPIFY_SYNC_WEBHOOKS = false;
 
 // Pinned Admin API / webhook version. Bump once a quarter after a dev-store run.
 const API_VERSION = "2026-10";
@@ -92,6 +96,11 @@ function uidAllowed(uid, cfg, override) {
  * May the sync write to TeeBox listings or Shopify stock for this shop right now?
  * Read fresh inside every writing transaction (design 2.6 layer 2).
  */
+/** Phase-3 webhooks queued? (override.syncWebhooks for tests) */
+function syncWebhooksOn(override) {
+  return override && typeof override.syncWebhooks === "boolean" ? override.syncWebhooks : SHOPIFY_SYNC_WEBHOOKS;
+}
+
 function writesAllowed({cfg, connection, app}, override) {
   if (!syncEnabled(override)) return {ok: false, why: "disabled"};
   if (readSyncConfig(cfg).paused) return {ok: false, why: "paused"};
@@ -103,7 +112,7 @@ function writesAllowed({cfg, connection, app}, override) {
 }
 
 module.exports = {
-  SHOPIFY_SYNC_ENABLED, SHOPIFY_SYNC_OPEN, API_VERSION, SCOPES,
+  SHOPIFY_SYNC_ENABLED, SHOPIFY_SYNC_OPEN, SHOPIFY_SYNC_WEBHOOKS, syncWebhooksOn, API_VERSION, SCOPES,
   FUNCTIONS_ORIGIN, AUTH_FUNCTION_URL, START_PATH, CALLBACK_PATH, APP_URL, REDIRECT_URI, WEBHOOK_URL,
   CONNECTED_TOOLS_URL, STATE_TTL_MS, CLAIM_TTL_MS, REQUEST_SKEW_MS, EVENT_TTL_DAYS, SYNC_LOG_TTL_DAYS, REAUTH_SECONDS,
   syncEnabled, syncOpen, readSyncConfig, uidAllowed, shopAllowed, writesAllowed,
