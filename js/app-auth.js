@@ -2621,7 +2621,7 @@
       window.IS_VERIFIED_SELLER = true;
       { const _c = window.SELLER_CONSENT || {}; window.SELLER_CONSENT = { termsOk: true, ageOk: !!_c.ageOk, ok: !!_c.ageOk }; }
       document.getElementById('verifyBackdrop').classList.remove('open');
-      showToast('You are now a verified TeeBox seller.');
+      showToast('Payouts are set up. Your listings are live.');
       // Route through handleSellClick (not openSellModal directly) so the
       // GATE 1 onboarding check runs — a freshly-verified seller still needs
       // Stripe payout onboarding before they can list.
