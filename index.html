@@ -427,7 +427,7 @@ window.tbEvent = function (name, surface) {
 <script>
 (function(){var l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700;800;900&family=DM+Sans:wght@300;400;500;600;700;800&display=swap';document.head.appendChild(l);})();
 </script>
-<link rel="stylesheet" href="/assets/tokens.css?v=r458">
+<link rel="stylesheet" href="/assets/tokens.css?v=r459">
 <style>
   /* r334 — METRIC-COMPATIBLE FALLBACK FACES.
      The web fonts arrive after first paint (display=swap), and when they swap
@@ -5803,13 +5803,9 @@ window.tbEvent = function (name, surface) {
   .hq-sub, .hq-sell .hq-sub { font-size: var(--text-xs); color: var(--gray-600); }
   .hq-board i.solved { background: var(--gray-600); }
 
-  /* Ticker: kept, but quiet. One plain line on the page background, no
-     coloured arrows or percentages (the delta span is hidden). */
-  .ticker-wrap { background: var(--cream); border-bottom: 1px solid var(--gray-200); padding: var(--space-2) 0; min-height: 0; }
-  .ticker-item { gap: var(--space-2); padding: 0 var(--space-5); border-right: 1px solid var(--gray-200); }
-  .ticker-name { font-size: var(--text-xs); font-weight: 400; color: var(--gray-600); }
-  .ticker-price, body.is-native .ticker-price { font-family: var(--font-body); font-size: var(--text-xs); font-weight: 500; color: var(--gray-900); }
-  .ticker-delta { display: none; }
+  /* Ticker: dropped from home in 2.6.7 (founder, 2026-12-04). The markup is
+     gone; the app script's ticker fill returns early when #tickerTrack is
+     missing. */
 
   /* Section heads. */
   .section-title { font-size: var(--text-lg); font-weight: 500; letter-spacing: 0; }
@@ -6616,7 +6612,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r458</span></div>
+        <span class="auth-build" aria-hidden="true">r459</span></div>
     </div>
   </div>
 </div>
@@ -8385,7 +8381,6 @@ window.tbEvent = function (name, surface) {
     <div class="shops-viewport"><div class="shops-rail" id="featuredShopsRail" role="list"></div></div>
   </section>
 
-  <div class="ticker-wrap"><div class="ticker-track" id="tickerTrack"></div></div>
 
   <!-- r186 §2: APP-ONLY home elements — display:none on the website, shown
        and flex-ordered under body.is-native. Chips reuse the filter-cat
@@ -8542,8 +8537,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r458"></script>
-      <script async src="/js/feed-rank.js?v=r458"></script>
+      <script async src="/js/feed-rank-config.js?v=r459"></script>
+      <script async src="/js/feed-rank.js?v=r459"></script>
       <script>
       (function bootPaintFeed() {
         try {
@@ -10674,12 +10669,12 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r458"></script>
-<script defer src="/js/app-main.js?v=r458"></script>
-<script defer src="/js/checkout-guest.js?v=r458"></script>
-<script defer src="/js/pull-refresh.js?v=r458"></script>
-<script type="module" src="/js/app-auth.js?v=r458"></script>
-<script type="module" src="/js/featured-shops.js?v=r458"></script>
+<script defer src="/js/ship-info.js?v=r459"></script>
+<script defer src="/js/app-main.js?v=r459"></script>
+<script defer src="/js/checkout-guest.js?v=r459"></script>
+<script defer src="/js/pull-refresh.js?v=r459"></script>
+<script type="module" src="/js/app-auth.js?v=r459"></script>
+<script type="module" src="/js/featured-shops.js?v=r459"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
@@ -10709,8 +10704,8 @@ window.confirmPayment = async function() {
      CSP: script is `type="module"` and the import target lives at our origin
      (`./bingo-courses.js`), satisfied by `script-src 'self'`.
      ───────────────────────────────────────────────────────────────────── -->
-<script type="module" src="/js/bingo.js?v=r458"></script>
-<script type="module" src="/js/sunday-nine.js?v=r458"></script>
+<script type="module" src="/js/bingo.js?v=r459"></script>
+<script type="module" src="/js/sunday-nine.js?v=r459"></script>
 </div><!-- /#app-scroll (r171) -->
 </body>
 </html>

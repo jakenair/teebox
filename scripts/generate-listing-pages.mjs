@@ -159,7 +159,7 @@ function listingPage(l) {
   <h1>${name}</h1>
   <div class="price">$${Number(l.ask).toLocaleString()}${l.status !== "active" ? `<span class="cond">Sold</span>` : l.condition ? `<span class="cond">${esc(l.condition)}</span>` : ""}</div>
   <a class="cta" href="/?listing=${l.id}">${l.status === "active" ? "View &amp; buy on TeeBox" : "See similar on TeeBox"} &rarr;</a>
-  <div class="fine">Stripe-secured checkout &middot; 7-day dispute window &middot; 8.5% seller fee</div>
+  <div class="fine">Stripe-secured checkout &middot; 7-day dispute window</div>
   ${specRows.length ? `<dl class="specs">${specRows.map(([k, label]) => `<dt>${esc(label)}</dt><dd>${esc(String(l.specs[k]).slice(0, 120))}</dd>`).join("")}</dl>` : ""}
   ${l.desc ? `<p class="desc">${esc(l.desc.slice(0, 600))}</p>` : ""}
   </div>
