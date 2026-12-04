@@ -2988,6 +2988,7 @@ window.tbEvent = function (name, surface) {
     body.web-searchfirst main > * { order: 4; }
     body.web-searchfirst main > #thanksNovHost { order: -1; }
     body.web-searchfirst main > .hero { order: 0; }
+    body.web-searchfirst main > #featuredShops { order: 0; } /* 2.6.7: right under the hero */
     body.web-searchfirst main > .home-split { order: 1; }
     body.web-searchfirst main > #featuredSellers { order: 2; }
     body.web-searchfirst main > #trending { order: 3; }
@@ -4569,8 +4570,8 @@ window.tbEvent = function (name, surface) {
     .seller-invite { padding: 0 1rem 1rem; }
     .fs-rail { grid-template-columns: 1fr; }
   }
-  /* Featured Shops on TeeBox: admin-curated logo row, last thing on the home
-     page. Hidden (hidden attribute) until js/featured-shops.js has at least
+  /* Featured Shops on TeeBox: admin-curated logo row, directly under the hero
+     tiles (2.6.7; was the last thing on the home page). Hidden (hidden attribute) until js/featured-shops.js has at least
      one active shop. Tiles are fixed-size boxes so a late logo moves nothing:
      a wrapping grid on desktop, one horizontal scroll row on phones. */
   #featuredShops[hidden] { display: none; }
@@ -4592,8 +4593,9 @@ window.tbEvent = function (name, surface) {
     .shops-rail::-webkit-scrollbar { display: none; }
     .shop-tile { width: 132px; height: 92px; padding: var(--space-3); }
   }
-  /* Native home orders its children (r186 block); this row goes last. */
-  body.is-native main > #featuredShops { order: 8; }
+  /* Native home orders its children (r186 block). 2.6.7: this row goes first,
+     above the category chips (the app hides the hero). */
+  body.is-native main > #featuredShops { order: -1; }
   /* Native home is a flex column with explicit orders (see the r186 block):
      the invite sits with the Bingo teaser, the rail just above Trending. */
   body.is-native .seller-invite { order: 2; padding: 10px 14px 0; }
@@ -6351,7 +6353,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r458</span></div>
+        <span class="auth-build" aria-hidden="true">r459</span></div>
     </div>
   </div>
 </div>
@@ -7271,7 +7273,7 @@ window.tbEvent = function (name, surface) {
       <h1>My Shop</h1>
       <p id="dashSubtitle">Your seller dashboard</p>
       <!-- Bulk upload (CSV or Excel), 2026-12 build. Web only; hidden in the app. -->
-      <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;margin-top:6px;font-size:13px;font-weight:700;color:var(--green-700);text-decoration:underline;">Bulk upload (CSV or Excel)</a>
+      <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;margin-top:6px;font-size:13px;font-weight:700;color:var(--gold-300);text-decoration:underline;">Bulk upload (CSV or Excel)</a>
       <script>(function(){try{var n=window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform();if(!n)document.getElementById('dashBulkLink').style.display='inline-block';}catch(_e){}})();</script>
     </div>
     <button class="dash-close" data-action="close-shop-dashboard" type="button" aria-label="Close My Shop">×</button>
@@ -8112,7 +8114,15 @@ window.tbEvent = function (name, surface) {
     </div>
   </section>
 
-  <div class="ticker-wrap"><div class="ticker-track" id="tickerTrack"></div></div>
+
+  <!-- Featured Shops on TeeBox: opt-in shops an admin has approved
+       (featuredShops collection, /admin/featured-shops). Filled and unhidden
+       by js/featured-shops.js; stays hidden when no shop is active.
+       2.6.7: moved up, directly under the hero tiles (founder 2026-12-04). -->
+  <div class="section" id="featuredShops" hidden>
+    <div class="section-header"><h2 class="section-title">Featured Shops on TeeBox</h2></div>
+    <div class="shops-rail" id="featuredShopsRail" role="list"></div>
+  </div>
 
   <!-- r186 §2: APP-ONLY home elements — display:none on the website, shown
        and flex-ordered under body.is-native. Chips reuse the filter-cat
@@ -8269,8 +8279,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r458"></script>
-      <script async src="/js/feed-rank.js?v=r458"></script>
+      <script async src="/js/feed-rank-config.js?v=r459"></script>
+      <script async src="/js/feed-rank.js?v=r459"></script>
       <script>
       (function bootPaintFeed() {
         try {
@@ -8402,13 +8412,6 @@ window.tbEvent = function (name, surface) {
     </div>
   </div>
 
-  <!-- Featured Shops on TeeBox: opt-in shops an admin has approved
-       (featuredShops collection, /admin/featured-shops). Filled and unhidden
-       by js/featured-shops.js; stays hidden when no shop is active. -->
-  <div class="section" id="featuredShops" hidden>
-    <div class="section-header"><h2 class="section-title">Featured Shops on TeeBox</h2></div>
-    <div class="shops-rail" id="featuredShopsRail" role="list"></div>
-  </div>
 </main>
 
 <!-- tb-footer:start -->
@@ -10416,12 +10419,12 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r458"></script>
-<script defer src="/js/app-main.js?v=r458"></script>
-<script defer src="/js/checkout-guest.js?v=r458"></script>
-<script defer src="/js/pull-refresh.js?v=r458"></script>
-<script type="module" src="/js/app-auth.js?v=r458"></script>
-<script type="module" src="/js/featured-shops.js?v=r458"></script>
+<script defer src="/js/ship-info.js?v=r459"></script>
+<script defer src="/js/app-main.js?v=r459"></script>
+<script defer src="/js/checkout-guest.js?v=r459"></script>
+<script defer src="/js/pull-refresh.js?v=r459"></script>
+<script type="module" src="/js/app-auth.js?v=r459"></script>
+<script type="module" src="/js/featured-shops.js?v=r459"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
@@ -10451,8 +10454,8 @@ window.confirmPayment = async function() {
      CSP: script is `type="module"` and the import target lives at our origin
      (`./bingo-courses.js`), satisfied by `script-src 'self'`.
      ───────────────────────────────────────────────────────────────────── -->
-<script type="module" src="/js/bingo.js?v=r458"></script>
-<script type="module" src="/js/sunday-nine.js?v=r458"></script>
+<script type="module" src="/js/bingo.js?v=r459"></script>
+<script type="module" src="/js/sunday-nine.js?v=r459"></script>
 </div><!-- /#app-scroll (r171) -->
 </body>
 </html>

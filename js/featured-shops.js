@@ -100,7 +100,7 @@ if (section && rail) {
   // Whichever comes first: the browser going idle, or the end of the page
   // coming near. The section itself is display:none until it has shops, so
   // the footer is the thing to watch.
-  if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 5000 });
+  if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 1500 });
   else setTimeout(load, 2500);
   const footer = document.querySelector('footer.tb-footer');
   if (footer && 'IntersectionObserver' in window) {
