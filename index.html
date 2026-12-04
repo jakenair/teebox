@@ -2939,6 +2939,7 @@ window.tbEvent = function (name, surface) {
     body.web-searchfirst main > * { order: 4; }
     body.web-searchfirst main > #thanksNovHost { order: -1; }
     body.web-searchfirst main > .hero { order: 0; }
+    body.web-searchfirst main > #featuredShops { order: 0; } /* 2.6.7: band right under the hero */
     body.web-searchfirst main > .home-split { order: 1; }
     body.web-searchfirst main > #featuredSellers { order: 2; }
     body.web-searchfirst main > #trending { order: 3; }
@@ -4520,31 +4521,52 @@ window.tbEvent = function (name, surface) {
     .seller-invite { padding: 0 1rem 1rem; }
     .fs-rail { grid-template-columns: 1fr; }
   }
-  /* Featured Shops on TeeBox: admin-curated logo row, last thing on the home
-     page. Hidden (hidden attribute) until js/featured-shops.js has at least
-     one active shop. Tiles are fixed-size boxes so a late logo moves nothing:
-     a wrapping grid on desktop, one horizontal scroll row on phones. */
+  /* Featured Shops on TeeBox (2.6.7): a full-width logo band right under the
+     hero. A small caption over plain logos on off-white, no tiles, no shadow.
+     Hidden (hidden attribute) until js/featured-shops.js has at least one
+     active shop. When the logos are wider than the screen, the script
+     duplicates the set and the strip scrolls on its own (pauses on hover or
+     keyboard focus; reduced motion = still, swipeable). When they fit, they
+     sit still and centred. */
   #featuredShops[hidden] { display: none; }
-  .shops-rail { display: flex; flex-wrap: wrap; gap: var(--space-3); }
-  .shop-tile { flex: none; box-sizing: border-box; width: 152px; height: 104px; display: flex; align-items: center; justify-content: center;
-    padding: var(--space-4); background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius-lg);
-    color: var(--gray-900); text-decoration: none; overflow: hidden; transition: var(--transition); }
-  .shop-tile:hover { box-shadow: var(--shadow-hover); }
-  .shop-tile:focus-visible { outline: 2px solid var(--gold-400); outline-offset: 2px; }
-  .shop-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .shop-tile-name { font-size: var(--text-body-sm); font-weight: 600; line-height: 1.3; text-align: center; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  #featuredShops { box-sizing: border-box; width: 100%; padding: var(--space-5) 0;
+    background: var(--cream); border-top: 1px solid var(--gray-200); border-bottom: 1px solid var(--gray-200); }
+  .shops-caption { margin: 0 0 var(--space-4); padding: 0 var(--space-4); text-align: center;
+    font-family: var(--font-body); font-size: var(--text-xs); font-weight: 500; line-height: 1.4;
+    letter-spacing: 0.14em; text-transform: uppercase; color: var(--gray-600); }
+  .shops-viewport { overflow: hidden; }
+  .shops-rail { display: flex; align-items: center; justify-content: center; gap: var(--space-7);
+    width: max-content; min-width: 100%; box-sizing: border-box; padding: 0 var(--space-5); }
+  .shops-rail.is-marquee { justify-content: flex-start; min-width: 0; padding: 0;
+    animation: shops-marquee var(--shops-duration, 40s) linear infinite; }
+  .shops-rail.is-marquee > .shop-tile { margin-right: var(--space-7); }
+  .shops-rail.is-marquee { gap: 0; }
+  .shops-viewport:hover .shops-rail.is-marquee,
+  .shops-viewport:focus-within .shops-rail.is-marquee { animation-play-state: paused; }
+  @keyframes shops-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  .shop-tile { flex: none; display: flex; align-items: center; justify-content: center;
+    height: 64px; max-width: 176px; color: var(--gray-900); text-decoration: none; }
+  .shop-tile:hover { opacity: 0.8; }
+  .shop-tile:focus-visible { outline: 2px solid var(--green-700); outline-offset: 4px; }
+  .shop-tile img { height: 100%; width: auto; max-width: 176px; object-fit: contain; display: block; }
+  .shop-tile-name { font-size: var(--text-sm); font-weight: 500; line-height: 1.3; white-space: nowrap; }
   @media (max-width: 720px) {
-    /* On the phone web home, main is a flex column and .section's auto side
-       margins would let this row grow to its content's width. */
-    #featuredShops { width: 100%; }
-    .shops-rail { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
-      scrollbar-width: none; margin: 0 -1rem; padding: 2px 1rem var(--space-1); }
-    .shops-rail::-webkit-scrollbar { display: none; }
-    .shop-tile { width: 132px; height: 92px; padding: var(--space-3); }
+    #featuredShops { padding: var(--space-4) 0; }
+    .shops-caption { margin-bottom: var(--space-3); }
+    .shop-tile { height: 48px; max-width: 136px; }
+    .shop-tile img { max-width: 136px; }
+    .shops-rail { gap: var(--space-6); }
+    .shops-rail.is-marquee > .shop-tile { margin-right: var(--space-6); }
   }
-  /* Native home orders its children (r186 block); this row goes last. */
-  body.is-native main > #featuredShops { order: 8; }
+  @media (prefers-reduced-motion: reduce) {
+    .shops-viewport { overflow-x: auto; scrollbar-width: none; }
+    .shops-viewport::-webkit-scrollbar { display: none; }
+    .shops-rail.is-marquee { animation: none; }
+    .shops-rail.is-marquee > [aria-hidden="true"] { display: none; }
+  }
+  /* Native home orders its children (r186 block): the band sits at the top,
+     above the category chips and Latest. */
+  body.is-native main > #featuredShops { order: 0; }
   /* Native home is a flex column with explicit orders (see the r186 block):
      the invite sits with the Bingo teaser, the rail just above Trending. */
   body.is-native .seller-invite { order: 2; padding: 10px 14px 0; }
@@ -5857,13 +5879,8 @@ window.tbEvent = function (name, surface) {
   .product-card .product-price-val, .product-price-val { font-family: var(--font-body); font-size: var(--text-md); font-weight: 500; letter-spacing: 0; }
   .sold-badge { background: var(--gray-900); border-radius: var(--radius-btn); font-size: var(--text-xs); font-weight: 500; letter-spacing: 0; padding: 4px var(--space-2); }
 
-  /* Featured Shops: logos sit on plain off-white. No tile box, no shadow;
-     the logo keeps object-fit: contain (rule above, unchanged). */
-  .shop-tile { background: var(--cream); border: 0; border-radius: 0; box-shadow: none; padding: var(--space-2); }
-  .shop-tile:hover { box-shadow: none; opacity: 0.8; }
-  .shop-tile:focus-visible { outline: 2px solid var(--green-700); }
-  .shop-tile-name { font-size: var(--text-sm); font-weight: 500; }
-  .shops-rail { gap: var(--space-5); }
+  /* Featured Shops: the logo band is styled in its own block (search
+     "Featured Shops on TeeBox (2.6.7)"). */
 
   /* Mobile tab bar: kept, restyled. White bar, one line on top, no shadow,
      no gold. Sell is a plain tab like the others (the app's raised gold
@@ -8360,6 +8377,14 @@ window.tbEvent = function (name, surface) {
     </div>
   </section>
 
+  <!-- Featured Shops on TeeBox: opt-in shops an admin has approved
+       (featuredShops collection, /admin/featured-shops). Filled and unhidden
+       by js/featured-shops.js; stays hidden when no shop is active. -->
+  <section id="featuredShops" aria-labelledby="featuredShopsTitle" hidden>
+    <h2 class="shops-caption" id="featuredShopsTitle">Featured golf shops</h2>
+    <div class="shops-viewport"><div class="shops-rail" id="featuredShopsRail" role="list"></div></div>
+  </section>
+
   <div class="ticker-wrap"><div class="ticker-track" id="tickerTrack"></div></div>
 
   <!-- r186 §2: APP-ONLY home elements — display:none on the website, shown
@@ -8642,13 +8667,7 @@ window.tbEvent = function (name, surface) {
   <!-- 2.6.7: "How TeeBox Works" is cut from home (founder, 2026-12-04).
        A short version lives on the Sell form and in the FAQ (support.html). -->
 
-  <!-- Featured Shops on TeeBox: opt-in shops an admin has approved
-       (featuredShops collection, /admin/featured-shops). Filled and unhidden
-       by js/featured-shops.js; stays hidden when no shop is active. -->
-  <div class="section" id="featuredShops" hidden>
-    <div class="section-header"><h2 class="section-title">Featured Shops on TeeBox</h2></div>
-    <div class="shops-rail" id="featuredShopsRail" role="list"></div>
-  </div>
+  <!-- 2.6.7: Featured Shops moved to the top of home, under the hero. -->
 </main>
 
 <!-- tb-footer:start -->

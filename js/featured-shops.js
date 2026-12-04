@@ -1,4 +1,4 @@
-// Featured Shops on TeeBox: the logo row at the bottom of the home page.
+// Featured Shops on TeeBox: the logo band at the top of the home page.
 //
 // Shops come from the featuredShops collection (doc id = sellerId), managed
 // at /admin/featured-shops. Only docs with active == true are public, and the
@@ -7,13 +7,22 @@
 //
 // Loaded as a module AFTER app-auth.js: it reuses the Firebase app that file
 // initialised (getApp() from the same SDK URL) and never creates a second
-// one. Nothing is fetched until the browser is idle or the bottom of the page
-// is near. Any failure leaves the section hidden and logs one warning.
+// one. The band sits near the top, so the last list seen is kept in
+// localStorage and drawn at once on the next visit (no jump when Firestore
+// answers); the fresh list replaces it. Any failure leaves the section as it
+// was and logs one warning.
+//
+// When one set of logos is wider than the screen, the set is drawn twice (the
+// copy hidden from screen readers and the keyboard) and CSS scrolls the strip
+// by half its width, forever. When it fits, the logos sit still and centred.
 const SDK = 'https://www.gstatic.com/firebasejs/12.12.0/';
 const MAX_SHOPS = 48;
 
 const section = document.getElementById('featuredShops');
 const rail = document.getElementById('featuredShopsRail');
+const viewport = rail && rail.parentElement;
+const CACHE_KEY = 'tb_featured_shops_v1';
+const SPEED_PX_PER_S = 40;
 
 // Local test hook: a page served over plain http from localhost may hand the
 // loader its shops instead of Firestore. Never honoured on the live site or
@@ -71,15 +80,62 @@ function tileFor(shop) {
   if (!shop.logoUrl) { nameFallback(a, shop.displayName); return a; }
   const img = document.createElement('img');
   img.alt = shop.displayName;
-  img.loading = 'lazy';
   img.decoding = 'async';
-  img.width = 120;
-  img.height = 72;
   // A logo that fails to load becomes the shop's name, never a broken image.
   img.addEventListener('error', () => nameFallback(a, shop.displayName), { once: true });
   img.src = shop.logoUrl;
   a.append(img);
   return a;
+}
+
+function readCache() {
+  try { return clean(JSON.parse(localStorage.getItem(CACHE_KEY) || '[]').map((s) => ({ ...s, active: true }))); }
+  catch (_e) { return []; }
+}
+function writeCache(shops) {
+  try {
+    if (shops.length) localStorage.setItem(CACHE_KEY, JSON.stringify(shops));
+    else localStorage.removeItem(CACHE_KEY);
+  } catch (_e) { /* private mode or full: draw without a cache */ }
+}
+
+// Marquee only when one set doesn't fit. Measured with the copy removed, so
+// resizing in either direction gives the right answer.
+function layout() {
+  rail.classList.remove('is-marquee');
+  rail.querySelectorAll('[data-copy]').forEach((n) => n.remove());
+  const originals = Array.from(rail.children);
+  if (!originals.length || rail.scrollWidth <= viewport.clientWidth) return;
+  for (const n of originals) {
+    const c = n.cloneNode(true);
+    c.dataset.copy = '1';
+    c.setAttribute('aria-hidden', 'true');
+    c.setAttribute('tabindex', '-1');
+    c.removeAttribute('role');
+    rail.append(c);
+  }
+  rail.classList.add('is-marquee');
+  const half = rail.scrollWidth / 2;
+  rail.style.setProperty('--shops-duration', Math.max(12, Math.round(half / SPEED_PX_PER_S)) + 's');
+}
+
+let drawn = '';
+function draw(shops) {
+  const key = JSON.stringify(shops);
+  if (key === drawn) return;
+  drawn = key;
+  if (!shops.length) { section.hidden = true; rail.replaceChildren(); return; }
+  const tiles = shops.map(tileFor);
+  rail.replaceChildren(...tiles);
+  section.hidden = false;
+  layout();
+  // Logo widths are only known once they load; lay out again then.
+  const imgs = tiles.map((t) => t.querySelector('img')).filter((i) => i && !i.complete);
+  if (imgs.length) {
+    Promise.all(imgs.map((i) => new Promise((r) => {
+      i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true });
+    }))).then(layout);
+  }
 }
 
 let started = false;
@@ -88,28 +144,21 @@ async function load() {
   started = true;
   try {
     const shops = clean(await fetchShops());
-    if (!shops.length) return;
-    rail.replaceChildren(...shops.map(tileFor));
-    section.hidden = false;
+    draw(shops);
+    writeCache(shops);
   } catch (e) {
     console.warn('[featured-shops] not shown:', (e && (e.code || e.message)) || e);
   }
 }
 
-if (section && rail) {
-  // Whichever comes first: the browser going idle, or the end of the page
-  // coming near. The section itself is display:none until it has shops, so
-  // the footer is the thing to watch.
-  if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 5000 });
-  else setTimeout(load, 2500);
-  const footer = document.querySelector('footer.tb-footer');
-  if (footer && 'IntersectionObserver' in window) {
-    // The app scrolls inside #app-scroll, the web scrolls the page.
-    const box = document.getElementById('app-scroll');
-    const scroller = box && /auto|scroll/.test(getComputedStyle(box).overflowY) ? box : null;
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((en) => en.isIntersecting)) { io.disconnect(); load(); }
-    }, { root: scroller, rootMargin: '800px 0px' });
-    io.observe(footer);
-  }
+if (section && rail && viewport) {
+  if (!isLocalTest) draw(readCache());
+  let t = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(t);
+    t = setTimeout(() => { if (!section.hidden) layout(); }, 150);
+  });
+  // The band is near the top: fetch as soon as the page has settled.
+  if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 1500 });
+  else setTimeout(load, 800);
 }
