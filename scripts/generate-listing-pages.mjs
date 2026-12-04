@@ -119,27 +119,32 @@ function listingPage(l) {
 <meta name="twitter:title" content="${name}" />
 <meta name="twitter:image" content="${img}" />
 <script type="application/ld+json">${jsonld}</script>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600&family=DM+Sans:wght@400;500&display=swap" />
+<!-- 2.6.7: the same tokens as the app (one tokens file). -->
+<link rel="stylesheet" href="/assets/tokens.css" />
 <style>
-  :root { --green-950:#0b1a0e; --green-900:#122016; --green-600:#2d5438; --green-700:#22402b;
-    --gold-400:#e0b840; --cream:#faf8f3; --gray-500:#7a7a72; --gray-900:#1c1c18; }
   * { box-sizing:border-box; margin:0; padding:0; }
-  body { font-family:'DM Sans',system-ui,sans-serif; background:var(--cream); color:var(--gray-900); line-height:1.6; }
-  header { background:var(--green-950); padding:1rem 1.4rem; }
-  header a { color:#fff; font-family:Georgia,serif; font-weight:900; font-size:1.4rem; text-decoration:none; }
-  header a span { color:var(--gold-400); }
-  main { max-width:640px; margin:0 auto; padding:1.5rem 1.2rem 3rem; }
+  body { font-family:var(--font-body); font-size:var(--text-md); background:var(--cream); color:var(--gray-900); line-height:1.5; }
+  header { border-bottom:1px solid var(--gray-200); padding:var(--space-4) var(--space-5); }
+  header a { color:var(--gray-900); font-family:var(--font-display); font-weight:600; font-size:var(--text-lg); text-decoration:none; }
+  header a span { color:var(--gold-500); }
+  main { max-width:1120px; margin:0 auto; padding:var(--space-5) var(--space-4) var(--space-7); }
+  .l { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-5); align-items:start; }
+  @media (min-width:900px) { main { padding:var(--space-6) var(--space-5) var(--space-8); } .l { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:var(--space-6); } }
   /* 2026-12-03: height follows the width (the 600x600 attributes squashed tall photos). */
-  img.photo { width:100%; height:auto; aspect-ratio:1 / 1; object-fit:cover; border-radius:14px; background:#eee; }
-  .brand { text-transform:uppercase; letter-spacing:1px; font-size:12px; color:var(--gray-500); font-weight:700; margin-top:1.2rem; }
-  h1 { font-family:Georgia,serif; font-size:1.6rem; line-height:1.25; margin:4px 0 8px; }
-  .price { font-family:Georgia,serif; font-size:2rem; font-weight:800; }
-  .cond { display:inline-block; background:#eaf5ee; color:var(--green-700); border-radius:50px; padding:3px 12px; font-size:12px; font-weight:600; margin-left:10px; vertical-align:middle; }
-  p.desc { margin:1rem 0 1.5rem; color:#3c3c38; }
-  .cta { display:block; text-align:center; background:var(--green-600); color:#fff; border-radius:10px; padding:14px; font-weight:800; font-size:16px; text-decoration:none; }
-  dl.specs { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin:1rem 0 0; font-size:14px; }
-  dl.specs dt { color:var(--gray-500); font-weight:600; }
+  img.photo { width:100%; height:auto; aspect-ratio:1 / 1; object-fit:cover; border-radius:var(--radius-card); background:var(--white); display:block; }
+  .brand { font-size:var(--text-sm); color:var(--gray-600); margin-bottom:4px; }
+  h1 { font-family:var(--font-display); font-size:var(--text-lg); font-weight:500; line-height:1.25; margin:0 0 var(--space-2); }
+  .price { font-family:var(--font-display); font-size:var(--text-lg); font-weight:500; }
+  .cond { font-family:var(--font-body); font-size:var(--text-sm); font-weight:400; color:var(--gray-600); margin-left:var(--space-2); }
+  p.desc { margin:var(--space-5) 0 0; color:var(--gray-900); }
+  .cta { display:flex; align-items:center; justify-content:center; min-height:44px; margin-top:var(--space-4); background:var(--green-700); color:var(--white); border-radius:var(--radius-btn); padding:0 var(--space-5); font-weight:500; font-size:var(--text-sm); text-decoration:none; }
+  .cta:hover { background:var(--gray-900); }
+  dl.specs { display:grid; grid-template-columns:auto 1fr; gap:var(--space-2) var(--space-4); margin:var(--space-5) 0 0; font-size:var(--text-sm); }
+  dl.specs dt { color:var(--gray-600); font-weight:400; }
   dl.specs dd { margin:0; }
-  .fine { font-size:12px; color:var(--gray-500); text-align:center; margin-top:10px; }
+  .fine { font-size:var(--text-xs); color:var(--gray-600); margin-top:var(--space-2); }
 </style>
 <!-- Meta Pixel (web only): loader no-ops in the native shell — see /fb-pixel.js -->
 <script defer src="/fb-pixel.js"></script>
@@ -147,16 +152,18 @@ function listingPage(l) {
 </head>
 <body>
 <header><a href="/"><span>Tee</span>Box</a></header>
-<main>
+<main><div class="l">
   ${l.photo ? `<img class="photo" src="${img}" alt="${name}" width="600" height="600" />` : ""}
+  <div>
   ${brand ? `<div class="brand">${brand}</div>` : ""}
   <h1>${name}</h1>
   <div class="price">$${Number(l.ask).toLocaleString()}${l.status !== "active" ? `<span class="cond">Sold</span>` : l.condition ? `<span class="cond">${esc(l.condition)}</span>` : ""}</div>
-  ${specRows.length ? `<dl class="specs">${specRows.map(([k, label]) => `<dt>${esc(label)}</dt><dd>${esc(String(l.specs[k]).slice(0, 120))}</dd>`).join("")}</dl>` : ""}
-  ${l.desc ? `<p class="desc">${esc(l.desc.slice(0, 600))}</p>` : ""}
   <a class="cta" href="/?listing=${l.id}">${l.status === "active" ? "View &amp; buy on TeeBox" : "See similar on TeeBox"} &rarr;</a>
   <div class="fine">Stripe-secured checkout &middot; 7-day dispute window &middot; 8.5% seller fee</div>
-</main>
+  ${specRows.length ? `<dl class="specs">${specRows.map(([k, label]) => `<dt>${esc(label)}</dt><dd>${esc(String(l.specs[k]).slice(0, 120))}</dd>`).join("")}</dl>` : ""}
+  ${l.desc ? `<p class="desc">${esc(l.desc.slice(0, 600))}</p>` : ""}
+  </div>
+</div></main>
 </body>
 </html>
 `;
