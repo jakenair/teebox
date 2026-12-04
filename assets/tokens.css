@@ -1,0 +1,95 @@
+/* ==========================================================================
+   TeeBox design tokens: the ONE place colours, type, spacing and radii live.
+   2.6.7 visual cleanup (approved 2026-12-04). Loaded first by index.html.
+
+   The system
+   - Type: Playfair Display for headings, DM Sans for everything else.
+     Five sizes: 12 / 14 / 16 / 22 / 36 (36 drops to 30 under 600px).
+     Weights 400 and 500 (600 for the wordmark). No uppercase, no letter-spacing.
+   - Colour: off-white page (--cream), near-black text (--gray-900),
+     secondary text (--gray-600), one line colour (--gray-200), ONE green
+     (--green-700). Gold (--gold-500) is for the wordmark only. Errors keep --red-500.
+   - Spacing: multiples of 8 only: 8 / 16 / 24 / 32 / 48 / 64.
+   - Radii: 8px cards (--radius-card), 4px buttons (--radius-btn). No pills.
+   - No shadows, no gradients, no blur.
+
+   LEGACY tokens below the "legacy" line are kept only so screens that have not
+   been cleaned up yet keep rendering. Do not use them in new code; each cleanup
+   pass moves a screen onto the system tokens above them.
+   ========================================================================== */
+:root {
+  /* ---- System: colour ---- */
+  --cream: #faf8f3;        /* page background */
+  --white: #ffffff;        /* card and input surface */
+  --gray-900: #1c1c18;     /* all text */
+  --gray-600: #5a5a54;     /* secondary text */
+  --gray-200: #e8e8e4;     /* the only line colour */
+  --green-700: #22402b;    /* the one green: primary button, links, selected state */
+  --gold-500: #b8901f;     /* wordmark "Tee" only (was #c9991e) */
+  --red-500: #c0392b;      /* errors */
+
+  /* ---- System: type ---- */
+  --font-display: 'Playfair Display', 'Playfair Fallback', Georgia, serif;
+  --font-body: 'DM Sans', 'DM Sans Fallback', system-ui, sans-serif;
+  --text-xs: 12px;         /* meta: brand, condition, dates */
+  --text-sm: 14px;         /* buttons, nav, labels, grid titles */
+  --text-md: 16px;         /* body text */
+  --text-lg: 22px;         /* section heads, prices */
+  --text-xl: 36px;         /* page titles (30px under 600px) */
+
+  /* ---- System: spacing (8 / 16 / 24 / 32 / 48 / 64) ---- */
+  --space-2: 8px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* ---- System: radii ---- */
+  --radius-card: 8px;
+  --radius-btn: 4px;
+
+  /* ---- Layout (unchanged) ---- */
+  --nav-h: 64px; --cat-bar-h: 48px;
+  --transition: 0.22s cubic-bezier(.4,0,.2,1);
+
+  /* ======================= legacy (do not use in new code) ======================= */
+  --green-950: #0b1a0e; --green-900: #122016; --green-800: #1a3020;
+  --green-600: #2d5438; --green-500: #3a6b47;
+  --green-400: #4d8a5e; --green-300: #6aad7c; --green-200: #9fcfa9;
+  --green-100: #d0e9d4; --green-50: #edf6ee;
+  --gold-700: #7a5c0a; --gold-600: #a07a12;
+  --gold-400: #e0b840; --gold-300: #f0cc6a; --gold-50: #fdf6e3;
+  /* --gold: several rules used bare var(--gold) with no fallback (e.g. .nav-badge). */
+  --gold: #d4af37;
+  --brand-gold: #E3BB45; --brand-cream: #F3ECDB;
+  --gray-50: #f9f9f7; --gray-100: #f4f4f2; --gray-300: #d0d0ca;
+  --gray-400: #a8a89e; --gray-500: #7a7a72; --gray-700: #3c3c38; --gray-800: #2a2a26;
+  --red-100: #fde8e6;
+  --blue-700: #1d4ed8; --blue-500: #3b82f6; --blue-100: #dbeafe;
+  --heart-red: #e74c3c;
+  --up-green: #1a8a3c; --up-bg: #e8f7ed; --dn-red: #c0392b; --dn-bg: #fde8e6;
+  /* Radii collapse onto the two system values. */
+  --radius-sm: var(--radius-btn);
+  --radius-md: var(--radius-card);
+  --radius-lg: var(--radius-card);
+  --radius-xl: var(--radius-card);
+  /* No shadows. */
+  --shadow-card: none; --shadow-hover: none;
+  /* Off-scale spacing (4 / 12 / 96): retire as screens are cleaned up. */
+  --space-1: 4px; --space-3: 12px; --space-9: 96px;
+  /* Old type tokens collapse onto the five sizes. */
+  --text-display-xl: var(--text-xl);
+  --text-display-lg: var(--text-xl);
+  --text-display-md: var(--text-lg);
+  --text-display-sm: var(--text-lg);
+  --text-display-xs: var(--text-md);
+  --text-body-lg: var(--text-md);
+  --text-body-md: var(--text-sm);
+  --text-body-sm: var(--text-sm);
+  --text-body-xs: var(--text-xs);
+  --text-label: var(--text-xs);
+}
+@media (max-width: 600px) {
+  :root { --text-xl: 30px; }
+}

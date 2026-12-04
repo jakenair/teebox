@@ -32,6 +32,7 @@ const SHELL = [
   '/apple-touch-icon.png',
   '/assets/splash-wordmark.png',
   '/assets/footer.css',
+  '/assets/tokens.css?v=' + REV,
   '/offline.html',
   '/404.html',
 ];

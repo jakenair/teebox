@@ -425,8 +425,9 @@ window.tbEvent = function (name, surface) {
      below so it never blocks; the r334 metric-compatible fallback faces hold
      the layout until it swaps in. -->
 <script>
-(function(){var l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;800;900&family=DM+Sans:wght@300;400;500;600;700;800&display=swap';document.head.appendChild(l);})();
+(function(){var l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700;800;900&family=DM+Sans:wght@300;400;500;600;700;800&display=swap';document.head.appendChild(l);})();
 </script>
+<link rel="stylesheet" href="/assets/tokens.css?v=r458">
 <style>
   /* r334 — METRIC-COMPATIBLE FALLBACK FACES.
      The web fonts arrive after first paint (display=swap), and when they swap
@@ -459,58 +460,8 @@ window.tbEvent = function (name, surface) {
   @media (hover: none) and (pointer: coarse) {
     input, textarea, select { font-size: 16px !important; }
   }
-  :root {
-    --green-950: #0b1a0e; --green-900: #122016; --green-800: #1a3020; --green-50: #eaf5ee;
-    --green-700: #22402b; --green-600: #2d5438; --green-500: #3a6b47;
-    --green-400: #4d8a5e; --green-300: #6aad7c; --green-200: #9fcfa9;
-    --green-100: #d0e9d4; --green-50: #edf6ee;
-    --gold-700: #7a5c0a; --gold-600: #a07a12; --gold-500: #c9991e;
-    --gold-400: #e0b840; --gold-300: #f0cc6a; --gold-50: #fdf6e3;
-    /* --gold: base gold token. Several rules used bare var(--gold) with no
-       fallback (e.g. .nav-badge) → rendered transparent/invisible; others used
-       var(--gold, #d4af37). Defining it to the existing #d4af37 fallback fixes
-       the bare cases with ZERO change to the fallback cases. */
-    --gold: #d4af37;
-    --cream: #faf8f3; --white: #ffffff;
-    /* r421: brand gold / cream (badges, chips). */
-    --brand-gold: #E3BB45; --brand-cream: #F3ECDB;
-    /* --gray-50 / --gray-600 were used without fallback (broken hover bgs and
-       muted text colors); define them in the ramp. */
-    --gray-50: #f9f9f7;
-    --gray-100: #f4f4f2; --gray-200: #e8e8e4; --gray-300: #d0d0ca;
-    --gray-400: #a8a89e; --gray-500: #7a7a72; --gray-600: #5a5a54; --gray-700: #3c3c38; --gray-800: #2a2a26; --gray-900: #1c1c18;
-    --red-500: #c0392b; --red-100: #fde8e6;
-    --blue-700: #1d4ed8; --blue-500: #3b82f6; --blue-100: #dbeafe;
-    --heart-red: #e74c3c;
-    --up-green: #1a8a3c; --up-bg: #e8f7ed; --dn-red: #c0392b; --dn-bg: #fde8e6;
-    --font-display: 'Playfair Display', 'Playfair Fallback', Georgia, serif;
-    --font-body: 'DM Sans', 'DM Sans Fallback', system-ui, sans-serif;
-    --nav-h: 64px; --cat-bar-h: 48px; --radius-sm: 4px; --radius-md: 8px; --radius-lg: 14px; --radius-xl: 20px;
-    --shadow-card: 0 2px 12px rgba(0,0,0,0.08); --shadow-hover: 0 8px 32px rgba(0,0,0,0.14);
-    --transition: 0.22s cubic-bezier(.4,0,.2,1);
-    /* Spacing ramp (2026-06-05). Token foundations for the audit
-       follow-up; defined here so future sweeps replace ad-hoc values
-       with these consistently. Existing surfaces NOT auto-migrated —
-       use as you touch a section. 4 / 8 / 12 / 16 / 24 / 32 / 48 / 64 / 96. */
-    --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 0.75rem;
-    --space-4: 1rem;    --space-5: 1.5rem; --space-6: 2rem;
-    --space-7: 3rem;    --space-8: 4rem;   --space-9: 6rem;
-    /* Type scale (2026-06-05). Display family for serif heads;
-       body family for the rest. Section heads converge on
-       --text-display-md (1.5rem) — previously drifted between 1.6
-       (.section-title), 1.85 (.dash-header h1), 1.25 (.bingo-title /
-       .inbox-header h2), 1.15 (.dash-section h2). */
-    --text-display-xl: 2.5rem;   /* hero / cover heads */
-    --text-display-lg: 2rem;     /* dashboard h1 */
-    --text-display-md: 1.5rem;   /* section heads */
-    --text-display-sm: 1.25rem;  /* modal heads */
-    --text-display-xs: 1rem;     /* inline heads */
-    --text-body-lg: 16px;
-    --text-body-md: 14px;
-    --text-body-sm: 13px;
-    --text-body-xs: 12px;
-    --text-label: 11px;          /* uppercase tracking labels */
-  }
+  /* 2.6.7: every :root token now lives in /assets/tokens.css (linked above
+     this <style>). Change colours, type, spacing and radii there only. */
   body { font-family: var(--font-body); background: var(--cream); color: var(--gray-900); font-size: 15px; line-height: 1.6; }
 
   .detail-seller { padding: 0.75rem 0; border-top: 1px solid var(--gray-100); border-bottom: 1px solid var(--gray-100); margin: 0.75rem 0 1rem; }
