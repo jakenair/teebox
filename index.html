@@ -5976,6 +5976,74 @@ window.tbEvent = function (name, surface) {
     .detail-sticky-price { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 500; }
     .detail-sticky-bar .btn-buy-now { height: 44px; font-size: var(--text-sm); min-width: 0; padding: 0 var(--space-4); }
   }
+
+  /* ══════════════════════════════════════════════════════════════════
+     2.6.7 VISUAL SYSTEM: MY SHOP (seller dashboard)
+     ══════════════════════════════════════════════════════════════════ */
+  /* Header: off-white with one line, near-black title. This also fixes the
+     "Bulk upload (CSV or Excel)" link, which was dark green on dark green. */
+  .dash-header { background: var(--cream); color: var(--gray-900); border-bottom: 1px solid var(--gray-200); box-shadow: none; padding: var(--space-5) var(--space-6); }
+  .dash-header h1 { font-size: var(--text-xl); font-weight: 500; letter-spacing: 0; }
+  .dash-header p { font-size: var(--text-sm); color: var(--gray-600); margin-top: 4px; }
+  .dash-close { background: none; color: var(--gray-900); border: 1px solid var(--gray-200); border-radius: var(--radius-btn); width: 44px; height: 44px; }
+  .dash-close:hover { background: var(--white); border-color: var(--gray-900); transform: none; }
+  .dash-body { padding: var(--space-6); }
+  /* Stat cards: flat, no gradient bar, no lift, sentence-case labels. */
+  .stats-grid { gap: var(--space-4); margin-bottom: var(--space-4); }
+  .stat-card { border-radius: var(--radius-card); box-shadow: none; padding: var(--space-4); }
+  .stat-card::before { content: none; display: none; }
+  .stat-card:hover { transform: none; box-shadow: none; border-color: var(--gray-200); }
+  @media (hover: none) { .stat-card:hover, .analytics-card:hover { box-shadow: none !important; } }
+  .stat-label, .analytics-card .a-label { font-size: var(--text-xs); font-weight: 400; color: var(--gray-600); text-transform: none; letter-spacing: 0; }
+  .stat-value, .analytics-card .a-value { font-size: var(--text-lg); font-weight: 500; color: var(--gray-900); margin-top: 4px; }
+  .stat-sub, .analytics-card .a-sub { font-size: var(--text-xs); color: var(--gray-600); }
+  /* Week-on-week change: plain text, not a coloured pill. */
+  .stat-delta, .stat-delta.up, .stat-delta.down, .stat-delta.flat { background: none; padding: 0; border-radius: 0; font-size: var(--text-xs); font-weight: 400; color: var(--gray-600); margin-top: var(--space-2); }
+  .analytics-row { gap: var(--space-4); margin-bottom: var(--space-6); }
+  .analytics-card { border-radius: var(--radius-card); padding: var(--space-4); }
+  .analytics-card:hover { transform: none; box-shadow: none; }
+  .analytics-card .a-ico { background: none; color: var(--gray-600); }
+  /* Sections, tabs, range switch. */
+  .dash-section, .advanced-section { border-radius: var(--radius-card); box-shadow: none; }
+  .dash-section { padding: var(--space-5); margin-bottom: var(--space-5); }
+  .dash-section h2 { font-size: var(--text-lg); font-weight: 500; letter-spacing: 0; }
+  .dash-tabs { background: none; padding: 0; gap: var(--space-5); border-radius: 0; border-bottom: 1px solid var(--gray-200); width: 100%; margin-bottom: var(--space-4); }
+  .dash-tab { background: none; border-radius: 0; padding: var(--space-2) 0; font-size: var(--text-sm); font-weight: 400; color: var(--gray-600); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .dash-tab.active { background: none; box-shadow: none; color: var(--gray-900); font-weight: 500; border-bottom-color: var(--green-700); }
+  .dash-tab:hover:not(.active) { color: var(--gray-900); }
+  .dash-range { background: none; padding: 0; gap: var(--space-2); border-radius: 0; }
+  .dash-range button { font-size: var(--text-xs); font-weight: 400; color: var(--gray-600); border: 1px solid transparent; border-radius: var(--radius-btn); padding: 4px var(--space-2); }
+  .dash-range button.active { background: none; box-shadow: none; color: var(--gray-900); font-weight: 500; border-color: var(--gray-900); }
+  .dash-empty { font-size: var(--text-sm); color: var(--gray-600); }
+  .dash-table th { font-size: var(--text-xs); font-weight: 400; color: var(--gray-600); text-transform: none; letter-spacing: 0; }
+  .dash-table td { font-size: var(--text-sm); }
+  .dash-table tbody tr:hover { background: var(--cream); }
+  @media (max-width: 600px) {
+    .dash-header { padding: var(--space-4); }
+    .dash-body { padding: var(--space-4); }
+    .dash-table.sold-table tr, .dash-table.payouts-table tr { border-radius: var(--radius-card); }
+    .dash-table.sold-table td[data-label]::before, .dash-table.payouts-table td[data-label]::before { font-size: var(--text-xs); font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--gray-600); }
+  }
+  /* Advanced insights. */
+  .advanced-toggle { padding: var(--space-4) var(--space-5); }
+  .advanced-toggle:hover { background: var(--cream); }
+  .advanced-toggle .at-title { font-size: var(--text-lg); font-weight: 500; }
+  .advanced-toggle .at-sub { font-size: var(--text-xs); color: var(--gray-600); }
+  .adv-block h3 { font-size: var(--text-xs); font-weight: 400; color: var(--gray-600); text-transform: none; letter-spacing: 0; }
+  .adv-list li, .adv-kv-row { border-bottom-style: solid; font-size: var(--text-sm); }
+  .adv-kv-row .adv-v { font-size: var(--text-md); font-weight: 500; color: var(--gray-900); }
+  /* Ship-it alert and the Pro banner: flat, no gold, no gradient. */
+  .ship-it-banner { background: var(--white); border: 1px solid var(--gray-900); border-left-width: 1px; border-radius: var(--radius-card); }
+  .ship-it-banner .sib-icon { color: var(--gray-900); }
+  .ship-it-banner .sib-title { font-size: var(--text-md); font-weight: 500; }
+  .ship-it-banner .sib-sub { font-size: var(--text-xs); color: var(--gray-600); }
+  .ship-it-banner .sib-cta { border-radius: var(--radius-btn); font-size: var(--text-sm); font-weight: 500; min-height: 44px; }
+  .ship-it-banner .sib-cta:hover { background: var(--gray-900); }
+  .pro-tier-banner { border-radius: var(--radius-card); }
+  .pro-tier-banner.free, .pro-tier-banner.pro { background: var(--white); color: var(--gray-900); border: 1px solid var(--gray-200); }
+  .pro-tier-banner.free .pro-tier-banner-info strong { color: var(--gray-900); }
+  .pro-tier-banner-info strong { font-size: var(--text-sm); font-weight: 500; }
+  .pro-tier-banner-info span, .pro-tier-banner.free .pro-tier-banner-info span { font-size: var(--text-xs); color: var(--gray-600); }
 </style>
 <!-- Meta Pixel (web only): loader no-ops in the native shell — see /fb-pixel.js -->
 <script defer src="/fb-pixel.js"></script>
@@ -7451,7 +7519,7 @@ window.tbEvent = function (name, surface) {
       <h1>My Shop</h1>
       <p id="dashSubtitle">Your seller dashboard</p>
       <!-- Bulk upload (CSV or Excel), 2026-12 build. Web only; hidden in the app. -->
-      <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;margin-top:6px;font-size:13px;font-weight:700;color:var(--green-700);text-decoration:underline;">Bulk upload (CSV or Excel)</a>
+      <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;margin-top:var(--space-2);font-size:var(--text-sm);font-weight:500;color:var(--green-700);text-decoration:underline;text-underline-offset:3px;">Bulk upload (CSV or Excel)</a>
       <script>(function(){try{var n=window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform();if(!n)document.getElementById('dashBulkLink').style.display='inline-block';}catch(_e){}})();</script>
     </div>
     <button class="dash-close" data-action="close-shop-dashboard" type="button" aria-label="Close My Shop">×</button>
@@ -7470,24 +7538,24 @@ window.tbEvent = function (name, surface) {
     <!-- STAT CARDS -->
     <div class="stats-grid">
       <div class="stat-card">
-        <div class="stat-label">Total Revenue</div>
+        <div class="stat-label">Total revenue</div>
         <div class="stat-value" id="statRevenue" data-count="0" data-prefix="$">$0</div>
         <div class="stat-sub" id="statRevenueSub">All time</div>
         <span class="stat-delta flat" id="statRevenueDelta" title="vs previous 7 days">—</span>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Items Sold</div>
+        <div class="stat-label">Items sold</div>
         <div class="stat-value" id="statSold" data-count="0">0</div>
         <div class="stat-sub" id="statSoldSub">All time</div>
         <span class="stat-delta flat" id="statSoldDelta" title="vs previous 7 days">—</span>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Active Listings</div>
+        <div class="stat-label">Active listings</div>
         <div class="stat-value" id="statActive" data-count="0">0</div>
         <div class="stat-sub">Currently for sale</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Avg. Sale Price</div>
+        <div class="stat-label">Avg. sale price</div>
         <div class="stat-value" id="statAvg" data-count="0" data-prefix="$">$0</div>
         <div class="stat-sub">Per item sold</div>
         <span class="stat-delta flat" id="statAvgDelta" title="vs previous 7 days">—</span>
@@ -7498,7 +7566,7 @@ window.tbEvent = function (name, surface) {
     <div class="analytics-row">
       <div class="analytics-card">
         <div>
-          <div class="a-label">Total Views</div>
+          <div class="a-label">Total views</div>
           <div class="a-value" id="statViews" data-count="0">0</div>
           <div class="a-sub">Across all your listings</div>
         </div>
@@ -7506,7 +7574,7 @@ window.tbEvent = function (name, surface) {
       </div>
       <div class="analytics-card">
         <div>
-          <div class="a-label">Conversion Rate</div>
+          <div class="a-label">Conversion rate</div>
           <div class="a-value" id="statConv">0.0%</div>
           <div class="a-sub" id="statConvSub">Views that turn into sales</div>
         </div>
@@ -7519,7 +7587,7 @@ window.tbEvent = function (name, surface) {
       <!-- r186 §6: .dash-sec-head class is an app-only CSS hook (inert on
            web — no web rule reads it); inline styles stay authoritative. -->
       <div class="dash-sec-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
-        <h2 style="margin:0;">Revenue Over Time</h2>
+        <h2 style="margin:0;">Revenue over time</h2>
         <div class="dash-range" id="dashRange">
           <button data-range="7" class="active">7d</button>
           <button data-range="30">30d</button>
@@ -7541,10 +7609,10 @@ window.tbEvent = function (name, surface) {
     <!-- LISTINGS + ORDERS TABS -->
     <div class="dash-section">
       <div class="dash-tabs">
-        <button class="dash-tab active" data-tab="active" data-action="switch-dash-tab">Active Listings</button>
-        <button class="dash-tab" data-tab="sold" data-action="switch-dash-tab">Sold Items</button>
+        <button class="dash-tab active" data-tab="active" data-action="switch-dash-tab">Active listings</button>
+        <button class="dash-tab" data-tab="sold" data-action="switch-dash-tab">Sold items</button>
         <button class="dash-tab" data-tab="payouts" data-action="switch-dash-tab">Payouts</button>
-        <button class="dash-tab" data-tab="offers" data-action="switch-dash-tab">Offers <span id="offersBadge" style="display:none;background:var(--gold-700);color:var(--white);border-radius:9px;padding:0 6px;font-size:11px;margin-left:4px"></span></button>
+        <button class="dash-tab" data-tab="offers" data-action="switch-dash-tab">Offers <span id="offersBadge" style="display:none;background:var(--green-700);color:var(--white);border-radius:var(--radius-btn);padding:0 6px;font-size:var(--text-xs);margin-left:4px"></span></button>
       </div>
       <div id="dashTabActive">
         <div class="dash-empty">Loading your listings…</div>
