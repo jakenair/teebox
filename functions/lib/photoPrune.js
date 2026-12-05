@@ -127,9 +127,13 @@ function planApproval(listing) {
     // Nothing to show buyers — approval cannot make this visible.
     return {noop: true, reason: "no-photos", clearFlags: false};
   }
+  // 2026-12-05: a test account's listing goes back to hidden/test_account,
+  // never live (lib/testAccounts TEST_HIDDEN_REASON).
+  const testListing = l.isTestListing === true || l.hiddenReason === "test_account";
   const out = {
     noop: false,
-    setActive: !isTerminal,   // sold/removed/expired keep their status
+    setActive: !isTerminal && !testListing,   // sold/removed/expired keep their status
+    ...(!isTerminal && testListing ? {setTestHidden: true} : {}),
     clearFlags: hasFlags,
     prunedUrl: prune.changed ? prune.removedUrl : null,
   };

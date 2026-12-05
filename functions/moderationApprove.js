@@ -64,6 +64,7 @@ exports.approveFlaggedListing = onCall(
         }
         const update = {updatedAt: FV.serverTimestamp()};
         if (plan.setActive) update.status = "active";
+        if (plan.setTestHidden) { update.status = "hidden"; update.hiddenReason = "test_account"; }
         if (plan.clearFlags) update.moderationFlags = FV.delete();
         if (plan.photos) {
           update.photos = plan.photos;

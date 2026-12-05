@@ -17,30 +17,39 @@
 // born indexable, not a live mirror.
 import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const SITE = "https://teeboxmarket.com";
 const esc = (s) => String(s == null ? "" : s)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
+// The runQuery body (exported so the emulator test runs the very same query).
+export const LISTINGS_QUERY = {
+  structuredQuery: {
+    from: [{ collectionId: "listings" }],
+    // r346: sold + pending pages too, so every catalog-feed link (Meta keeps
+    // retired items as "out of stock" rather than dropping them) resolves to
+    // a real page instead of the 404 → ?listing= redirect. Sitemap stays
+    // active-only below.
+    where: { fieldFilter: { field: { fieldPath: "status" }, op: "IN", value: { arrayValue: { values: [
+      { stringValue: "active" }, { stringValue: "pending" }, { stringValue: "sold" } ] } } } },
+    limit: 500,
+  },
+};
+
 function fetchActiveListings() {
   const token = execSync("gcloud auth print-access-token", { encoding: "utf8" }).trim();
-  const body = JSON.stringify({
-    structuredQuery: {
-      from: [{ collectionId: "listings" }],
-      // r346: sold + pending pages too, so every catalog-feed link (Meta keeps
-      // retired items as "out of stock" rather than dropping them) resolves to
-      // a real page instead of the 404 → ?listing= redirect. Sitemap stays
-      // active-only below.
-      where: { fieldFilter: { field: { fieldPath: "status" }, op: "IN", value: { arrayValue: { values: [
-        { stringValue: "active" }, { stringValue: "pending" }, { stringValue: "sold" } ] } } } },
-      limit: 500,
-    },
-  });
+  const body = JSON.stringify(LISTINGS_QUERY);
   const out = execSync(
     `curl -s -X POST "https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents:runQuery" -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '${body.replace(/'/g, "'\\''")}'`,
     { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  const rows = JSON.parse(out);
+  return parseRows(JSON.parse(out));
+}
+
+// Firestore REST runQuery rows -> plain listing objects. Pure (exported for
+// functions/test/unit/testListingsHidden.test.js).
+export function parseRows(rows) {
   const listings = [];
   for (const r of rows) {
     const d = r.document;
@@ -56,6 +65,7 @@ function fetchActiveListings() {
       ask: Number(v("ask") || 0),
       condition: v("condition") || "",
       status: v("status") || "active",
+      hiddenReason: v("hiddenReason") || "",
       desc: v("desc") || "",
       photo: photos.length ? photos[0].stringValue : null,
       // 2026-12-05 perf: photo 1's resized webp copies (w400/w800/w1200), when
@@ -86,7 +96,7 @@ const SPEC_TEXT = [
   ["tipSize", "Tip size"], ["length", "Length"], ["adapter", "Adapter"], ["shaftType", "Shaft type"],
   ["shaftBrand", "Shaft brand"], ["shaftModel", "Shaft model"], ["dexterity", "Dexterity"], ["size", "Size"],
 ];
-function listingPage(l) {
+export function listingPage(l) {
   const category = CATEGORY_TEXT[l.cat] || "";
   const specRows = SPEC_TEXT.filter(([k]) => l.specs && l.specs[k]).slice(0, 10);
   const name = esc(l.title);
@@ -175,7 +185,7 @@ function listingPage(l) {
 `;
 }
 
-function buildSitemap(listings) {
+export function buildSitemap(listings) {
   const urls = [
     { loc: `${SITE}/`, cf: "daily", pr: "1.0" },
     { loc: `${SITE}/bingo.html`, cf: "daily", pr: "0.7" },
@@ -211,11 +221,20 @@ async function loadTestFilter() {
   return (l) => ta.isTestListingDoc(l, l.id) || (l.sellerId && uids.has(l.sellerId));
 }
 
-try {
+// The listings that get a public page. The query already asks for
+// active/pending/sold only; this repeats it so a hidden listing (status
+// "hidden", e.g. a test account's, 2026-12-05) can never get a page or a
+// sitemap URL even if the query changes. Pure (exported for tests).
+const PAGE_STATUSES = new Set(["active", "pending", "sold"]);
+export function publicListings(all, isTest) {
+  return (all || []).filter((l) => PAGE_STATUSES.has(l.status || "active") && !isTest(l));
+}
+
+async function main() {
   const isTest = await loadTestFilter();
   const all = fetchActiveListings();
-  const listings = all.filter((l) => !isTest(l));
-  if (all.length !== listings.length) console.log(`  (skipped ${all.length - listings.length} QA listing(s))`);
+  const listings = publicListings(all, isTest);
+  if (all.length !== listings.length) console.log(`  (skipped ${all.length - listings.length} QA or hidden listing(s))`);
   if (!listings.length) throw new Error("zero active listings returned — refusing to wipe pages");
   if (existsSync("listing")) rmSync("listing", { recursive: true });
   for (const l of listings) {
@@ -224,6 +243,13 @@ try {
   }
   writeFileSync("sitemap.xml", buildSitemap(listings));
   console.log(`✓ ${listings.length} listing pages + sitemap.xml (${listings.length} listing URLs + brand + reads)`);
-} catch (e) {
-  console.warn(`⚠ listing-page generation skipped (${e.message}) — existing pages/sitemap left untouched`);
+}
+
+// Runs only as a script (build:web), not when a test imports the helpers.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await main();
+  } catch (e) {
+    console.warn(`⚠ listing-page generation skipped (${e.message}) — existing pages/sitemap left untouched`);
+  }
 }

@@ -554,7 +554,7 @@ async function createWithPhotos(deps, ctx, value, urls, seller, idem) {
       // document, so the listing stays field-for-field the Sell form's) and
       // the idempotency record land together or not at all.
       listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid: ctx.uid, value, source: "api",
-        paymentReady: seller.paymentReady, nowMs: clock(deps), withTx: async (tx, id) => {
+        paymentReady: seller.paymentReady, testAccount: seller.testAccount, nowMs: clock(deps), withTx: async (tx, id) => {
           await keys.recheck(deps, ctx, tx); // before any write in this transaction
           if (idem) {
             const s = await tx.get(idem.ref);
@@ -866,7 +866,9 @@ function guardEditable(l) {
   if (s === "expired") throw new ApiError(409, "listing_expired", "This listing has expired. The seller can renew it in TeeBox.");
   // "flagged" (a photo that failed its check), other hidden reasons, and any
   // status this file doesn't know: TeeBox is looking at it.
-  if (s !== "active" && !(s === "hidden" && ["awaiting_payouts", "photos_missing"].includes(l.hiddenReason))) {
+  // test_account (2026-12-05): a test account's listing stays hidden; its
+  // seller may still edit it (no edit path changes that status).
+  if (s !== "active" && !(s === "hidden" && ["awaiting_payouts", "photos_missing", "test_account"].includes(l.hiddenReason))) {
     throw new ApiError(409, "listing_under_review", "This listing is under review by TeeBox and can't be changed right now.");
   }
 }

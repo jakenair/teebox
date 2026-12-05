@@ -113,33 +113,73 @@ async function loadTestUids(ctx) {
   return out;
 }
 
+// 2026-12-05 (founder): "Listings from accounts flagged as test are created
+// hidden." The hidden reason below is set by every server create path
+// (lib/listingCreate) and by the listing-create trigger (countListingCreate,
+// which also covers the app's Sell form and admin re-creates). Every surface
+// that shows listings to buyers reads only status "active" (or active +
+// pending), so a hidden listing is out of all of them at once; isTestListing
+// stays as the second, independent guard. Nothing republishes this reason:
+// every relist path keys on its own reason (payouts_pending,
+// awaiting_payouts, photos_missing, awaiting_ship_from).
+const TEST_HIDDEN_REASON = "test_account";
+
+/** Pure: is this seller a test account, from what a create path already has. */
+function isTestSeller(uid, userDoc, email) {
+  return TEST_UID_RE.test(String(uid || "")) || isTestUserDoc(userDoc) || isTestEmail(email);
+}
+
 /**
- * 2026-12-03: the web feed can only see what is ON the listing, so a listing
- * from a seller flagged as a test account (users.isTestAccount, or a QA Auth
- * email) is stamped isTestListing:true. Called from the listing-create
- * trigger and from scripts/stamp-test-listings.cjs (backfill).
- * @param {{db: object, auth: object, cache?: Map}} ctx
+ * Pure: the fields that make a test listing hidden, or null when it already
+ * is. A listing a buyer could see (active), or one hidden for any other
+ * reason (which some sweep may later publish), becomes hidden/test_account.
+ * Sold, pending, removed, expired and flagged keep their status.
+ */
+function testHidePatch(listing) {
+  const l = listing || {};
+  const s = String(l.status || "active");
+  const out = {};
+  if (l.isTestListing !== true) out.isTestListing = true;
+  if (s === "active" || (s === "hidden" && l.hiddenReason !== TEST_HIDDEN_REASON)) {
+    out.status = "hidden";
+    out.hiddenReason = TEST_HIDDEN_REASON;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * Listing-create trigger (countListingCreate) and scripts/stamp-test-listings:
+ * a listing from a test account is stamped isTestListing:true (2026-12-03) and
+ * hidden (2026-12-05, reason test_account).
+ * @param {{db: object, auth: object, cache?: Map, FieldValue?: object}} ctx
  * @param {object} listing listing data
  * @param {string} listingId
- * @return {Promise<boolean>} true when a stamp was written
+ * @return {Promise<boolean>} true when anything was written
  */
 async function stampIfTestListing(ctx, listing, listingId) {
   const l = listing || {};
-  if (!listingId || l.isTestListing === true) return false;
+  if (!listingId) return false;
+  const patch = testHidePatch(l);
+  if (!patch) return false;
   if (!(await isTestListing(l, listingId, ctx))) return false;
-  await ctx.db.collection("listings").doc(String(listingId)).update({isTestListing: true});
+  if (patch.status && ctx.FieldValue) {
+    patch.hiddenAt = ctx.FieldValue.serverTimestamp();
+    patch.updatedAt = ctx.FieldValue.serverTimestamp();
+  }
+  await ctx.db.collection("listings").doc(String(listingId)).update(patch);
   return true;
 }
 
 /** Default ctx from firebase-admin (lazy so pure tests never load it). */
 function adminCtx(cache) {
   const admin = require("firebase-admin");
-  return {db: admin.firestore(), auth: admin.auth(), cache: cache || new Map()};
+  return {db: admin.firestore(), auth: admin.auth(), cache: cache || new Map(),
+    FieldValue: admin.firestore.FieldValue};
 }
 
 module.exports = {
   TEST_EMAIL_RE, TEST_UID_RE, TEST_LISTING_ID_RE,
   isTestEmail, isTestUserDoc, isTestListingDoc,
-  stampIfTestListing,
+  stampIfTestListing, TEST_HIDDEN_REASON, isTestSeller, testHidePatch,
   isTestUid, isTestListing, isTestListingId, loadTestUids, adminCtx,
 };

@@ -76,7 +76,9 @@ async function assertSellerCanList({db, auth, uid}) {
   }
   // List-first: a seller Stripe hasn't enabled yet still lists. 2026-11-30:
   // the listing is live at once; it can't be bought until charges enable.
-  return {user, cap: bulkCapFor(user), paymentReady: user.stripeChargesEnabled === true};
+  // 2026-12-05: a test account's listings are created hidden (lib/testAccounts).
+  const testAccount = require("./testAccounts").isTestSeller(uid, user, authUser.email);
+  return {user, cap: bulkCapFor(user), paymentReady: user.stripeChargesEnabled === true, testAccount};
 }
 
 /**
@@ -124,10 +126,18 @@ async function releaseBulkQuota({db, uid, n}) {
  * `withTx(tx, listingId)`, if given, runs in the same transaction as the
  * listing write, before it (so its reads are allowed): all or nothing.
  */
-async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, paymentReady, nowMs, withTx}) {
-  const doc = schema.buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paymentReady});
+async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, paymentReady, nowMs, withTx, testAccount}) {
+  let doc = schema.buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paymentReady});
   const failed = schema.rulesCreateCheck(doc);
   if (failed.length) throw new ListingCreateError("invalid-argument", "Listing failed checks: " + failed.join(", "));
+  // 2026-12-05: a test account's listing is born hidden (never active, not
+  // even for the seconds before the create trigger runs). Applied after the
+  // rules mirror: the server-only fields are not client-creatable.
+  // `testAccount` comes from assertSellerCanList; a fixed QA uid always counts.
+  const ta = require("./testAccounts");
+  if (testAccount === true || ta.TEST_UID_RE.test(String(uid || ""))) {
+    doc = {...doc, ...ta.testHidePatch(doc), hiddenAt: FieldValue.serverTimestamp()};
+  }
   const ref = db.collection("listings").doc();
   if (withTx) {
     await db.runTransaction(async (tx) => {

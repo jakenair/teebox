@@ -57,11 +57,18 @@ exports.countListingCreate = onDocumentCreated(
       if (!uid) return;
       // 2026-12-03: a listing from a test account is marked on the listing
       // itself, so the web feed (which sees only the listing) leaves it out.
+      // 2026-12-05: and hidden (status "hidden", reason "test_account"). This
+      // is the one point every create passes through: the app's Sell form
+      // (client write), CSV, the seller API, admin re-creates. The server
+      // paths already create it hidden (lib/listingCreate); this catches the
+      // rest within seconds of the write.
+      let testHidden = false;
       try {
         const ta = require("./lib/testAccounts");
-        if (await ta.stampIfTestListing(ta.adminCtx(), d, event.params.listingId)) {
-          logger.info("countListingCreate: test listing stamped", {listingId: event.params.listingId});
-        }
+        const tctx = ta.adminCtx();
+        const stamped = await ta.stampIfTestListing(tctx, d, event.params.listingId);
+        if (stamped) logger.info("countListingCreate: test listing stamped + hidden", {listingId: event.params.listingId});
+        testHidden = stamped || await ta.isTestListing(d, event.params.listingId, tctx);
       } catch (e) {
         logger.warn("countListingCreate: test-listing stamp failed", {error: String(e && e.message || e)});
       }
@@ -102,6 +109,9 @@ exports.countListingCreate = onDocumentCreated(
       // as hidden/awaiting_payouts; publish those here, seconds after create.
       // A seller who CAN take payment is unchanged: a club or bag without a
       // ship-from address is held. onCreate only; no onUpdate trigger (#34).
+      // A test listing is never published or moved to another hidden reason
+      // (which a later sweep could publish).
+      if (testHidden) return;
       const status = String(d.status || "active");
       const awaiting = status === HIDDEN_STATUS && d.hiddenReason === AWAITING_REASON;
       if (status !== "active" && !awaiting) return;
