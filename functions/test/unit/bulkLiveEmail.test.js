@@ -144,10 +144,25 @@ for (const [label, extra] of [["Sell form (no source)", {}], ["seller API (sourc
     await created(f, "L9");
     assert.equal(calls.length, 1);
     assert.equal(calls[0].payload.subject, 'Your listing "Titleist TSR3 Driver" is live');
-    assert.match(calls[0].options.idempotencyKey, /^ListingLive-u1-\d+$/);
+    // 6(ii) 2026-12-05: keyed on the listing id, not seller + minute.
+    assert.deepEqual(calls[0].options, {idempotencyKey: "listing-live-L9"});
+    assert.equal(calls[0].payload.headers["X-Entity-Ref-ID"], "listing-live-L9");
     assert.deepEqual(calls[0].payload.tags, [{name: "category", value: "transactional"}, {name: "template", value: "ListingLive"}]);
   });
 }
+
+test("(b) two Sell-form listings from one seller in the same minute each send once; a retry of either is not a second send", async () => {
+  const l = (t) => ({sellerId: "u1", title: t, ask: 100, cat: "apparel", status: "active"});
+  const f = fakeFirestore({"users/u1": {...SELLER}, "listings/LA": l("Polo A"), "listings/LB": l("Polo B")});
+  useFake(f);
+  await created(f, "LA");
+  await created(f, "LB");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map((c) => c.options.idempotencyKey), ["listing-live-LA", "listing-live-LB"]);
+  // Trigger retry for LA: the listingLiveEmailedAt stamp stops it before Resend.
+  await created(f, "LA");
+  assert.equal(calls.length, 2);
+});
 
 // ── (c) rate-limit retry ───────────────────────────────────────────────────
 const RATE = {data: null, error: {name: "rate_limit_exceeded", statusCode: 429, message: "Too many requests"}, headers: {}};

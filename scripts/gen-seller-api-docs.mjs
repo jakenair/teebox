@@ -33,8 +33,11 @@ const int = (o) => ({type: "integer", ...o});
 const time = {type: "string", format: "date-time"};
 const ref = (n) => ({$ref: `#/components/schemas/${n}`});
 const json = (schemaObj) => ({content: {"application/json": {schema: schemaObj}}});
+// Malformed JSON never reaches the API code: the platform answers it with a
+// plain 400 of its own (not JSON). Said in the docs (Jake, 2026-12-05).
+const MALFORMED_JSON = " A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).";
 const errorsFor = (...statuses) => Object.fromEntries(statuses.map((s) => [String(s), {
-  description: "Codes: " + ERRORS.filter((e) => e.status === s).map((e) => e.code).join(", "), ...json(ref("Error"))}]));
+  description: "Codes: " + ERRORS.filter((e) => e.status === s).map((e) => e.code).join(", ") + (s === 400 ? MALFORMED_JSON : ""), ...json(ref("Error"))}]));
 const COMMON = [401, 403, 429, 500];
 const idParam = {name: "id", in: "path", required: true, schema: str({})};
 const withId = (o) => ({type: "object", properties: {...o, request_id: str({})}});
@@ -75,7 +78,7 @@ const patchOut = withId({listing: ref("Listing"),
 const openapi = {
   openapi: "3.1.0",
   info: {title: "TeeBox Seller API", version: "1.0.0",
-    description: "List, update and end a seller's items on TeeBox. Sandbox keys are issued manually by TeeBox; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist."},
+    description: "List, update and end a seller's items on TeeBox. Sandbox keys are issued manually by TeeBox; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist. Malformed JSON gets HTTP 400 with a non-JSON body."},
   servers: [{url: sandbox.baseUrl.replace(/\/v1$/, ""), description: "Sandbox (keys issued manually by TeeBox)"},
     {url: live.baseUrl.replace(/\/v1$/, ""), description: "Live (approved tools only)"}],
   security: [{partnerKey: [], connectionKey: []}],

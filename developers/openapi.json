@@ -3,7 +3,7 @@
   "info": {
     "title": "TeeBox Seller API",
     "version": "1.0.0",
-    "description": "List, update and end a seller's items on TeeBox. Sandbox keys are issued manually by TeeBox; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist."
+    "description": "List, update and end a seller's items on TeeBox. Sandbox keys are issued manually by TeeBox; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist. Malformed JSON gets HTTP 400 with a non-JSON body."
   },
   "servers": [
     {
@@ -349,7 +349,7 @@
             }
           },
           "400": {
-            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list",
+            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).",
             "content": {
               "application/json": {
                 "schema": {
@@ -464,7 +464,7 @@
             }
           },
           "400": {
-            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list",
+            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).",
             "content": {
               "application/json": {
                 "schema": {
@@ -709,7 +709,7 @@
             }
           },
           "400": {
-            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list",
+            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).",
             "content": {
               "application/json": {
                 "schema": {
@@ -992,7 +992,7 @@
             }
           },
           "400": {
-            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list",
+            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).",
             "content": {
               "application/json": {
                 "schema": {

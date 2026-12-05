@@ -95,7 +95,7 @@ curl "$TEEBOX/me" \
 <div class="rule"><p><strong>Sellers confirm for themselves.</strong> A seller must confirm they are 18 or older and agree to the Seller Terms once, in TeeBox. Your tool can't do it for them. Until they do, creating a listing returns <code>seller_consent_required</code>.</p></div>
 
 <h2 id="endpoints">Endpoints</h2>
-<p>Every response is JSON with a <code>request_id</code>, also sent as <code>X-Request-Id</code>. The examples use the variables from the quickstart.</p>
+<p>Every response is JSON with a <code>request_id</code>, also sent as <code>X-Request-Id</code>, with one exception: a body that is not valid JSON at all gets HTTP 400 with a non-JSON body. The examples use the variables from the quickstart.</p>
 
 <h3 id="ep-me"><span class="verb">GET</span> <code>/v1/me</code></h3>
 <p>Which environment, partner and seller this connection belongs to. Check <code>seller.can_list</code> before you post; when it is false, show <code>cannot_list_reason.message</code> to the seller. <code>listings_created_today</code> counts the current 24-hour window.</p>
@@ -244,10 +244,10 @@ curl "$TEEBOX/me" \
   },
   "request_id": "req_4f9c"
 }</code></pre></div>
-<p>Act on <code>code</code>. Show <code>message</code> to the seller; it is written for them.</p>
+<p>Act on <code>code</code>. Show <code>message</code> to the seller; it is written for them. Malformed JSON (a truncated body, for example) is the one error without this shape: it returns HTTP 400 with a non-JSON body, so treat any non-JSON 400 as <code>invalid_json</code>.</p>
 <!-- gen:errors -->
 <div class="scroll"><table><thead><tr><th>HTTP</th><th>Code</th><th>What to do</th></tr></thead><tbody>
-<tr><td>400</td><td><code>invalid_json</code></td><td>Send a JSON object with Content-Type: application/json.</td></tr>
+<tr><td>400</td><td><code>invalid_json</code></td><td>Send a JSON object with Content-Type: application/json. A body that is not valid JSON at all (truncated, or a bare null) is refused before it reaches the API: HTTP 400 with a non-JSON body, no error code and no request id.</td></tr>
 <tr><td>400</td><td><code>unknown_field</code></td><td>Remove the fields named in error.fields.</td></tr>
 <tr><td>400</td><td><code>empty_update</code></td><td>Send at least one field to change.</td></tr>
 <tr><td>400</td><td><code>conflicting_fields</code></td><td>Send quantity or quantity_available, not both.</td></tr>

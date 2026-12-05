@@ -1,5 +1,5 @@
 [
-  {"status": 400, "code": "invalid_json", "fix": "Send a JSON object with Content-Type: application/json."},
+  {"status": 400, "code": "invalid_json", "fix": "Send a JSON object with Content-Type: application/json. A body that is not valid JSON at all (truncated, or a bare null) is refused before it reaches the API: HTTP 400 with a non-JSON body, no error code and no request id."},
   {"status": 400, "code": "unknown_field", "fix": "Remove the fields named in error.fields."},
   {"status": 400, "code": "empty_update", "fix": "Send at least one field to change."},
   {"status": 400, "code": "conflicting_fields", "fix": "Send quantity or quantity_available, not both."},

@@ -114,6 +114,7 @@ async function sendTemplated({
   uid,
   ctx = {},
   subject: subjectOverride,
+  idempotencyKey,
 }) {
   const Tpl = getTemplate(templateCategory, templateName);
   let subject = subjectOverride;
@@ -146,6 +147,9 @@ async function sendTemplated({
     category,
     uid,
     template: templateName,
+    // Only callers that pass one (onListingLive, 2026-12-05); every other
+    // email keeps sendEmail's default key exactly as before.
+    ...(idempotencyKey ? {idempotencyKey} : {}),
   });
 }
 
@@ -676,6 +680,10 @@ exports.onListingLive = onDocumentCreated(
           to: seller.email,
           uid: seller.uid,
           ctx,
+          // 2026-12-05 (Jake): keyed on the listing, not seller+minute, so two
+          // listings in one minute both send and a trigger retry of the same
+          // listing is still refused by Resend.
+          idempotencyKey: `listing-live-${listingId}`,
         });
       } else {
         // Phone-only seller: no email, but the payout push below still goes.
