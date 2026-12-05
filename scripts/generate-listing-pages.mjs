@@ -58,6 +58,11 @@ function fetchActiveListings() {
       status: v("status") || "active",
       desc: v("desc") || "",
       photo: photos.length ? photos[0].stringValue : null,
+      // 2026-12-05 perf: photo 1's resized webp copies (w400/w800/w1200), when
+      // the variants function has made them. The page shows one; og:image and
+      // JSON-LD keep the original.
+      photoVariants: Object.fromEntries(Object.entries(((((((f.photoVariants || {}).mapValue || {}).fields || {})["0"] || {}).mapValue || {}).fields) || {})
+        .map(([k, x]) => [k, x.stringValue || ""]).filter(([k, u]) => /^w(400|800|1200)$/.test(k) && u)),
       specCategory: v("specCategory") || "",
       sellerId: v("sellerId") || "",
       isTest: ((f.isTest || {}).booleanValue === true) || ((f.isTestListing || {}).booleanValue === true),
@@ -88,7 +93,15 @@ function listingPage(l) {
   const brand = esc(l.brand);
   const desc = esc((l.desc || `${l.brand} ${l.title} — used golf gear on TeeBox.`).slice(0, 155));
   const url = `${SITE}/listing/${l.id}/`;
-  const img = l.photo && /^https:\/\/(firebasestorage\.googleapis\.com|[a-z0-9-]+\.firebasestorage\.app)\//.test(l.photo) ? esc(l.photo) : `${SITE}/icon-512.png`;
+  const okPhoto = (u) => !!u && /^https:\/\/(firebasestorage\.googleapis\.com|[a-z0-9-]+\.firebasestorage\.app)\//.test(u);
+  const img = okPhoto(l.photo) ? esc(l.photo) : `${SITE}/icon-512.png`;
+  // 2026-12-05 perf: the on-page photo was the full original (170 KB for a
+  // typical phone photo) and was the page's LCP. Use the 1200px variant when it
+  // exists (~45 KB); otherwise the original, as before. No srcset: the variant
+  // names give the LONGER side, not the width (a portrait "w800" is 600 wide),
+  // so w-descriptors would overstate the width and pick a blurrier copy.
+  const pv = l.photoVariants || {};
+  const heroSrc = okPhoto(pv.w1200) ? esc(pv.w1200) : img;
   const jsonld = JSON.stringify({
     "@context": "https://schema.org", "@type": "Product",
     name: l.title, ...(l.brand ? { brand: { "@type": "Brand", name: l.brand } } : {}),
@@ -148,7 +161,7 @@ function listingPage(l) {
 <body>
 <header><a href="/"><span>Tee</span>Box</a></header>
 <main>
-  ${l.photo ? `<img class="photo" src="${img}" alt="${name}" width="600" height="600" />` : ""}
+  ${l.photo ? `<img class="photo" src="${heroSrc}" alt="${name}" width="600" height="600" fetchpriority="high" />` : ""}
   ${brand ? `<div class="brand">${brand}</div>` : ""}
   <h1>${name}</h1>
   <div class="price">$${Number(l.ask).toLocaleString()}${l.status !== "active" ? `<span class="cond">Sold</span>` : l.condition ? `<span class="cond">${esc(l.condition)}</span>` : ""}</div>
