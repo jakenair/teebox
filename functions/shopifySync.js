@@ -172,7 +172,7 @@ exports.shopifyGetStatus = onCall(CALLABLE, async (req) => {
 //   shopifyReconcile       (schedule)  every 15 minutes: held items, live items, off-sale after uninstall
 //   shopifyOnListingSold   (Firestore) a TeeBox sale lowers Shopify stock (reads quantitySold only)
 
-const {onDocumentWritten, onDocumentUpdated} = require("firebase-functions/v2/firestore");
+const {onDocumentWritten, onDocumentUpdated, onDocumentCreated} = require("firebase-functions/v2/firestore");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const publisher = require("./lib/shopify/publisher");
 const importer = require("./lib/shopify/importer");
@@ -272,7 +272,7 @@ exports.shopifyEventWorker = onDocumentWritten({...WORKER, document: "shopifyEve
 });
 
 exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minutes", memory: "512MiB", timeoutSeconds: 540,
-  secrets: [SHOPIFY_TOKEN_KEY, RESEND_API_KEY]}, async () => {
+  secrets: [SHOPIFY_TOKEN_KEY, RESEND_API_KEY, require("./opsAlert").OPS_ALERT_WEBHOOK]}, async () => {
   const d = workerDeps("reconcile");
   const conns = await d.db.collection("shopifyConnections").where("status", "in", ["active", "uninstalled", "disconnected"]).get();
   for (const c of conns.docs) {
@@ -286,6 +286,7 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
         await emailOwner(x.uid, "ShopifyDisconnected", {shopName: x.shopName || "", shopDomain: c.id, how: "uninstalled",
           listings: "end", live}, `shopify-uninstalled-${c.id}-${x.uninstalledAt && x.uninstalledAt.toMillis ? x.uninstalledAt.toMillis() : "x"}`);
       }
+      if (x.status === "active") await soldSync.retryPendingRecords(d, c.id);
       const r = await syncCore.reconcileShop(d, c.id);
       if (x.status === "active" && !x.webhooksSubscribedAtMs && require("./lib/shopify/config").syncWebhooksOn()) {
         await shopApi.ensureSubscriptions(d, c.id);
@@ -294,6 +295,54 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
       logger.info("shopifyReconcile", {shop: c.id, done: r.done || 0, ended: r.ended || 0, held: r.held || 0});
     } catch (e) { logger.error("shopifyReconcile: shop failed", {shop: c.id, error: String(e && e.code || "unexpected")}); }
   }
+  // Retries for the two 2026-12-05 jobs: account-deletion revokes, and
+  // double-sale alerts not yet fully sent.
+  try {
+    const rv = await accountDeletion.retryRevocations(workerDeps("reconcile-revoke"));
+    if (rv.length) logger.info("shopifyReconcile: revocations", {outcomes: rv});
+  } catch (e) { logger.error("shopifyReconcile: revocations failed", {error: String(e && e.code || "unexpected")}); }
+  try {
+    const al = await doubleSaleAlert.sweepUnsent(alertDeps("reconcile-alert"));
+    if (al.length) logger.info("shopifyReconcile: double-sale alerts", {outcomes: al});
+  } catch (e) { logger.error("shopifyReconcile: double-sale alerts failed", {error: String(e && e.code || "unexpected")}); }
+});
+
+// ── Double-sale alert and account-deletion revoke (2026-12-05, branch only) ──
+//
+//   shopifyDoubleSaleAlert (Firestore) a double-sale record was created: email the
+//                          founder ops address(es) and the seller, and opsAlert,
+//                          once per incident. ALERT ONLY: nothing is cancelled or
+//                          refunded (lib/doubleSaleAlert.js).
+//   shopifyRevokeWorker    (Firestore) an account was deleted: delete our webhooks
+//                          at Shopify, uninstall the app, delete every stored token
+//                          and document for the shop (lib/shopify/accountDeletion.js).
+
+const doubleSaleAlert = require("./lib/doubleSaleAlert");
+const accountDeletion = require("./lib/shopify/accountDeletion");
+
+function alertDeps(holder) {
+  const {opsAlert} = require("./opsAlert");
+  const {resolveUserEmail} = require("./lib/emailRecipient");
+  return {...deps(), holder, template: require("./emails-build/transactional/ShopifyDoubleSale"),
+    sendEmail: (o) => require("./lib/email").sendEmail(o),
+    // The same list opsAlertRelay sends ops alerts to: OPS_ALERT_EMAIL plus the TeeBox mailbox.
+    opsRecipients: require("./opsAlertRelay")._internal.recipients(process.env.OPS_ALERT_EMAIL),
+    sellerEmail: async (uid) => (await resolveUserEmail(uid, null, (u) => admin.auth().getUser(u))).email || null,
+    opsAlert: (sev, title, details) => opsAlert(sev, title, details)};
+}
+
+function opsAlertSecret() { return require("./opsAlert").OPS_ALERT_WEBHOOK; }
+
+exports.shopifyDoubleSaleAlert = onDocumentCreated({region: REGION, memory: "256MiB", timeoutSeconds: 120, maxInstances: 2,
+  secrets: [RESEND_API_KEY, opsAlertSecret()], document: "shopifyDoubleSales/{incidentId}"}, async (event) => {
+  const r = await doubleSaleAlert.sendDoubleSaleAlert(alertDeps("alert-" + event.id), event.params.incidentId);
+  logger.info("shopifyDoubleSaleAlert", {incidentId: event.params.incidentId, outcome: r});
+});
+
+exports.shopifyRevokeWorker = onDocumentCreated({...WORKER, memory: "256MiB", timeoutSeconds: 120, maxInstances: 2,
+  document: "shopifyRevocations/{shop}"}, async (event) => {
+  const r = await accountDeletion.processRevocation(workerDeps("revoke-" + event.id), event.params.shop);
+  logger.info("shopifyRevokeWorker", {shop: event.params.shop, outcome: r});
 });
 
 // Fires on every listing write; does nothing unless quantitySold went up AND

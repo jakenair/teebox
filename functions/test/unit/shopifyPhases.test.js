@@ -63,6 +63,8 @@ function fakeShop(products) {
       return ok;
     }
     if (q.includes("TeeBoxSubscriptions")) return {webhookSubscriptions: {nodes: st.subs}};
+    if (q.includes("TeeBoxUnsubscribe")) { st.subs = st.subs.filter((x) => x.id !== vars.id); st.unsubscribed = (st.unsubscribed || 0) + 1; return {webhookSubscriptionDelete: {deletedWebhookSubscriptionId: vars.id, userErrors: []}}; }
+    if (q.includes("TeeBoxUninstall")) { st.uninstalled = true; return {appUninstall: {app: {id: "gid://shopify/App/1"}, userErrors: []}}; }
     if (q.includes("TeeBoxSubscribe")) { const n = {id: "w" + st.subs.length, topic: vars.topic, uri: vars.uri}; st.subs.push(n); return {webhookSubscriptionCreate: {webhookSubscription: n, userErrors: []}}; }
     throw new Error("unexpected query");
   };
@@ -433,4 +435,232 @@ test("emails: connected and disconnected say what happens, plainly, no claims or
     const src = fs.readFileSync(path.join(FN, "emails", "transactional", n + ".jsx"), "utf8");
     assert.doesNotMatch(src, /verified|authentic|refund|held until|[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/iu, n);
   }
+});
+
+// ── 2026-12-05: double-sale alert (11a), account deletion (11b), price/stock lock (11c) ──
+
+const alert = require("../../lib/doubleSaleAlert");
+const accountDeletion = require("../../lib/shopify/accountDeletion");
+const managed = require("../../lib/shopify/managed");
+const apiCore = require("../../lib/sellerApiCore");
+
+async function oversell(w) {
+  const listingId = await publishLive(w);
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 1});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "decremented");
+  w.shop.st.stock["gid://shopify/InventoryItem/21"] = 0; // the last units sold on Shopify too
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 2});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "decremented_oversold");
+  return listingId;
+}
+
+/** Alert deps: a fake template, captured emails and alerts. */
+function alertWorld(w, {failSeller = 0} = {}) {
+  const sent = []; const alerts = [];
+  const template = Object.assign((ctx) => ({ctx}), {subject: (ctx) => (ctx.audience === "ops" ? "Double sale: x" : "Action needed")});
+  const deps = {...w.deps, holder: "t", template, opsRecipients: ["ops-a@example.test", "ops-b@example.test"],
+    sellerEmail: async (uid) => (uid === "u1" ? "seller@example.test" : null),
+    sendEmail: async (o) => { if (o.uid === "u1" && failSeller > 0) { failSeller--; throw new Error("resend down"); } sent.push(o); },
+    opsAlert: async (sev, title, details) => { alerts.push({sev, title, details}); }};
+  return {deps, sent, alerts};
+}
+
+test("11a: a double sale writes one incident record, keyed by listing and sold count", async () => {
+  const w = world();
+  const listingId = await oversell(w);
+  const id = soldSync.doubleSaleId(listingId, 2);
+  const rec = w.f.store.get("shopifyDoubleSales/" + id);
+  assert.equal(rec.status, "detected");
+  assert.equal(rec.sellerId, "u1"); assert.equal(rec.shopDomain, SHOP); assert.equal(rec.listingId, listingId);
+  assert.equal(rec.shortfallUnits, 1); assert.equal(rec.shopifyAvailable, 0); assert.equal(rec.productTitle, "TaylorMade Qi10 Driver");
+  assert.equal(w.f.list("shopifyDoubleSales").length, 1);
+  // The same incident again (a retried trigger re-running the oversold path) does not make a second record.
+  assert.equal(await soldSync.recordDoubleSale(w.deps, soldSync.doubleSaleRecord({listingId, sold: 2, item: w.item(IID(1)), itemId: IID(1),
+    available: 0, units: 1, nowMs: 1, at: 1})), "exists");
+  assert.equal(w.f.list("shopifyDoubleSales").length, 1);
+  assert.equal(w.f.list("orders").length, 0);
+});
+
+test("11a: a failed record write is retried by the reconcile sweep", async () => {
+  const w = world();
+  w.f.fail(/^shopifyDoubleSales\//, 1);
+  const listingId = await oversell(w);
+  assert.equal(w.f.list("shopifyDoubleSales").length, 0);
+  assert.equal(w.item(IID(1)).doubleSaleRecordPending, true);
+  assert.equal(await soldSync.retryPendingRecords(w.deps, SHOP), 1);
+  assert.ok(w.f.store.get("shopifyDoubleSales/" + soldSync.doubleSaleId(listingId, 2)));
+  assert.equal(await soldSync.retryPendingRecords(w.deps, SHOP), 0);
+});
+
+test("11a: the alert emails ops and the seller once, fires opsAlert once, reads but never writes orders", async () => {
+  const w = world();
+  const listingId = await oversell(w);
+  const order = {listingId, quantity: 1, amountCents: 26499, status: "paid", fulfillmentStatus: "awaiting_seller_shipment", livemode: false,
+    createdAt: Timestamp.fromMillis(1.75e12 + 5000)};
+  w.f.store.set("orders/pi_test_newest", order);
+  w.f.store.set("orders/pi_test_older", {...order, createdAt: Timestamp.fromMillis(1.75e12 - 86400e3)});
+  const before = JSON.stringify([...w.f.store.entries()].filter(([k]) => k.startsWith("orders/")));
+  const a = alertWorld(w);
+  const id = soldSync.doubleSaleId(listingId, 2);
+  assert.equal(await alert.sendDoubleSaleAlert(a.deps, id), "sent");
+  assert.deepEqual(a.sent.map((m) => m.to), ["ops-a@example.test", "ops-b@example.test", "seller@example.test"]);
+  assert.deepEqual(a.sent.map((m) => m.idempotencyKey), [`double-sale-ops-${id}-0`, `double-sale-ops-${id}-1`, `double-sale-seller-${id}`]);
+  const ctx = a.sent[2].react.ctx;
+  assert.equal(ctx.audience, "seller");
+  assert.deepEqual(ctx.orders.map((o) => o.orderId), ["pi_test_newest", "pi_test_older"]);
+  assert.equal(ctx.orders[0].amount, "$264.99");
+  assert.equal(ctx.shopifyProductUrl, "https://admin.shopify.com/store/teebox-sync-test/products/1");
+  assert.equal(a.alerts.length, 1); assert.equal(a.alerts[0].sev, "critical");
+  assert.equal(a.alerts[0].details.teeboxOrders, "pi_test_newest, pi_test_older");
+  const rec = w.f.store.get("shopifyDoubleSales/" + id);
+  assert.equal(rec.status, "alerted"); assert.ok(rec.alertDoneAtMs); assert.equal(rec.alertLease, null);
+  assert.deepEqual(rec.teeboxOrderIds, ["pi_test_newest", "pi_test_older"]);
+  // Again (a retried trigger, or the sweep): nothing more is sent.
+  assert.equal(await alert.sendDoubleSaleAlert(a.deps, id), "skipped");
+  assert.equal(a.sent.length, 3); assert.equal(a.alerts.length, 1);
+  assert.equal(JSON.stringify([...w.f.store.entries()].filter(([k]) => k.startsWith("orders/"))), before, "orders untouched");
+});
+
+test("11a: a failed seller email is retried alone; ops email and opsAlert are not repeated", async () => {
+  const w = world();
+  const listingId = await oversell(w);
+  const a = alertWorld(w, {failSeller: 1});
+  const id = soldSync.doubleSaleId(listingId, 2);
+  assert.equal(await alert.sendDoubleSaleAlert(a.deps, id), "partial");
+  assert.equal(a.sent.length, 2); assert.equal(a.alerts.length, 1);
+  assert.equal(w.f.store.get("shopifyDoubleSales/" + id).status, "detected");
+  // Not due yet for the sweep (5 minutes); then due.
+  assert.deepEqual(await alert.sweepUnsent(a.deps), []);
+  w.tick(6 * 60 * 1000);
+  assert.deepEqual(await alert.sweepUnsent(a.deps), ["sent"]);
+  assert.deepEqual(a.sent.map((m) => m.to), ["ops-a@example.test", "ops-b@example.test", "seller@example.test"]);
+  assert.equal(a.alerts.length, 1);
+  assert.deepEqual(await alert.sweepUnsent(a.deps), []);
+});
+
+test("11a: a run holding the lease blocks a second one; no seller email address is recorded, not retried forever", async () => {
+  const w = world();
+  const listingId = await oversell(w);
+  const id = soldSync.doubleSaleId(listingId, 2);
+  w.f.store.set("shopifyDoubleSales/" + id, {...w.f.store.get("shopifyDoubleSales/" + id), sellerId: "nobody",
+    alertLease: {holder: "other", until: 1.75e12 + 60e3}});
+  const a = alertWorld(w);
+  assert.equal(await alert.sendDoubleSaleAlert(a.deps, id), "skipped");
+  w.tick(3 * 60 * 1000);
+  assert.equal(await alert.sendDoubleSaleAlert(a.deps, id), "sent");
+  assert.equal(w.f.store.get("shopifyDoubleSales/" + id).sellerEmailSkipped, "no_email");
+  assert.equal(a.sent.length, 2);
+});
+
+test("11a: the email names both sides and says nothing was refunded", {skip: !fs.existsSync(built("ShopifyDoubleSale")) && "run `npm run build:emails` first"}, async () => {
+  const {render} = require("@react-email/render");
+  const T = require(built("ShopifyDoubleSale"));
+  const ctx = alert.alertContext({id: "L1_2", listingId: "L1", sellerId: "u1", shopDomain: SHOP, productGid: "gid://shopify/Product/7",
+    productTitle: "Qi10", sku: "QI10", shortfallUnits: 1, shopifyAvailable: 0, detectedAtMs: 1.75e12},
+  {title: "TaylorMade Qi10"}, [{orderId: "pi_x", quantity: 1, amountCents: 1000, createdAtMs: 1.75e12, status: "paid", fulfillmentStatus: "", livemode: true}], "Fairway Finds");
+  const text = async (c) => (await render(T(c))).replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;|’/g, "'").replace(/\s+/g, " ");
+  const ops = await text({...ctx, audience: "ops"});
+  assert.match(ops, /pi_x/); assert.match(ops, /Nothing was cancelled or refunded/); assert.match(ops, /can't read Shopify orders/); assert.match(ops, /L1_2/);
+  const seller = await text({...ctx, audience: "seller"});
+  assert.match(seller, /don't ship the TeeBox order yet/); assert.match(seller, /pi_x/); assert.match(seller, /Nothing has been cancelled or refunded yet/);
+  assert.ok(T.subject({...ctx, audience: "ops"}).length <= 50);
+  assert.equal(T.subject({audience: "seller"}), "Action needed: an item may have sold twice");
+});
+
+test("11b: deleting the account disconnects Shopify: webhooks deleted, app uninstalled, every stored token and doc deleted", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  await shopApi.ensureSubscriptions(w.deps, SHOP);
+  assert.equal(w.shop.st.subs.length, shopApi.SYNC_TOPICS.length);
+  w.f.store.set("shopifyConnections/other-shop.myshopify.com", {shopDomain: "other-shop.myshopify.com", uid: "u2", status: "active"});
+  const queued = await accountDeletion.queueAccountDeletion(w.deps, "u1");
+  assert.deepEqual(queued, [SHOP]);
+  const c = w.f.store.get(`shopifyConnections/${SHOP}`);
+  assert.equal(c.status, "disconnected"); assert.equal(c.listingsOnDisconnect, "account_deleted"); assert.equal(c.revokePending, true);
+  assert.equal(w.f.store.get(`shopifyRevocations/${SHOP}`).status, "queued");
+  assert.ok(w.f.list("apiConsents").some((p) => w.f.store.get(p).method === "account_deleted"));
+  // Sync stops at once: a sale can't push, the price can't be synced.
+  assert.equal(await syncCore.syncItem(w.deps, IID(1)), "not_available");
+  assert.equal(await accountDeletion.processRevocation(w.deps, SHOP), "done");
+  assert.equal(w.shop.st.subs.length, 0); assert.equal(w.shop.st.uninstalled, true);
+  for (const p of [`shopifySecrets/${SHOP}`, `shopifyConnections/${SHOP}`, "shopifyItems/" + IID(1), "shopifyLinks/" + listingId]) {
+    assert.equal(w.f.store.has(p), false, p);
+  }
+  const job = w.f.store.get(`shopifyRevocations/${SHOP}`);
+  assert.equal(job.status, "done"); assert.equal(job.uid, null); assert.equal(job.uninstalled, true); assert.equal(job.hadToken, true);
+  assert.equal(JSON.stringify(job).includes("at_"), false);
+  // Another account's shop is untouched; a second run does nothing.
+  assert.equal(w.f.store.get("shopifyConnections/other-shop.myshopify.com").status, "active");
+  assert.equal(await accountDeletion.processRevocation(w.deps, SHOP), "skipped");
+  assert.deepEqual(await accountDeletion.queueAccountDeletion(w.deps, "u1"), []);
+});
+
+test("11b: Shopify unreachable: retried, then local tokens deleted anyway and the job marked gave_up", async () => {
+  const w = world();
+  await publishLive(w);
+  await accountDeletion.queueAccountDeletion(w.deps, "u1");
+  const down = {...w.deps, fetch: async () => { throw new Error("offline"); }};
+  for (let i = 1; i < accountDeletion.MAX_ATTEMPTS; i++) {
+    assert.equal(await accountDeletion.processRevocation(down, SHOP), "retry");
+    assert.ok(w.f.store.has(`shopifySecrets/${SHOP}`));
+    assert.deepEqual(await accountDeletion.retryRevocations(down), [], "waits before the next try");
+    w.tick(11 * 60 * 1000);
+  }
+  assert.deepEqual(await accountDeletion.retryRevocations(down), ["gave_up"]);
+  assert.equal(w.f.store.has(`shopifySecrets/${SHOP}`), false);
+  assert.equal(w.f.store.has(`shopifyConnections/${SHOP}`), false);
+  assert.equal(w.f.store.get(`shopifyRevocations/${SHOP}`).status, "gave_up");
+});
+
+test("11b: an account with no Shopify shop costs two reads and writes nothing", async () => {
+  const w = world();
+  const n = w.f.writes.length;
+  assert.deepEqual(await accountDeletion.queueAccountDeletion(w.deps, "u9"), []);
+  assert.equal(w.f.writes.length, n);
+});
+
+test("11c: a synced listing's price and stock are managed in Shopify until the shop is disconnected", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  const l = w.f.store.get("listings/" + listingId);
+  assert.deepEqual(await managed.managedByShopify(w.f.db, listingId, l), {shopDomain: SHOP, itemId: IID(1)});
+  assert.deepEqual(managed.changedManagedFields(l, {price: 249.99, quantity: l.quantity}), []);
+  assert.deepEqual(managed.changedManagedFields(l, {price: "249.990", quantity: l.quantity}), []);
+  assert.deepEqual(managed.changedManagedFields(l, {price: 200, quantity: l.quantity + 1}), ["price", "quantity"]);
+  assert.deepEqual(managed.changedManagedFields(l, {quantityAvailable: 0}), ["quantity"]);
+  assert.deepEqual(managed.changedManagedFields(l, {}), []);
+  // Not from Shopify: no reads at all.
+  const n = w.f.writes.length;
+  assert.equal(await managed.managedByShopify({doc: () => { throw new Error("read"); }}, "x", {source: "api"}), null);
+  assert.equal(w.f.writes.length, n);
+  // Seller API PATCH: price and stock refused, other fields pass this check.
+  const e = await apiCore.refuseShopifyManaged({db: w.f.db}, listingId, l, {price: 199}).then(() => null, (x) => x);
+  assert.equal(e && e.status, 409); assert.equal(e.code, "managed_in_shopify"); assert.deepEqual(e.extra.fields, ["price"]);
+  const e2 = await apiCore.refuseShopifyManaged({db: w.f.db}, listingId, l, {quantity_available: 0}).then(() => null, (x) => x);
+  assert.equal(e2 && e2.code, "managed_in_shopify");
+  await apiCore.refuseShopifyManaged({db: w.f.db}, listingId, l, {title: "New title", price: 249.99});
+  // Disconnect (keep): the seller manages price and stock by hand again.
+  await S.disconnect({...w.deps, flags: {enabled: true}}, {uid: "u1", data: {shopDomain: SHOP, listings: "keep"}});
+  assert.equal(await managed.managedByShopify(w.f.db, listingId, l), null);
+  await apiCore.refuseShopifyManaged({db: w.f.db}, listingId, l, {price: 199});
+});
+
+test("11c: updateListing and the Seller API PATCH check before any write", () => {
+  const idx = fs.readFileSync(path.join(FN, "index.js"), "utf8");
+  const body = idx.slice(idx.indexOf("exports.updateListing = onCall"));
+  const guard = body.indexOf("managed.managedByShopify(db, listingId, cur)");
+  assert.ok(guard > 0 && guard < body.indexOf("scanFields(") && guard < body.indexOf(".update("), "guard before scan and write");
+  assert.match(body.slice(guard, guard + 400), /managed_in_shopify/);
+  const core = fs.readFileSync(path.join(FN, "lib", "sellerApiCore.js"), "utf8");
+  const patch = core.slice(core.indexOf("async function patchListing"));
+  assert.ok(patch.indexOf("refuseShopifyManaged") < patch.indexOf("endListing("), "checked before the sold-out end path");
+});
+
+test("11b: deleteUserAccount queues the Shopify disconnect before it removes listings, and never fails on it", () => {
+  const idx = fs.readFileSync(path.join(FN, "index.js"), "utf8");
+  const body = idx.slice(idx.indexOf("exports.deleteUserAccount = onCall"), idx.indexOf("exports.exchangeIdTokenForCustomToken"));
+  const q = body.indexOf("queueAccountDeletion(");
+  assert.ok(q > 0 && q < body.indexOf("removedReason: \"seller_account_deleted\""));
+  const tryAt = body.lastIndexOf("try {", q); const catchAt = body.indexOf("} catch (e) {", q);
+  assert.ok(tryAt > 0 && catchAt > q && !/throw /.test(body.slice(catchAt, body.indexOf("// ── 1.", catchAt))));
 });

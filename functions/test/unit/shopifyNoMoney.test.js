@@ -53,7 +53,7 @@ test("no double-sale refund function exists (design section 5 is not approved)",
 
 const PILOT = ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport",
   "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker",
-  "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold"];
+  "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyRevokeWorker"];
 
 test("functions/index.js exports the pilot's Shopify functions by name, on one line", () => {
   const index = readFileSync(path.join(FN, "index.js"), "utf8");
@@ -64,9 +64,9 @@ test("functions/index.js exports the pilot's Shopify functions by name, on one l
 
 test("index.js loads with the Shopify exports and nothing else from shopifySync", () => {
   const m = require(path.join(FN, "shopifySync.js"));
-  assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyEventWorker",
+  assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyDoubleSaleAlert", "shopifyEventWorker",
     "shopifyGetStatus", "shopifyImportWorker", "shopifyListItems", "shopifyOnListingSold", "shopifyPublishItems", "shopifyPublishWorker", "shopifyReconcile",
-    "shopifySaveReview", "shopifySetItem", "shopifyStartImport", "shopifyWebhook"]);
+    "shopifyRevokeWorker", "shopifySaveReview", "shopifySetItem", "shopifyStartImport", "shopifyWebhook"]);
   const index = require(path.join(FN, "index.js"));
   assert.deepEqual(Object.keys(m).sort(), [...PILOT].sort(), "every Shopify function is in the pilot list");
   for (const k of PILOT) assert.equal(typeof index[k], "function", k);
@@ -80,10 +80,10 @@ test("the sold hook reads quantitySold only from the listing and never writes a 
   assert.ok(!/tx\.(set|update)\([^)]*listings/.test(code));
 });
 
-test("TeeBox writes to Shopify only a stock DECREASE and its own webhook subscriptions", () => {
+test("TeeBox writes to Shopify only a stock DECREASE, its own webhook subscriptions, and its own uninstall", () => {
   const api = readFileSync(path.join(FN, "lib/shopify/shopApi.js"), "utf8").split("\n").map((l) => l.replace(/^\s*\/\/.*$/, "")).join("\n");
   const mutations = [...api.matchAll(/mutation \w+[^{]*\{\s*(\w+)/g)].map((x) => x[1]).sort();
-  assert.deepEqual(mutations, ["inventoryAdjustQuantities", "webhookSubscriptionCreate"]);
+  assert.deepEqual(mutations, ["appUninstall", "inventoryAdjustQuantities", "webhookSubscriptionCreate", "webhookSubscriptionDelete"]);
   const {adjustInput} = require(path.join(FN, "lib/shopify/shopApi.js"));
   const i = adjustInput({inventoryItemGid: "gid://shopify/InventoryItem/1", locationGid: "gid://shopify/Location/2", units: 2, changeFrom: 5, listingId: "L"});
   assert.equal(i.changes[0].delta, -2);
@@ -92,4 +92,19 @@ test("TeeBox writes to Shopify only a stock DECREASE and its own webhook subscri
     const code = readFileSync(path.join(FN, f), "utf8");
     if (f !== "lib/shopify/shopApi.js") assert.ok(!/\bmutation\s+\w+\s*[({]/.test(code), `${f} has a GraphQL mutation`);
   }
+});
+
+// 2026-12-05: the double-sale ALERT reads orders to name the TeeBox order in
+// the email. It must never write one, never touch the payment processor, and
+// never refund (founder: alert only, money path untouched).
+test("the double-sale alert reads orders only, and has no money code", () => {
+  const code = readFileSync(path.join(FN, "lib/doubleSaleAlert.js"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
+  for (const [re, why] of FORBIDDEN) assert.ok(!re.test(code), `doubleSaleAlert ${why} (${re})`);
+  const touches = [...code.matchAll(/collection\(\s*["']orders["']\s*\)([^;]*)/g)].map((x) => x[1]);
+  assert.equal(touches.length, 1);
+  assert.match(touches[0], /^\.where\("listingId", "==", listingId\)\.get\(\)$/);
+  assert.ok(!/doc\(\s*[`"']orders/.test(code), "no order document is addressed");
+  assert.ok(!/refund\w*\s*\(/i.test(code), "no refund call");
 });

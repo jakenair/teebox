@@ -7,9 +7,12 @@
 // count (teebox-{listingId}-sold-{quantitySold}), so a retry never takes the
 // stock down twice.
 //
-// If Shopify had fewer units than TeeBox sold (a double sale), this only
-// records doubleSaleSuspected for the owner. Section 5 (automatic cancel and
-// refund) is NOT built and must not be.
+// If Shopify had fewer units than TeeBox sold (a double sale), this records
+// doubleSaleSuspected on the item and creates shopifyDoubleSales/{listingId}_{sold}
+// (deterministic id: one record per incident, design 5.6). Creating that record
+// is the hand-off to shopifyDoubleSaleAlert, which only ALERTS (owner + seller
+// email, opsAlert). Section 5 (automatic cancel and refund) is NOT built and
+// must not be.
 
 const config = require("./config");
 const shopApi = require("./shopApi");
@@ -42,6 +45,37 @@ async function leaseItem(deps, ref, holder) {
     tx.update(ref, {lease: {holder, until: deps.now() + ITEM_LEASE_MS}});
     return it;
   });
+}
+
+/** shopifyDoubleSales/{id} id for one incident: the listing and its sold count. */
+function doubleSaleId(listingId, sold) { return `${listingId}_${sold}`; }
+
+/**
+ * The double-sale record (design 5.6, alert-only fields). Pure. Holds ids and
+ * counts from the sync only; who bought on either side is not known here.
+ */
+function doubleSaleRecord({listingId, sold, item, itemId, available, units, nowMs, at}) {
+  const snap = (item && item.snapshot) || {};
+  return {id: doubleSaleId(listingId, sold), data: {
+    listingId, itemId, shopDomain: item.shopDomain, sellerId: item.uid, soldCount: sold,
+    productGid: item.productGid || null, variantGid: item.variantGid || null, inventoryItemGid: item.inventoryItemGid || null,
+    productTitle: String(snap.productTitle || "").slice(0, 200), variantTitle: String(snap.variantTitle || "").slice(0, 120),
+    sku: String(snap.sku || "").slice(0, 80),
+    detectedBy: "listing_trigger", detectedAtMs: nowMs, detectedAt: at,
+    shopifyAvailable: available, teeboxUnsyncedUnits: units, shortfallUnits: Math.max(0, units - Math.max(0, available)),
+    status: "detected",
+  }};
+}
+
+/** Create the record once; a retry of the same incident finds it and leaves it. */
+async function recordDoubleSale(deps, {id, data}) {
+  try {
+    await deps.db.doc(`shopifyDoubleSales/${id}`).create(data);
+    return "created";
+  } catch (e) {
+    if (e && (e.code === 6 || e.code === "already-exists" || /ALREADY_EXISTS/.test(String(e.message)))) return "exists";
+    throw e;
+  }
 }
 
 /**
@@ -87,8 +121,19 @@ async function pushSold(deps, listingId) {
     }
     if (r.ok) {
       const oversold = s.available < units;
+      let recordFailed = false;
+      if (oversold) {
+        try {
+          await recordDoubleSale(deps, doubleSaleRecord({listingId, sold, item, itemId: ref.id, available: s.available, units,
+            nowMs: deps.now(), at: deps.serverNow()}));
+        } catch (e) {
+          recordFailed = true; // the item flag below still marks it; the reconcile sweep re-creates the record
+          if (deps.log) deps.log.error("shopify: double-sale record failed", {listingId, error: String((e && e.code) || "unexpected")});
+        }
+      }
       await release({teeboxSoldSynced: sold, lastError: null, soldSyncBlocked: false, lastAvailable: s.available - units,
-        ...(oversold ? {doubleSaleSuspected: true, doubleSaleAtMs: deps.now()} : {})});
+        ...(oversold ? {doubleSaleSuspected: true, doubleSaleAtMs: deps.now(), doubleSaleSold: sold, doubleSaleAvailable: s.available,
+          doubleSaleUnits: units, doubleSaleRecordPending: recordFailed} : {})});
       await deps.db.collection("shopifySyncLog").add({shopDomain, itemId, listingId, direction: "teebox_to_shopify",
         outcome: oversold ? "decremented_oversold" : "decremented", units, atMs: deps.now(),
         expireAt: deps.at(deps.now() + config.SYNC_LOG_TTL_DAYS * 86400000)}).catch(() => {});
@@ -101,4 +146,23 @@ async function pushSold(deps, listingId) {
   return "retry";
 }
 
-module.exports = {shouldPush, soldIncreased, pushSold, MAX_STALE_RETRIES};
+/**
+ * Reconcile sweep: re-create any double-sale record whose first write failed
+ * (item.doubleSaleRecordPending). Bounded; safe to repeat.
+ */
+async function retryPendingRecords(deps, shop) {
+  const q = await deps.db.collection("shopifyItems").where("shopDomain", "==", shop).where("doubleSaleRecordPending", "==", true).get();
+  let made = 0;
+  for (const d of q.docs.slice(0, 20)) {
+    const it = d.data();
+    if (!it.listingId || !it.doubleSaleSold) continue;
+    await recordDoubleSale(deps, doubleSaleRecord({listingId: it.listingId, sold: it.doubleSaleSold, item: it, itemId: d.id,
+      available: Number(it.doubleSaleAvailable) || 0, units: Number(it.doubleSaleUnits) || 0, nowMs: deps.now(), at: deps.serverNow()}));
+    await d.ref.update({doubleSaleRecordPending: false});
+    made++;
+  }
+  return made;
+}
+
+module.exports = {shouldPush, soldIncreased, pushSold, MAX_STALE_RETRIES, doubleSaleId, doubleSaleRecord, recordDoubleSale,
+  retryPendingRecords};

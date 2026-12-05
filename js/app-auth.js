@@ -4156,6 +4156,8 @@
     if (submitBtn) { submitBtn.textContent = 'Post it'; submitBtn.disabled = false; }
     const vbar = document.querySelector('#sellModalBackdrop .seller-verified-bar');
     if (vbar) vbar.style.display = '';
+    // Shopify-managed fields: editable again for the next open.
+    try { if (typeof window.__setSellManagedByShopify === 'function') window.__setSellManagedByShopify(false); } catch (_e) {}
     // r176: collapse the quantity row back behind its toggle for the next open.
     try { if (typeof window.__setSellQtyVisible === 'function') window.__setSellQtyVisible(false); } catch (_e) {}
   };
@@ -4169,6 +4171,29 @@
     row.style.display = show ? '' : 'none';
     link.style.display = show ? 'none' : '';
     if (!show) { const q = document.getElementById('sellQuantity'); if (q) q.value = '1'; }
+  };
+
+  // Shopify sync (feat/shopify-sync, 2026-12-05): a listing linked to the
+  // seller's Shopify store takes its price and stock from Shopify, and the
+  // updateListing callable refuses changes to them. In edit mode the two
+  // fields are shown read-only with a "Managed in Shopify" note.
+  window.__setSellManagedByShopify = function(on) {
+    const price = document.getElementById('sellPrice');
+    const qty = document.getElementById('sellQuantity');
+    const row = document.getElementById('sellQtyRow');
+    const toggle = document.getElementById('sellQtyToggle');
+    [price, qty].forEach((el) => { if (el) { el.disabled = !!on; el.title = on ? 'Managed in Shopify' : ''; } });
+    if (toggle) toggle.style.display = on ? 'none' : ((row && row.style.display === 'none') ? '' : 'none');
+    let note = document.getElementById('sellShopifyManagedNote');
+    if (on && !note && price) {
+      note = document.createElement('div');
+      note.id = 'sellShopifyManagedNote';
+      note.style.cssText = 'margin:-4px 0 10px;font-size:12.5px;color:var(--gray-700);font-weight:600;';
+      note.textContent = 'Managed in Shopify: price and quantity follow your Shopify store. Change them in Shopify.';
+      const anchor = price.closest('.form-row-2') || price.closest('.form-row');
+      if (anchor) anchor.after(note);
+    }
+    if (note) note.style.display = on ? '' : 'none';
   };
 
   // Open the sell modal pre-populated with an existing listing's
@@ -4252,6 +4277,21 @@
     // Let the price listeners refresh for the loaded price.
     const priceEl = document.getElementById('sellPrice');
     if (priceEl) priceEl.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // Shopify sync: lock price and quantity at once for a listing made from
+    // Shopify, then lift the lock if the seller's Shopify connection has ended
+    // (disconnected or uninstalled: they manage stock by hand). The server
+    // check in updateListing is the real gate either way.
+    try {
+      window.__setSellManagedByShopify(p.source === 'shopify');
+      if (p.source === 'shopify') {
+        httpsCallable(fns, 'shopifyGetStatus')({}).then((r) => {
+          const st = (r && r.data) || {};
+          const linked = (st.connections || []).some((c) => ['active', 'paused', 'needs_reauth', 'blocked'].includes(c.status));
+          if (st.available && !linked && window.__editingListingId === listingId) window.__setSellManagedByShopify(false);
+        }).catch(() => {});
+      }
+    } catch (_e) {}
 
     // Snapshot AFTER population so "unsaved changes" only trips on
     // edits the seller actually makes.
@@ -4341,6 +4381,12 @@
       if (det.error === 'listing_locked') {
         const reason = det.reason || 'it is no longer editable';
         showToast(`This listing is locked because ${reason}. Contact support if you need to make a change.`, 'error');
+        btn.disabled = false; btn.textContent = 'Save changes';
+        return;
+      }
+      if (det.error === 'managed_in_shopify') {
+        try { window.__setSellManagedByShopify(true); } catch (_e) {}
+        showToast('Price and quantity for this item are managed in Shopify. Change them in your Shopify admin.', 'error');
         btn.disabled = false; btn.textContent = 'Save changes';
         return;
       }

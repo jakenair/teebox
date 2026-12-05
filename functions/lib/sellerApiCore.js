@@ -562,6 +562,20 @@ async function listListings(deps, ctx, query) {
   return {status: 200, body: {data, has_more: hasMore, next_cursor: hasMore ? encodeCursor({s: cur.s, a: posA, b: posB}) : null}};
 }
 
+/**
+ * A listing made by Shopify sync and still linked takes its price and stock
+ * from Shopify: refuse a change to either (an unchanged price or quantity
+ * passes; quantity_available is always a stock change). No reads unless the
+ * listing's source is "shopify".
+ */
+async function refuseShopifyManaged(deps, id, cur, body) {
+  const managed = require("./shopify/managed");
+  const next = {price: body.price, quantity: body.quantity, quantityAvailable: body.quantity_available};
+  if (!managed.changedManagedFields(cur, next).length) return;
+  if (!(await managed.managedByShopify(deps.db, id, cur))) return;
+  throw new ApiError(409, "managed_in_shopify", managed.MESSAGE, {fields: managed.changedManagedFields(cur, next)});
+}
+
 async function patchListing(deps, ctx, id, body) {
   checkBody(body, PATCH_FIELDS);
   if (!Object.keys(body).length) throw new ApiError(400, "empty_update", "Send at least one field to change.");
@@ -569,6 +583,7 @@ async function patchListing(deps, ctx, id, body) {
     throw new ApiError(400, "conflicting_fields", "Send quantity or quantity_available, not both.");
   }
   const cur0 = (await loadOwnListing(deps, ctx, id)).data;
+  await refuseShopifyManaged(deps, id, cur0, body);
 
   // Sold out elsewhere: quantity_available 0 ends the listing.
   if (body.quantity_available === 0 && Object.keys(body).length === 1) {
@@ -794,5 +809,5 @@ async function handle(env, req) {
 
 module.exports = {
   handle, route, serializeListing, serializeCategories, apiStatus, rekeyPhotoVariants,
-  encodeCursor, decodeCursor, authReviewAfterEdit, API_STATUSES, LOCKED, CREATE_FIELDS, PATCH_FIELDS,
+  encodeCursor, decodeCursor, authReviewAfterEdit, API_STATUSES, LOCKED, CREATE_FIELDS, PATCH_FIELDS, refuseShopifyManaged,
 };

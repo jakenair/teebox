@@ -72,6 +72,8 @@ function graphql(q, v) {
     shop.keys.set(v.key, ok); return ok;
   }
   if (name === "TeeBoxSubscriptions") return {webhookSubscriptions: {nodes: shop.subs}};
+  if (name === "TeeBoxUnsubscribe") { shop.subs = shop.subs.filter((x) => x.id !== v.id); return {webhookSubscriptionDelete: {deletedWebhookSubscriptionId: v.id, userErrors: []}}; }
+  if (name === "TeeBoxUninstall") { shop.uninstalled = true; return {appUninstall: {app: {id: "gid://shopify/App/1"}, userErrors: []}}; }
   if (name === "TeeBoxSubscribe") { const n = {id: "w" + shop.subs.length, topic: v.topic, uri: v.uri}; shop.subs.push(n); return {webhookSubscriptionCreate: {webhookSubscription: n, userErrors: []}}; }
   throw new Error("fake shopify: unexpected " + name);
 }
@@ -268,6 +270,48 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   const l2 = await doc("listings/" + listingId);
   check("our own decrement's webhook doesn't put the unit back", l2.quantity - l2.quantitySold === 4, {q: l2.quantity, sold: l2.quantitySold});
 
+  // ── Price and stock are managed in Shopify (updateListing refuses them) ─────
+  const idx = require(path.join(FN, "index.js"));
+  const editBase = {listingId, title: l2.title, brand: l2.brand, cat: l2.cat, condition: l2.condition, desc: l2.desc || "", ask: l2.ask,
+    quantity: l2.quantity, photos: l2.photos, specCategory: l2.specCategory, specs: l2.specs || {}};
+  const pe = await rejects(idx.updateListing.run(req(owner, {...editBase, ask: 199})));
+  check("updateListing refuses a price change on a listing managed in Shopify", pe && pe.code === "failed-precondition" &&
+      pe.details && pe.details.error === "managed_in_shopify" && pe.details.fields.join() === "price", pe && {code: pe.code, d: pe.details});
+  const qe = await rejects(idx.updateListing.run(req(owner, {...editBase, quantity: l2.quantity + 1})));
+  check("updateListing refuses a quantity change on a listing managed in Shopify", qe && qe.details && qe.details.error === "managed_in_shopify");
+  const te = await rejects(idx.updateListing.run(req(owner, {...editBase, title: "TaylorMade Qi10 Driver 10.5"})));
+  check("an edit with price and quantity unchanged is not refused as managed", !te || !(te.details && te.details.error === "managed_in_shopify"),
+      te && {code: te.code, m: te.message});
+  check("the refused edits changed nothing", (await doc("listings/" + listingId)).ask === 229);
+
+  // ── Double sale: alert only (owner + seller email, opsAlert), no refund ──────
+  // An order as checkout would have written it (the payment code itself is not run here).
+  await db.doc("orders/pi_e2e_double_sale").set({listingId, quantity: 1, amountCents: 22900, status: "paid",
+    fulfillmentStatus: "awaiting_seller_shipment", livemode: false, createdAt: admin.firestore.Timestamp.now()});
+  const orderBefore = JSON.stringify(await doc("orders/pi_e2e_double_sale"));
+  shop.stock = 0; // the last unit sold on Shopify meanwhile
+  const b2 = await snap("listings/" + listingId);
+  const sold2 = (b2.data().quantitySold || 0) + 1;
+  await db.doc("listings/" + listingId).update({quantitySold: sold2});
+  await S.shopifyOnListingSold.run(ev({listingId}, b2, await snap("listings/" + listingId)));
+  const incId = `${listingId}_${sold2}`;
+  const inc = await snap(`shopifyDoubleSales/${incId}`);
+  check("double sale: one incident record, keyed by listing and sold count", inc.exists && inc.data().status === "detected" &&
+      inc.data().shortfallUnits === 1 && inc.data().sellerId === owner, inc.exists && inc.data());
+  const ownerEmail = (await admin.auth().getUser(owner)).email;
+  const n0 = sent.length;
+  await S.shopifyDoubleSaleAlert.run({id: crypto.randomUUID(), params: {incidentId: incId}, data: inc});
+  const ds = sent.slice(n0).filter((m) => m.template === "ShopifyDoubleSale");
+  check("double sale: the ops address and the seller are emailed", ds.some((m) => m.to === ownerEmail) &&
+      ds.some((m) => /@teeboxmarket\.com$/.test(m.to)) && ds.length >= 2, ds);
+  await S.shopifyDoubleSaleAlert.run({id: crypto.randomUUID(), params: {incidentId: incId}, data: await snap(`shopifyDoubleSales/${incId}`)});
+  check("double sale: a repeated trigger sends nothing more", sent.filter((m) => m.template === "ShopifyDoubleSale").length === ds.length);
+  const incDone = await doc(`shopifyDoubleSales/${incId}`);
+  check("double sale: record alerted, names the TeeBox order", incDone.status === "alerted" && incDone.opsAlertAtMs > 0 &&
+      (incDone.teeboxOrderIds || []).includes("pi_e2e_double_sale"), incDone);
+  check("double sale: the order is unchanged and nothing was refunded", JSON.stringify(await doc("orders/pi_e2e_double_sale")) === orderBefore &&
+      (await db.collection("refunds").get()).empty);
+
   // ── Disconnect "end" -> listing off sale ────────────────────────────────────
   await db.doc(`shopifyConnections/${SHOP}`).update({counts: {live: 1}});
   const dc = await S.shopifyDisconnect.run(req(owner, {shopDomain: SHOP, listings: "end"}));
@@ -278,8 +322,34 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   check("the Shopify listing comes off TeeBox", l3.status === "removed" && l3.removedVia === "shopify", {s: l3.status, via: l3.removedVia});
   config.syncWebhooksOn = realOn;
 
+  // ── Account deletion disconnects Shopify (deleteUserAccount + revoke worker) ─
+  // The shop is connected again, to the second test account, with a live token.
+  const {makeKeyring} = require(path.join(FN, "lib/shopify/tokenCrypto"));
+  const {sealedTokenFields} = require(path.join(FN, "lib/shopify/tokenRefresh"));
+  const at2 = "shpat_" + crypto.randomBytes(12).toString("hex"); shop.tokens.add(at2);
+  await db.doc(`shopifySecrets/${SHOP}`).set(sealedTokenFields(makeKeyring([process.env.SHOPIFY_TOKEN_KEY]), SHOP, {accessToken: at2,
+    accessTokenExpiresAtMs: Date.now() + 3600e3, refreshToken: "shprt_" + crypto.randomBytes(8).toString("hex"), refreshTokenExpiresAtMs: Date.now() + 864e5}));
+  await db.doc(`shopifyConnections/${SHOP}`).set({shopDomain: SHOP, uid: other, status: "active", locationGid: LOC, currency: "USD", shopName: "Fairway Finds"});
+  await db.doc("shopifyItems/e2e-del-item").set({shopDomain: SHOP, uid: other, state: "live", listingId: "e2e-del-listing"});
+  await db.doc("shopifyLinks/e2e-del-listing").set({shopDomain: SHOP, itemId: "e2e-del-item", uid: other});
+  shop.subs = [{id: "w-del-1", topic: "PRODUCTS_UPDATE", uri: config.WEBHOOK_URL}, {id: "w-del-2", topic: "INVENTORY_LEVELS_UPDATE", uri: config.WEBHOOK_URL}];
+  const del = await idx.deleteUserAccount.run(req(other, {}));
+  check("account deletion still completes", del && del.deleted === true, del);
+  const cDel = await doc(`shopifyConnections/${SHOP}`);
+  check("account deletion stops Shopify sync at once (connection disconnected, revoke queued)", cDel && cDel.status === "disconnected" &&
+      (await doc(`shopifyRevocations/${SHOP}`)).status === "queued", cDel);
+  await S.shopifyRevokeWorker.run({id: crypto.randomUUID(), params: {shop: SHOP}, data: await snap(`shopifyRevocations/${SHOP}`)});
+  check("Shopify side: our webhooks deleted and the app uninstalled (token revoked)", shop.subs.length === 0 && shop.uninstalled === true, shop.subs);
+  const left = [];
+  for (const p of [`shopifySecrets/${SHOP}`, `shopifyConnections/${SHOP}`, "shopifyItems/e2e-del-item", "shopifyLinks/e2e-del-listing"]) if (await doc(p)) left.push(p);
+  check("every stored token and connection document is deleted", left.length === 0, left);
+  const job = await doc(`shopifyRevocations/${SHOP}`);
+  check("the revoke job keeps an audit row without the account id", job.status === "done" && job.uid === null && job.uninstalled === true, job);
+
   check("no request left this machine", blocked.length === 0, blocked);
-  check("nothing about orders or payments was written", (await db.collection("orders").get()).empty);
+  const orders = await db.collection("orders").get();
+  check("nothing about orders or payments was written (only the seeded order, unchanged)", orders.size === 1 &&
+      orders.docs[0].id === "pi_e2e_double_sale" && JSON.stringify(orders.docs[0].data()) === orderBefore);
   server.close();
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);

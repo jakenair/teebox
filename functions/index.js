@@ -2446,6 +2446,26 @@ exports.deleteUserAccount = onCall({
   const db = admin.firestore();
   const now = admin.firestore.FieldValue.serverTimestamp();
 
+  // ── 0. Shopify sync (feat/shopify-sync only, 2026-12-05; NOT on main):
+  // disconnect every Shopify shop on this account BEFORE the listings step,
+  // so sync stops writing at once. A queued job (run by the Shopify revoke
+  // worker, which holds the token key) then deletes our webhooks at Shopify,
+  // uninstalls the app (revokes the token) and deletes every stored token and
+  // connection document. Best-effort: never blocks the account deletion.
+  try {
+    const shops = await require("./lib/shopify/accountDeletion").queueAccountDeletion({
+      db, now: () => Date.now(),
+      serverNow: () => admin.firestore.FieldValue.serverTimestamp(),
+    }, uid);
+    if (shops.length) {
+      logger.info(`deleteUserAccount: Shopify disconnect queued (${shops.length})`);
+    }
+  } catch (e) {
+    logger.warn(`deleteUserAccount: Shopify disconnect failed: ${e.message}`);
+    await opsAlert("warn", "deleteUserAccount: Shopify disconnect failed",
+        {uid, error: String(e && e.message || e).slice(0, 200)});
+  }
+
   // ── 1. Mark all the seller's listings as removed. Page through with
   // a cursor so we don't silently truncate at 400 like the old code did
   // — power sellers can have hundreds of listings.
@@ -7018,6 +7038,21 @@ exports.updateListing = onCall(USER_CALLABLE, async (request) => {
   } else {
     quantity = data.quantity;
   }
+  // Shopify sync (feat/shopify-sync, 2026-12-05): a listing linked to a live
+  // Shopify item takes its price and stock from Shopify. Refuse a change to
+  // either (the form sends both; unchanged values pass). No reads unless the
+  // listing came from Shopify sync.
+  {
+    const managed = require("./lib/shopify/managed");
+    if (await managed.managedByShopify(db, listingId, cur)) {
+      const fields = managed.changedManagedFields(cur,
+          {price: data.ask == null ? undefined : price, quantity});
+      if (fields.length) {
+        throw new HttpsError("failed-precondition", managed.MESSAGE,
+            {error: "managed_in_shopify", fields});
+      }
+    }
+  }
   const photos = Array.isArray(data.photos) ?
     data.photos.filter((u) => typeof u === "string" && u.length > 0) : [];
 
@@ -8478,7 +8513,7 @@ Object.assign(exports, require("./bulkListings"));
 // shop not in config/shopifySync.testShops and any account not in testUids
 // (lib/shopify/config.js). Exported by name, never the whole module. Secrets:
 // SHOPIFY_TOKEN_KEY and RESEND_API_KEY (see shopifySync.js). No payment code.
-{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold"]) exports[k] = s[k]; }
+{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyRevokeWorker"]) exports[k] = s[k]; }
 // Turns the Seller API off at $100 of cloud spend. See budgetGuard.js.
 Object.assign(exports, require("./budgetGuard"));
 Object.assign(exports, require("./photoGapAudit"));

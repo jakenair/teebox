@@ -4,7 +4,9 @@
 // `deps.fetch` is injected; nothing runs at import time.
 //
 // What TeeBox ever WRITES to Shopify: inventoryAdjustQuantities with a
-// NEGATIVE delta after a TeeBox sale, and its own webhook subscriptions.
+// NEGATIVE delta after a TeeBox sale, its own webhook subscriptions (create,
+// and delete on account deletion), and appUninstall (its own access, on
+// account deletion).
 // Never products, prices, photos, orders, customers, or a stock increase.
 
 const config = require("./config");
@@ -207,9 +209,48 @@ async function ensureSubscriptions(deps, shop) {
   return {subscriptions: have, created};
 }
 
+// ---------------------------------------------------------------- revoke (account deletion)
+
+// webhookSubscriptionDelete(id: ID!) -> {deletedWebhookSubscriptionId, userErrors}
+// (shopify.dev admin-graphql 2026-10). Only the calling app's subscriptions are
+// listed and deletable.
+const UNSUBSCRIBE_MUTATION = `mutation TeeBoxUnsubscribe($id: ID!) {
+  webhookSubscriptionDelete(id: $id) { deletedWebhookSubscriptionId userErrors { field message } }
+}`;
+// appUninstall: "Apps use this mutation to uninstall themselves
+// programmatically" (no arguments; uninstalls only the calling app; the
+// token stops working). NEEDS A DEV-STORE TEST: whether Shopify then sends
+// app/uninstalled to us (harmless either way: onUninstall finds no connection
+// or an already-ended shop).
+const UNINSTALL_MUTATION = `mutation TeeBoxUninstall {
+  appUninstall { app { id } userErrors { field message } }
+}`;
+
+/** Delete every webhook subscription of ours on the shop. @return {{deleted: number, failed: number}} */
+async function removeSubscriptions(deps, shop) {
+  const d = await gql(deps, shop, SUBSCRIPTIONS_QUERY, {});
+  let deleted = 0; let failed = 0;
+  for (const n of (d.webhookSubscriptions && d.webhookSubscriptions.nodes) || []) {
+    if (!n || !n.id) continue;
+    try {
+      const r = await gql(deps, shop, UNSUBSCRIBE_MUTATION, {id: n.id});
+      const w = r.webhookSubscriptionDelete || {};
+      if (w.deletedWebhookSubscriptionId && !(w.userErrors || []).length) deleted++; else failed++;
+    } catch (_e) { failed++; }
+  }
+  return {deleted, failed};
+}
+
+/** Revoke our access: the app uninstalls itself from the shop. @return {{ok: boolean}} */
+async function uninstallApp(deps, shop) {
+  const d = await gql(deps, shop, UNINSTALL_MUTATION, {});
+  const u = d.appUninstall || {};
+  return {ok: !(u.userErrors || []).length && !!u.app};
+}
+
 /** gid for a webhook body id. */
 const gid = (type, id) => (/^\d{1,20}$/.test(String(id)) ? `gid://shopify/${type}/${id}` : null);
 
 module.exports = {shopToken, gql, PRODUCTS_PAGE, VARIANTS_PER_PRODUCT, PRODUCTS_QUERY, productsPage, ITEM_STATE_QUERY, itemState,
   parseItemState, ADJUST_MUTATION, adjustInput, adjustKey, decrementStock, parseAdjust, SYNC_TOPICS, ensureSubscriptions, gid,
-  numericId};
+  numericId, removeSubscriptions, uninstallApp, UNSUBSCRIBE_MUTATION, UNINSTALL_MUTATION};
