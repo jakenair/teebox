@@ -448,3 +448,22 @@ test("listing photos must be in that listing's own folder (create and photo atta
   const create = {...listingCreateDoc("ph1"), status: "hidden", hiddenReason: "awaiting_payouts", photos: [B + "avatars%2Fph1%2F1.jpg" + q]};
   await assertFails(setDoc(doc(db(me), "listings", "PH2"), create));
 });
+
+test("2026-12-05: a test account's hidden/test_account listing takes the Sell form photo attach; nothing else moves; other hidden reasons still refused", async () => {
+  const B = "https://firebasestorage.googleapis.com/v0/b/teebox-market.firebasestorage.app/o/";
+  const q = "?alt=media&token=t";
+  await seed("listings", "TA1", {...listingCreateDoc("qa_ta"), status: "hidden", hiddenReason: "test_account", isTestListing: true});
+  const me = testEnv.authenticatedContext("qa_ta", {email_verified: true});
+  const ref = doc(db(me), "listings", "TA1");
+  const own = B + "listings%2Fqa_ta%2FTA1%2F1_0_a.jpg" + q;
+  await assertSucceeds(updateDoc(ref, {photos: [own], updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(ref, {photos: [B + "listings%2Fsomeone%2FTA1%2F1_0_a.jpg" + q], updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(ref, {status: "active", updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(ref, {hiddenReason: "awaiting_payouts", updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(ref, {photos: [own], status: "active", updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(doc(db(testEnv.authenticatedContext("other", {email_verified: true})), "listings", "TA1"), {photos: [own]}));
+  for (const reason of ["moderation", "photos_missing", "admin", ""]) {
+    await seed("listings", "TB1", {...listingCreateDoc("qa_ta"), status: "hidden", hiddenReason: reason});
+    await assertFails(updateDoc(doc(db(me), "listings", "TB1"), {photos: [B + "listings%2Fqa_ta%2FTB1%2F1_0_a.jpg" + q], updatedAt: serverTimestamp()}));
+  }
+});

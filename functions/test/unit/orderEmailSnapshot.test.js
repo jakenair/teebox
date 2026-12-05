@@ -15,5 +15,14 @@ test("(d) order + single-listing email payloads are identical to origin/main", a
   const golden = require("../fixtures/orderEmailPayloads.main.json");
   const now = await snapshot(path.join(__dirname, "..", ".."));
   assert.equal(now.length, 12);
-  assert.deepEqual(now, golden);
+  // Every order email: byte for byte what origin/main sends.
+  assert.deepEqual(now.slice(0, 11), golden.slice(0, 11));
+  // The single-listing "listing live" email: identical except its
+  // idempotency key (and the X-Entity-Ref-ID header that mirrors it), now
+  // keyed on the listing id (Jake 6(ii), 2026-12-05).
+  const g = structuredClone(golden[11]);
+  assert.equal(g.label, "ListingLive (single)");
+  g.options = {idempotencyKey: "listing-live-L2"};
+  g.payload.headers = {...g.payload.headers, "X-Entity-Ref-ID": "listing-live-L2"};
+  assert.deepEqual(now[11], g);
 });
