@@ -134,6 +134,9 @@ const PATCH_FIELDS = ["title", "brand", "category", "browse_category", "conditio
 const TEXT_FIELDS = ["title", "brand", "category", "browse_category", "condition", "description"];
 const badField = (field, message) => new ApiError(422, "validation_failed", message, {errors: [{field, message}]});
 
+const isJsonType = (req) => /^application\/([a-z0-9.+-]+\+)?json\s*(;|$)/i.test(keys.header(req.headers, "content-type").trim());
+const isRaw = (b) => Buffer.isBuffer(b) || (typeof b === "string" && b !== "");
+
 /**
  * Before anything else: refuse a body that is too big or isn't JSON. The
  * platform has already parsed it, so this stops our own work, not the parse.
@@ -144,11 +147,33 @@ function checkRequest(req) {
   if (size > LIMITS.maxBodyBytes) {
     throw new ApiError(413, "payload_too_large", `The request body can't be more than ${LIMITS.maxBodyBytes / 1024} KB.`);
   }
-  const raw = Buffer.isBuffer(req.body) || (typeof req.body === "string" && req.body !== "");
-  const json = /^application\/([a-z0-9.+-]+\+)?json\s*(;|$)/i.test(keys.header(req.headers, "content-type").trim());
-  if (req.method !== "GET" && (raw || (size > 0 && !json))) {
+  if (req.method !== "GET" && (size > 0 || isRaw(req.body)) && !isJsonType(req)) {
     throw new ApiError(415, "unsupported_media_type", "Send the body as JSON with Content-Type: application/json.");
   }
+}
+
+/**
+ * The request body as JSON. A server that hands the bytes over unparsed (raw
+ * body) gets them parsed here, so a truncated body or a literal null answers
+ * with the documented invalid_json, a request id and JSON, never an HTML page
+ * (2026-12-05). A body the platform already parsed is used as it is.
+ * NOTE: Cloud Functions' own server parses application/json BEFORE this code
+ * runs and answers broken JSON itself (HTML 400), so in the deployed function
+ * this path only runs once the API is served raw (see sellerApi.js).
+ * @return {object|undefined} undefined when there is no body
+ */
+function parseBody(req) {
+  if (req.method === "GET") return req.body;
+  if (!isRaw(req.body)) return req.body;
+  const text = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : req.body;
+  if (text.trim() === "") return undefined;
+  let v;
+  try { v = JSON.parse(text); } catch (_e) { v = undefined; }
+  // Every body this API takes is an object; null, a list or a bare value is not one.
+  if (!v || typeof v !== "object" || Array.isArray(v)) {
+    throw new ApiError(400, "invalid_json", "The body isn't a valid JSON object. Send a JSON object with Content-Type: application/json.");
+  }
+  return v;
 }
 
 function checkBody(body, allowed) {
@@ -870,7 +895,7 @@ async function endListing(deps, ctx, id, reason) {
 /** Sandbox only: the same result a real sale leaves on a listing. */
 async function sandboxSell(deps, ctx, id, rawBody) {
   if (deps.cfg.mode !== "test") throw new ApiError(404, "not_found", "No such endpoint. See https://teeboxmarket.com/developers.");
-  const body = rawBody == null || rawBody === "" ? {} : rawBody;
+  const body = rawBody === undefined || rawBody === "" ? {} : rawBody; // a literal null is not "no body"
   checkBody(body, ["quantity"]);
   const qty = body.quantity == null ? 1 : body.quantity;
   if (!Number.isInteger(qty) || qty < 1) throw validationError([{field: "quantity", message: "quantity must be a whole number, 1 or more."}]);
@@ -941,6 +966,7 @@ async function handle(env, req) {
   let ctx = null; let idem = null; let result;
   try {
     checkRequest(req);
+    const body = parseBody(req);
     if (!r) throw new ApiError(404, "not_found", "No such endpoint. See https://teeboxmarket.com/developers.");
     if (r.name === "method_not_allowed") throw new ApiError(405, "method_not_allowed", `${short(req.method, 10)} isn't supported on ${short(req.path, 100)}.`);
     const k = keys.readKeys(req.headers);
@@ -965,17 +991,17 @@ async function handle(env, req) {
       case "categories": result = {status: 200, body: serializeCategories()}; break;
       case "list": result = await listListings(deps, ctx, q); break;
       case "get": result = await getListing(deps, ctx, r.id); break;
-      case "patch": result = await patchListing(deps, ctx, r.id, req.body); break;
-      case "sandbox_sell": result = await sandboxSell(deps, ctx, r.id, req.body); break;
+      case "patch": result = await patchListing(deps, ctx, r.id, body); break;
+      case "sandbox_sell": result = await sandboxSell(deps, ctx, r.id, body); break;
       case "end": result = await endListing(deps, ctx, r.id, "ended"); break;
       case "create": {
-        idem = await idempotencyBegin(deps, ctx, keys.header(req.headers, "idempotency-key"), req.body);
+        idem = await idempotencyBegin(deps, ctx, keys.header(req.headers, "idempotency-key"), body);
         if (idem && idem.replay) {
           result = {...idem.replay, replayed: true};
           headers["Idempotent-Replayed"] = "true";
           idem = null;
         } else {
-          result = await createListing(deps, ctx, req.body, idem);
+          result = await createListing(deps, ctx, body, idem);
           await idempotencyEnd(deps, idem, result.status, result.body);
         }
         break;
@@ -1012,6 +1038,6 @@ async function handle(env, req) {
 }
 
 module.exports = {
-  handle, route, serializeListing, serializeCategories, apiStatus, rekeyPhotoVariants,
+  handle, route, parseBody, checkRequest, serializeListing, serializeCategories, apiStatus, rekeyPhotoVariants,
   encodeCursor, decodeCursor, authReviewAfterEdit, API_STATUSES, LOCKED, CREATE_FIELDS, PATCH_FIELDS,
 };

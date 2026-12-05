@@ -98,8 +98,14 @@ test("listing fields, statuses and input fields match the code", () => {
   assert.deepEqual(Object.keys(spec.components.schemas.ListingUpdate.properties), core.PATCH_FIELDS);
 });
 
-test("the page: sandbox open and live by approval, no emoji, no real-looking keys, no money endpoints", () => {
-  assert.match(html, /The sandbox is open/);
+test("the page: sandbox keys issued manually, live by approval, no emoji, no real-looking keys, no money endpoints", () => {
+  assert.match(html, /Sandbox keys are issued manually by TeeBox/);
+  // 2026-12-05: nothing promises an automatic or emailed sandbox key.
+  const partners = fs.readFileSync(path.join(ROOT, "developers/partners/index.html"), "utf8");
+  for (const t of [html, partners, JSON.stringify(spec)]) {
+    assert.doesNotMatch(t, /We email you a test|sandbox keys first|keys on request|sandbox is open/i);
+  }
+  assert.match(partners, /Sandbox keys are issued manually by TeeBox/);
   assert.match(html, /Live access by approval/);
   assert.doesNotMatch(html, /live API is not open yet/i);
   assert.equal(config.LIVE_API_ENABLED, true);

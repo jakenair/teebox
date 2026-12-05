@@ -128,6 +128,41 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
 
   r = await api("POST", "/v1/listings", {...A1, body: {title: "x".repeat(300 * 1024)}});
   check("1h a body over 256 KB -> 413", r.status === 413 && r.body.error.code === "payload_too_large", r.body);
+
+  // ── Broken JSON (2026-12-05) ──────────────────────────────────────────────
+  // The real function behind a server that hands the body over raw: every
+  // broken body gets the documented JSON error with its request id.
+  {
+    const rawApp = express();
+    rawApp.use(express.raw({type: "*/*", limit: "1mb"}));
+    rawApp.all("*", (req, res) => fns.sellerApi(req, res));
+    const rawServer = await new Promise((ok) => { const x = rawApp.listen(0, "127.0.0.1", () => ok(x)); });
+    const RAW = `http://127.0.0.1:${rawServer.address().port}`;
+    const send = async (base, method, p, text, keysToo = true) => {
+      const h = {"Content-Type": "application/json", ...(keysToo ? {"X-TeeBox-Partner-Key": acme.key, "Authorization": "Bearer " + c1.key} : {})};
+      const res = await fetch(base + p, {method, headers: h, body: text});
+      const t = await res.text(); let j = null; try { j = JSON.parse(t); } catch (_e) { /* not JSON */ }
+      return {status: res.status, json: j, text: t, ct: res.headers.get("content-type") || "", rid: res.headers.get("x-request-id")};
+    };
+    for (const [label, text] of [["truncated", '{"title": "Driver", "price":'], ["literal null", "null"], ["garbage", "{not json"], ["array", "[]"]]) {
+      for (const [m, p] of [["POST", "/v1/listings"], ["PATCH", "/v1/listings/whatever1"]]) {
+        const x = await send(RAW, m, p, text);
+        check(`1i ${m} ${label} -> 400 invalid_json, JSON, request id`, x.status === 400 && x.json && x.json.error.code === "invalid_json" &&
+          /^application\/json/.test(x.ct) && x.rid && x.rid === x.json.request_id, x);
+      }
+    }
+    const nk = await send(RAW, "POST", "/v1/listings", "null", false);
+    check("1i broken JSON with no keys is still JSON", nk.status === 400 && nk.json && nk.json.error.code === "invalid_json" && nk.rid, nk);
+    const ok = await send(RAW, "GET", "/v1/me", undefined);
+    check("1i the raw server serves normal calls", ok.status === 200 && ok.json && ok.json.environment === "live", ok);
+    // KNOWN LIMITATION, not a fix: a server that parses JSON before the
+    // function (Cloud Functions does) answers broken JSON itself, in HTML.
+    const plat = await send(BASE, "POST", "/v1/listings", "null");
+    check("1j KNOWN: behind a JSON-parsing server (like Cloud Functions) broken JSON never reaches the API (HTML 400)",
+        plat.status === 400 && !plat.json && /html/.test(plat.ct), {status: plat.status, ct: plat.ct});
+    console.log("     1j platform-style answer: " + plat.status + " " + plat.ct + " " + JSON.stringify(plat.text.slice(0, 80)));
+    rawServer.close();
+  }
   r = await api("POST", "/v1/listings", {...A1, body: DRIVER(), headers: {"Content-Type": "text/plain"}});
   check("1i a body that isn't JSON -> 415", r.status === 415 && r.body.error.code === "unsupported_media_type", r.body);
 
@@ -365,7 +400,17 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   check("8b re-enabling restores access", (await api("GET", "/v1/me", A1)).status === 200);
   await keys.revokeConnection(d, {uid: s2, connectionId: c2.connectionId});
   r = await api("GET", "/v1/me", {pk: acme.key, ck: c2.key});
-  check("8c a seller's revoked connection key -> 401", r.status === 401, r.body);
+  check("8c a seller's revoked connection key -> 401 connection_revoked (not invalid_connection_key)",
+      r.status === 401 && r.body.error.code === "connection_revoked" && r.headers.get("x-request-id") === r.body.request_id, r.body);
+  {
+    const t = (await db.doc("apiKeys/" + keys.hashKey(c2.key)).get()).data();
+    check("8c2 the revoked key leaves a tombstone with no uid", t && t.kind === "revoked_connection" && t.uid === undefined && t.partnerId === acme.partnerId, t);
+    const had = (await listingsOf(s2)).length;
+    const w = await api("POST", "/v1/listings", {pk: acme.key, ck: c2.key, body: DRIVER(), headers: {"Idempotency-Key": "revoked-1"}});
+    check("8c3 a revoked key can't write", w.status === 401 && w.body.error.code === "connection_revoked" && (await listingsOf(s2)).length === had, w.body);
+    const x = await api("GET", "/v1/me", {pk: other.key, ck: c2.key});
+    check("8c4 another partner holding the revoked key only sees invalid_connection_key", x.status === 401 && x.body.error.code === "invalid_connection_key", x.body);
+  }
   let bad = false;
   try { await keys.revokeConnection(d, {uid: s1, connectionId: c3.connectionId}); } catch (_e) { bad = true; }
   check("8d a seller can't revoke someone else's connection", bad);
@@ -386,7 +431,7 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
     const alive = par.find((x) => x.connectionId === act.docs[0].id);
     const tryAuth = async (k) => { try { await keys.authenticate({...d, auth: admin.auth()}, {pk: tool.key, ck: k || alive.key}); return "ok"; } catch (e) { return e.code; } };
     check("11b that key works", await tryAuth() === "ok", await tryAuth());
-    for (const x of par) if (x !== alive) check("11b the losing key is dead", await tryAuth(x.key) === "invalid_connection_key");
+    for (const x of par) if (x !== alive) check("11b the losing key is dead (connection_revoked: replaced)", await tryAuth(x.key) === "connection_revoked");
     await db.doc("users/" + u).update({suspended: true, suspendedUntil: TS.fromMillis(Date.now() + 6e4)});
     check("11c suspended seller refused", await tryAuth() === "seller_disabled", await tryAuth());
     let cc = null; try { await keys.createConnection(d, {uid: u, partnerId: tool.partnerId, ...AGREE}); } catch (e) { cc = e.code; }
@@ -400,8 +445,9 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
       const full = {...d, auth: admin.auth(), FieldValue: admin.firestore.FieldValue, notifyDisconnected: async (x) => told.push(x)};
       const go = async () => { try { await keys.authenticate(full, {pk: tool.key, ck: alive.key}); return "ok"; } catch (e) { return e.code; } };
       check("11d password reset kills the connection key", await go() === "connection_revoked");
-      check("11d marked revoked, key removed, owner told once", (await db.doc("apiConnections/" + alive.connectionId).get()).data().revokedReason === "session_reset" &&
-        (await db.collection("apiKeys").where("uid", "==", u).get()).empty && told.length === 1 && told[0].partnerName === "Authz Tool", told);
+      check("11d marked revoked, key tombstoned, owner told once", (await db.doc("apiConnections/" + alive.connectionId).get()).data().revokedReason === "session_reset" &&
+        (await db.collection("apiKeys").where("uid", "==", u).get()).empty &&
+        (await db.doc("apiKeys/" + keys.hashKey(alive.key)).get()).data().kind === "revoked_connection" && told.length === 1 && told[0].partnerName === "Authz Tool", told);
       await go(); await keys.listConnections(full, {uid: u});
       check("11d no second email", told.length === 1, told.length);
       check("11d logged with the consents", (await db.collection("apiConsents").where("connectionId", "==", alive.connectionId).where("method", "==", "session_reset").get()).size === 1);

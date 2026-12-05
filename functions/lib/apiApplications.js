@@ -150,10 +150,36 @@ async function listForAdmin({db}) {
     partners: partners.docs.map((d) => {
       const p = d.data();
       return {partnerId: d.id, name: p.name, contactEmail: p.contactEmail || "", status: p.status, mode: p.mode,
-        keyLast4: p.keyLast4 || "", testOnly: p.testOnly === true, applicationId: p.applicationId || null,
+        keyLast4: p.keyLast4 || "", testOnly: p.testOnly === true,
+        testOnlyUids: p.testOnly === true && Array.isArray(p.testOnlyUids) ? p.testOnlyUids : [], applicationId: p.applicationId || null,
         createdAt: ms(p.createdAt)};
     }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
   };
+}
+
+/**
+ * The test-only choice on approval (2026-12-05). testOnly: only QA accounts
+ * and the listed seller uids see and can connect the tool. Each uid must be a
+ * real account when `auth` is given. Off: no list, same as before.
+ * @return {Promise<{testOnly: boolean, testOnlyUids: string[]}>}
+ */
+async function testOnlyChoice({auth}, {testOnly, testOnlyUids}) {
+  if (testOnly !== true) {
+    if (testOnlyUids != null && String(testOnlyUids).trim() !== "" && !(Array.isArray(testOnlyUids) && !testOnlyUids.length)) {
+      throw new ApplicationError("invalid", "Seller uids only go with the test-only option.", "testOnlyUids");
+    }
+    return {testOnly: false, testOnlyUids: []};
+  }
+  let uids;
+  try { uids = keys.normalizeUidList(testOnlyUids); } catch (e) {
+    throw new ApplicationError("invalid", String(e.message).replace(/^./, (c) => c.toUpperCase()) + ".", "testOnlyUids");
+  }
+  if (auth && uids.length) {
+    const r = await auth.getUsers(uids.map((uid) => ({uid})));
+    const missing = (r.notFound || []).map((x) => x.uid);
+    if (missing.length) throw new ApplicationError("invalid", `No TeeBox account with uid ${missing.join(", ")}.`, "testOnlyUids");
+  }
+  return {testOnly: true, testOnlyUids: uids};
 }
 
 /**
@@ -161,9 +187,10 @@ async function listForAdmin({db}) {
  * Safe against a double click: the application moves new -> approving inside
  * a transaction first, so a second call finds it taken.
  */
-async function approveApplication({db, FieldValue, cfg}, {applicationId, partnerId, adminUid}) {
+async function approveApplication({db, FieldValue, cfg, auth}, {applicationId, partnerId, adminUid, testOnly, testOnlyUids}) {
   if (!cfg || cfg.mode !== "live") throw new ApplicationError("config", "Approval issues live keys only.");
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(applicationId || ""))) throw new ApplicationError("not_found", "No such application.");
+  const visibility = await testOnlyChoice({auth}, {testOnly, testOnlyUids}); // before anything changes
   const ref = db.doc(`apiApplications/${applicationId}`);
   const app = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -176,7 +203,8 @@ async function approveApplication({db, FieldValue, cfg}, {applicationId, partner
   const pid = str(partnerId) || partnerIdFrom(app.tool);
   let issued;
   try {
-    issued = await keys.createPartner({db, FieldValue, cfg}, {partnerId: pid, name: app.tool, contactEmail: app.email});
+    issued = await keys.createPartner({db, FieldValue, cfg}, {partnerId: pid, name: app.tool, contactEmail: app.email,
+      ...(visibility.testOnly ? visibility : {})});
     await db.doc(`apiPartners/${pid}`).update({applicationId, company: app.company, acceptedBy: app.name,
       termsVersion: app.termsVersion, termsAcceptedAt: app.termsAcceptedAt || null, approvedBy: String(adminUid || "")});
   } catch (e) {
@@ -184,7 +212,8 @@ async function approveApplication({db, FieldValue, cfg}, {applicationId, partner
     throw new ApplicationError("issue_failed", String(e && e.message || e).replace(/use rotate/, "pick another partner id"));
   }
   await ref.update({status: "approved", partnerId: pid, decidedAt: FieldValue.serverTimestamp(), decidedBy: String(adminUid || "")});
-  return {applicationId, partnerId: pid, name: app.tool, contactEmail: app.email, key: issued.key};
+  return {applicationId, partnerId: pid, name: app.tool, contactEmail: app.email, key: issued.key,
+    testOnly: visibility.testOnly, testOnlyUids: visibility.testOnlyUids};
 }
 
 async function declineApplication({db, FieldValue}, {applicationId, reason, adminUid}) {
@@ -226,4 +255,4 @@ function applicationEmail(id, v) {
 
 module.exports = {TERMS_VERSION, TERMS_URL, SELLER_RANGES, PER_NETWORK_PER_DAY, ALL_PER_DAY, ApplicationError,
   validateApplication, normWebsite, networkTag, submitApplication, partnerIdFrom, listForAdmin,
-  approveApplication, declineApplication, applicationEmail};
+  approveApplication, testOnlyChoice, declineApplication, applicationEmail};
