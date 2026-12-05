@@ -5,7 +5,8 @@
 //     Privacy Control are honoured FIRST: opted-out visitors never load it.
 //   - No-ops in the native shell; build:web strips the tag and deletes this
 //     file from dist/ (scripts/strip-pixel-for-ios.mjs).
-//   - Boots at idle after the product grid paints.
+//   - Boots late: after the page's load event (and the catalog, on the
+//     marketplace), or at once when a conversion event is queued.
 //   - Events come from index.html window.fbTrack(), which mirrors ViewContent,
 //     AddToCart, InitiateCheckout and Purchase here with the SAME event id it
 //     gives Meta, so TikTok dedupes the pixel against the Events API copy.
@@ -57,26 +58,42 @@ var TEEBOX_TIKTOK_PIXEL_ID = 'DBSAT0BC77UDGS03KQN0'; // dataset "TeeBox Web"
       for (var i = 0; i < pend.length; i++) window.ttq.track(pend[i][0], pend[i][1], pend[i][2]);
     } catch (_e) {}
   };
+  // When to boot (2026-12-05, perf/defer-pixels) — same rule as /fb-pixel.js.
+  // Events fired before boot wait in window.__ttPending (ttMirror in
+  // index.html) and are sent at boot with the same params and event ids.
+  // Boot at the FIRST of: (a) load event fired AND (marketplace only) catalog
+  // ready (12 s cap), then idle; (b) a conversion event queued (here, or on
+  // the Meta queue — fb-pixel.js dispatches 'tb-pixels-now'); (c) 20 s cap.
   try {
     var idle = function (f, t) {
-      try { (window.requestIdleCallback || function (g) { setTimeout(g, t); })(f, {timeout: t + 2000}); }
+      try { (window.requestIdleCallback || function (g) { setTimeout(g, t); })(f, {timeout: t}); }
       catch (_e) { setTimeout(f, t); }
     };
-    if (!document.getElementById('productGrid')) { idle(boot, 1200); }
-    else {
-      // 2026-12-03 (founder): start only once the page is interactive. The
-      // old trigger (first card painted) fired while the app script was still
-      // downloading, and this library competed with it. Now: wait for the
-      // app's catalog to be ready (its last start-up step), then for an idle
-      // moment. A 12 s cap covers a failed catalog load. Events fired earlier
-      // wait in the pending queue and are sent, with the same ids, at boot.
-      var started = false;
-      var go = function () { if (started) return; started = true; idle(boot, 400); };
-      if (window.__listingsLoaded === true) go();
-      else {
-        window.addEventListener('teebox-listings-loaded', go, {once: true});
-        setTimeout(go, 12000);
-      }
+    var started = false;
+    var go = function (t) { if (started) return; started = true; idle(boot, t || 3000); };
+    window.addEventListener('tb-pixels-now', function () { go(1500); });
+    // (b): ViewContent is a browse event; AddToCart, InitiateCheckout and
+    // CompletePayment are conversions.
+    var urgent = function (a) { return !!(a && a[0] && a[0] !== 'ViewContent'); };
+    var q = (window.__ttPending = window.__ttPending || []);
+    q.push = function (a) {
+      var n = Array.prototype.push.apply(q, arguments);
+      if (urgent(a)) go(1500);
+      return n;
+    };
+    for (var j = 0; j < q.length; j++) if (urgent(q[j])) { go(1500); break; }
+    // (a)
+    var hasGrid = !!document.getElementById('productGrid');
+    var loaded = document.readyState === 'complete';
+    var catalog = !hasGrid || window.__listingsLoaded === true;
+    var check = function () { if (loaded && catalog) go(3000); };
+    if (!loaded) window.addEventListener('load', function () { loaded = true; check(); }, {once: true});
+    if (!catalog) {
+      window.addEventListener('teebox-listings-loaded', function () { catalog = true; check(); }, {once: true});
+      setTimeout(function () { catalog = true; check(); }, 12000);
     }
+    check();
+    // (c)
+    setTimeout(function () { go(1000); }, 20000);
   } catch (_e) { setTimeout(boot, 2500); }
 })();

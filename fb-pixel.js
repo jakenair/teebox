@@ -42,11 +42,11 @@ var TEEBOX_META_PIXEL_ID = '4535316483381655';
     if (!/^(www\.)?teeboxmarket\.com$/.test(window.location.hostname)) return;
   } catch (_e) { /* guard errors → fail closed (no pixel) */ return; }
 
-  // r262 (Phase 2): the loader body runs at idle. fbevents.js + the signals
-  // config are ~244KB and were competing with the feed for bandwidth and
-  // main thread during boot; on a throttled phone products did not paint
-  // until 10.5s. PageView still fires exactly once, a beat later — which is
-  // how Meta's async snippet is designed to behave anyway.
+  // r262 (Phase 2): the loader body runs late (see "When to boot" below).
+  // fbevents.js + the signals config are ~244KB and were competing with the
+  // feed for bandwidth and main thread during boot; on a throttled phone
+  // products did not paint until 10.5s. PageView still fires exactly once, a
+  // beat later — which is how Meta's async snippet is designed to behave.
   const boot = function () {
   /* eslint-disable */
   !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
@@ -82,29 +82,52 @@ var TEEBOX_META_PIXEL_ID = '4535316483381655';
     }
   } catch (_e) { /* never */ }
   };
-  // r262b: idle alone fired at ~4.8s on a throttled phone — mid-feed-load —
-  // and competed with the product render. On the marketplace page, wait for
-  // the grid to paint (cap 7s); on content pages (no grid) go at idle.
+  // When to boot (2026-12-05, perf/defer-pixels). Until boot, every event the
+  // app fires waits in window.__fbqPending (fbTrack in index.html queues it)
+  // and is sent at boot with its original params and event id, so nothing is
+  // lost by waiting. Boot happens at the FIRST of:
+  //   a) the page's load event has fired AND, on the marketplace page, the
+  //      catalog is ready ('teebox-listings-loaded', 12 s cap as before) —
+  //      then an idle moment. Content pages (no grid) need only (a)'s load.
+  //   b) a conversion event (anything but the browse events below) is queued —
+  //      AddToCart, InitiateCheckout, Purchase, Lead, CompleteRegistration,
+  //      ListItem… — so it is never held behind a slow page. Same idle hop.
+  //   c) a 20 s hard cap, in case load never fires.
+  // History: r262 idle, r262b after first card, 2026-12-03 after the catalog.
+  // The catalog-ready trigger still fired while images and deferred scripts
+  // were loading; waiting for load too keeps the ~0.8 s of pixel script work
+  // (fbevents + signals config) out of start-up.
   try {
     const idle = (f, t) => {
-      try { (window.requestIdleCallback || function (g) { setTimeout(g, t); })(f, {timeout: t + 2000}); }
+      try { (window.requestIdleCallback || function (g) { setTimeout(g, t); })(f, {timeout: t}); }
       catch (_e) { setTimeout(f, t); }
     };
-    if (!document.getElementById('productGrid')) { idle(boot, 1200); }
-    else {
-      // 2026-12-03 (founder): start only once the page is interactive. The
-      // old trigger (first card painted) fired while the app script was still
-      // downloading, and this library competed with it. Now: wait for the
-      // app's catalog to be ready (its last start-up step), then for an idle
-      // moment. A 12 s cap covers a failed catalog load. Events fired earlier
-      // wait in the pending queue and are sent, with the same ids, at boot.
-      let started = false;
-      const go = function () { if (started) return; started = true; idle(boot, 300); };
-      if (window.__listingsLoaded === true) go();
-      else {
-        window.addEventListener('teebox-listings-loaded', go, {once: true});
-        setTimeout(go, 12000);
-      }
+    let started = false;
+    const go = function (t) { if (started) return; started = true; idle(boot, t || 3000); };
+    window.addEventListener('tb-pixels-now', function () { go(1500); });
+    // (b): watch the pending queue for conversion events.
+    const BROWSE = { PageView: 1, ViewContent: 1, EngagedView: 1, Search: 1, AddToWishlist: 1 };
+    const urgent = function (a) { return !!(a && a[1] && !BROWSE[a[1]]); };
+    const fireNow = function () { try { window.dispatchEvent(new Event('tb-pixels-now')); } catch (_e) { go(1500); } };
+    const q = (window.__fbqPending = window.__fbqPending || []);
+    q.push = function (a) {
+      const n = Array.prototype.push.apply(q, arguments);
+      if (urgent(a)) fireNow();
+      return n;
+    };
+    for (let i = 0; i < q.length; i++) if (urgent(q[i])) { fireNow(); break; }
+    // (a)
+    const hasGrid = !!document.getElementById('productGrid');
+    let loaded = document.readyState === 'complete';
+    let catalog = !hasGrid || window.__listingsLoaded === true;
+    const check = function () { if (loaded && catalog) go(3000); };
+    if (!loaded) window.addEventListener('load', function () { loaded = true; check(); }, {once: true});
+    if (!catalog) {
+      window.addEventListener('teebox-listings-loaded', function () { catalog = true; check(); }, {once: true});
+      setTimeout(function () { catalog = true; check(); }, 12000);
     }
+    check();
+    // (c)
+    setTimeout(function () { go(1000); }, 20000);
   } catch (_e) { setTimeout(boot, 2500); }
 })();
