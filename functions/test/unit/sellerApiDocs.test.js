@@ -13,7 +13,7 @@ const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
 const html = read("developers/index.html");
 const spec = JSON.parse(read("developers/openapi.json"));
 const errors = JSON.parse(read("developers/errors.json"));
-const src = ["sellerApiCore", "sellerApiKeys"].map((f) => read(`functions/lib/${f}.js`)).join("\n");
+const src = ["sellerApiCore", "sellerApiKeys", "listingEdit"].map((f) => read(`functions/lib/${f}.js`)).join("\n");
 
 // The router's own route names, read from its source.
 const routerNames = new Set([...src.matchAll(/return \{name: "([a-z_]+)"/g)].map((m) => m[1]).filter((n) => n !== "method_not_allowed"));

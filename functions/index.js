@@ -8475,6 +8475,12 @@ Object.assign(exports, require("./apiPartnerAdmin"));
 // Seller bulk upload (CSV / XLSX), 2026-12 build. Same listing rules, daily
 // caps and moderation as every other listing (lib/listingCreate). No payment code.
 Object.assign(exports, require("./bulkListings"));
+
+// Shopify sync test pilot (owner GO 2026-12-03). Every function refuses any
+// shop not in config/shopifySync.testShops and any account not in testUids
+// (lib/shopify/config.js). Exported by name, never the whole module. Secrets:
+// SHOPIFY_TOKEN_KEY and RESEND_API_KEY (see shopifySync.js). No payment code.
+{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold"]) exports[k] = s[k]; }
 // Turns the Seller API off at $100 of cloud spend. See budgetGuard.js.
 Object.assign(exports, require("./budgetGuard"));
 Object.assign(exports, require("./photoGapAudit"));

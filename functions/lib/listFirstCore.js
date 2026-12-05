@@ -528,7 +528,7 @@ async function buyerWaiting({listingId, buyerId, acceptedOffer}, deps = {}) {
 
 /** Does this new listing use up the Sell form's daily limit? Pure. */
 function countsTowardFormLimit(l) {
-  return !["csv", "api"].includes(l && l.source);
+  return !["csv", "api", "shopify"].includes(l && l.source);
 }
 
 module.exports = {

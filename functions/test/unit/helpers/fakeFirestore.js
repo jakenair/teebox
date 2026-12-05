@@ -56,7 +56,11 @@ function fakeFirestore(seed = {}) {
         let rows = [...store.keys()].filter((p) => p.startsWith(c + "/") && p.split("/").length === depth).map(snap);
         const val = (s, f) => (f === "__name__" ? s.id : s.data()[f]);
         for (const [f, op, v] of st.where) {
-          rows = rows.filter((s) => { const x = val(s, f); return op === "==" ? x === v : x !== undefined && (op === "<" ? cmp(x, v) < 0 : cmp(x, v) >= 0); });
+          rows = rows.filter((s) => {
+            const x = val(s, f);
+            if (op === "in") return Array.isArray(v) && v.includes(x);
+            return op === "==" ? x === v : x !== undefined && (op === "<" ? cmp(x, v) < 0 : cmp(x, v) >= 0);
+          });
         }
         const order = (a, b) => { for (const f of st.order) { const r = cmp(val(a, f), val(b, f)); if (r) return r; } return 0; };
         rows = rows.filter((s) => st.order.every((f) => val(s, f) !== undefined)).sort(order);
