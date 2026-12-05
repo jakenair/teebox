@@ -311,6 +311,55 @@ async function renderTemplate(reactEl) {
   }
 }
 
+// ── Rate-limit retry (2026-12-05) ─────────────────────────────────────────
+// Resend answers 429 when we send faster than the account's per-second limit.
+// Only that is retried: exponential backoff with jitter, honouring
+// Retry-After when Resend sends one. NOT retried: daily/monthly quota (also
+// 429, but waiting seconds can't help), idempotency conflicts (409/422),
+// validation errors, and anything else.
+const RATE_LIMIT_RETRIES = 3;
+const RATE_LIMIT_BASE_MS = 500;
+const RATE_LIMIT_MAX_MS = 8000;
+let _sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Is this Resend error (returned or thrown) a per-second rate limit? Pure. */
+function isRateLimitError(err) {
+  if (!err || typeof err !== "object") return false;
+  const name = String(err.name || "");
+  if (name === "rate_limit_exceeded") return true;
+  if (name === "daily_quota_exceeded" || name === "monthly_quota_exceeded") return false;
+  return Number(err.statusCode) === 429;
+}
+
+/** Delay before retry number `attempt` (0-based). Pure given `rand`. */
+function rateLimitDelayMs(attempt, retryAfterHeader, rand = Math.random) {
+  const exp = Math.min(RATE_LIMIT_MAX_MS, RATE_LIMIT_BASE_MS * 2 ** attempt);
+  const jittered = Math.round(exp / 2 + rand() * (exp / 2));
+  const ra = Number(retryAfterHeader);
+  if (Number.isFinite(ra) && ra > 0) return Math.min(RATE_LIMIT_MAX_MS, Math.max(jittered, Math.ceil(ra * 1000)));
+  return jittered;
+}
+
+/**
+ * Run `call` (one Resend send) and retry it only on a rate limit. Returns the
+ * last result; rethrows the last thrown error. Never changes the payload.
+ */
+async function sendWithRateLimitRetry(call, {template} = {}) {
+  for (let attempt = 0; ; attempt++) {
+    let result; let thrown = null;
+    try { result = await call(); } catch (e) { thrown = e; }
+    const err = thrown || (result && result.error);
+    if (!err || !isRateLimitError(err) || attempt >= RATE_LIMIT_RETRIES) {
+      if (thrown) throw thrown;
+      return result;
+    }
+    const retryAfter = result && result.headers && (result.headers["retry-after"] || result.headers["Retry-After"]);
+    const wait = rateLimitDelayMs(attempt, retryAfter);
+    logger.warn("sendEmail rate-limited by Resend; retrying", {template, attempt: attempt + 1, waitMs: wait});
+    await _sleep(wait);
+  }
+}
+
 /**
  * MAIN API
  *
@@ -426,7 +475,10 @@ async function sendEmail(opts) {
     `${template || "send"}-${uid || "anon"}-${Math.floor(Date.now() / 60000)}`;
 
   try {
-    const result = await resend.emails.send({
+    // 2026-12-05: a rate-limit answer (429 rate_limit_exceeded) is retried
+    // with the SAME payload and key (sendWithRateLimitRetry). Every other
+    // answer, idempotency conflicts included, is handled below as before.
+    const result = await sendWithRateLimitRetry(() => resend.emails.send({
       from: fromAddr,
       to,
       subject,
@@ -435,7 +487,7 @@ async function sendEmail(opts) {
       reply_to: replyToAddr,
       headers: finalHeaders,
       tags: finalTags,
-    }, {idempotencyKey});
+    }, {idempotencyKey}), {template});
     // Resend Node SDK v3+ does NOT throw on API errors. It returns
     // `{ data: null, error: {...} }`. Without this check, suppressed/
     // invalid/rate-limited sends are silently recorded as `sent`.
@@ -477,6 +529,9 @@ async function sendEmail(opts) {
 module.exports = {
   sendEmail,
   allTestRecipients, // pure; exported for tests
+  isRateLimitError, // pure; exported for tests
+  rateLimitDelayMs, // pure; exported for tests
+  __setSleepForTests: (fn) => { _sleep = fn; },
   preflightAllowed, // read-only marketing gate (stillAvailableRecheck reuses it)
   makeUnsubscribeUrl,
   verifyUnsubscribeToken,

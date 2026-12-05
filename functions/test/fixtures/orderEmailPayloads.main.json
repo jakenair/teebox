@@ -1,0 +1,325 @@
+[
+ {
+  "label": "OrderPlacedBuyer+Seller",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_buyer@resend.dev",
+   "subject": "Order confirmed — Scotty Cameron Newport 2",
+   "html": "c89bf2bb8940488403d60da7a061b4c8cdfdc8180d78232fba72c10693957a00",
+   "text": "56aae5a00267c09dfcdd9d327e59419a556062c4c1afccef7cccae89682e362c",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "OrderPlacedBuyer-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "OrderPlacedBuyer"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "OrderPlacedBuyer-qa_snap_buyer-29941560"
+  }
+ },
+ {
+  "label": "OrderPlacedBuyer+Seller",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_seller@resend.dev",
+   "subject": "You sold Scotty Cameron Newport 2",
+   "html": "211bbf9583f02a2ca82b5a452c54b7c663f0d63f9705f9734af1f5e35dceaaee",
+   "text": "a4ff1c53d40522fb7d434100633657a58e2b8661ef74c8eb9f399c6d8735e292",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "OrderPlacedSeller-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "OrderPlacedSeller"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "OrderPlacedSeller-qa_snap_seller-29941560"
+  }
+ },
+ {
+  "label": "LabelCreated",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_buyer@resend.dev",
+   "subject": "Your label is printed",
+   "html": "1f87e9c1b44756e33be9274ea48a883dade90a34d5e0460af1f0bd8c4330518f",
+   "text": "83ea33d0a016918e5392302126711b3348bfc8d67e557f7bc1f5c9539df642bc",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "LabelCreated-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "LabelCreated"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "LabelCreated-qa_snap_buyer-29941560"
+  }
+ },
+ {
+  "label": "OrderOutForDelivery",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_buyer@resend.dev",
+   "subject": "Out for delivery today",
+   "html": "8ff254a28603c2d722a9feb007cca83d1a0f3962c73eaa8734b10f116a29177c",
+   "text": "2903834b3559edb474bea17b0ee330195896c04c2edc222ee652dd21f7683398",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "OrderOutForDelivery-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "OrderOutForDelivery"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "OrderOutForDelivery-qa_snap_buyer-29941560"
+  }
+ },
+ {
+  "label": "FundsReleased",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_seller@resend.dev",
+   "subject": "Your payout is on the way",
+   "html": "19f5848fcc3d62bc6d4d4e4d1639393ddcf394e0d3f668b6ddded9446d0a946a",
+   "text": "933e72c303b4c3682e64a7f3e854bacc6cbf562a46a7781f9026f06f5757b650",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "FundsReleased-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "FundsReleased"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "FundsReleased-qa_snap_seller-29941560"
+  }
+ },
+ {
+  "label": "RefundIssued",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_buyer@resend.dev",
+   "subject": "Refund issued",
+   "html": "b0d05822da240d1c61b7be2064604a5d89fa95299d13bffd0bbfe1553863b4da",
+   "text": "29f760cb709e60efa86dcd4ddf2003280e1a070387b1e09cf4621394097630e7",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "RefundIssued-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "RefundIssued"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "RefundIssued-qa_snap_buyer-29941560"
+  }
+ },
+ {
+  "label": "DisputeOpened buyer+seller+admin",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "support@teeboxmarket.com",
+   "subject": "Dispute opened: Scotty Cameron Newport 2",
+   "html": "ddb4c09f30e5a0929f74d916a4411f2a2e0c00e0ff852dd715ae10ef48ab3395",
+   "reply_to": "delivered+qa_snap_buyer@resend.dev",
+   "headers": {
+    "X-Entity-Ref-ID": "DisputeOpenedAdmin-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "DisputeOpenedAdmin"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "DisputeOpenedAdmin-anon-29941560"
+  }
+ },
+ {
+  "label": "DisputeOpened buyer+seller+admin",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_buyer@resend.dev",
+   "subject": "Dispute opened",
+   "html": "4711e5367028d4e6f2512d92a5fd18a230fa791cff45f8bedf69935f53ab0ea0",
+   "text": "95d46628efa62732029676448c8b02193fa437c723b3c8dae8e5bb797c5a856c",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "DisputeOpenedBuyer-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "DisputeOpenedBuyer"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "DisputeOpenedBuyer-qa_snap_buyer-29941560"
+  }
+ },
+ {
+  "label": "DisputeOpened buyer+seller+admin",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_seller@resend.dev",
+   "subject": "Dispute opened on your sale",
+   "html": "801253d0085e8084fd0ee95375bc2cbbdefce30b1c18a2b8b13d33c2a8b65a65",
+   "text": "f39d01beb4b2bff573d552fd8faf117fa53e1fecfc1bf1e0c7431762bb115504",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "DisputeOpenedSeller-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "DisputeOpenedSeller"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "DisputeOpenedSeller-qa_snap_seller-29941560"
+  }
+ },
+ {
+  "label": "OrderShipped",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_buyer@resend.dev",
+   "subject": "Your order has shipped",
+   "html": "951ecd8e14698eb21a6cd6dd04dcf1e3be29804a545118b22aac8e3155b538f6",
+   "text": "3b88033dd2e71af685a88433b5d71ae34b74d51e46fbdc9d545f59038549cc2d",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "OrderShipped-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "OrderShipped"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "OrderShipped-qa_snap_buyer-29941560"
+  }
+ },
+ {
+  "label": "DeliveredSeller",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_seller@resend.dev",
+   "subject": "Buyer received your item",
+   "html": "f8e808d7997257520e4d6fe8a5d3b9a02afcc9598995a7383fb63f03857185ad",
+   "text": "354c557dc4282db44e757bf114e62257d9cdd9edf8311ba78c690fa8e88b0bb1",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "DeliveredSeller-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "DeliveredSeller"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "DeliveredSeller-qa_snap_seller-29941560"
+  }
+ },
+ {
+  "label": "ListingLive (single)",
+  "payload": {
+   "from": "TeeBox <noreply@mail.teeboxmarket.com>",
+   "to": "delivered+qa_snap_seller@resend.dev",
+   "subject": "Your listing \"Titleist TSR3 Driver\" is live",
+   "html": "4e8fe5c9331135075dee055a73d285b3babbd8ce8ae6eb6fe580e1e0ec7e966e",
+   "text": "bad9c137b2d1e3c1a3951f065c691a787ec3180b5fe5e3b5d6e85df27a701054",
+   "reply_to": "support@teeboxmarket.com",
+   "headers": {
+    "X-Entity-Ref-ID": "ListingLive-1796493600000"
+   },
+   "tags": [
+    {
+     "name": "category",
+     "value": "transactional"
+    },
+    {
+     "name": "template",
+     "value": "ListingLive"
+    }
+   ]
+  },
+  "options": {
+   "idempotencyKey": "ListingLive-qa_snap_seller-29941560"
+  }
+ }
+]
