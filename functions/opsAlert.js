@@ -67,7 +67,13 @@ async function opsAlert(severity, title, details = {}, opts = {}) {
   const sev = String(severity || "warn").toUpperCase();
   // Always log first — this is the durable record, independent of the webhook.
   try {
-    logger.error(`[OPS_ALERT][${sev}] ${title}`, details);
+    // INFO alerts (the daily message-holds digest with nothing pending, an
+    // API access request) are notices, not failures: log them at INFO so
+    // they stop counting as function errors. The ops alert policy only
+    // matches CRITICAL/ERROR/WARN, and the webhook below still posts them.
+    const line = `[OPS_ALERT][${sev}] ${title}`;
+    if (sev === "INFO") logger.info(line, details);
+    else logger.error(line, details);
   } catch (_e) { /* logging must never break the caller */ }
 
   let url;
