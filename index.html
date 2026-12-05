@@ -117,15 +117,56 @@ try { if (new URLSearchParams(location.search).get('guestco') === '1') sessionSt
     FL.heroDone = new Promise(function (res) { FL.heroSettled = res; setTimeout(res, 3000); });
     var ctl = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = setTimeout(function () { try { ctl && ctl.abort(); } catch (_e) {} }, 4000);
-    var mask = ['title', 'brand', 'ask', 'status', 'condition', 'sellerId', 'photos', 'photoVariants', 'isTest', 'isTestListing'];
+    // 2026-12-05 (Buy Now plan B): the whole document (was a field mask; the
+    // photos + variants were already most of its bytes), so the app can open
+    // the listing sheet from it without waiting for the catalog. See
+    // window.__tbTakePrefetchedListing below and part 2 for the live-doc swap.
     var url = 'https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents/listings/' +
-      encodeURIComponent(id) + '?' + mask.map(function (f) { return 'mask.fieldPaths=' + f; }).join('&');
+      encodeURIComponent(id);
     var okUrl = function (u) { return (typeof u === 'string' && /^https:\/\/(firebasestorage\.googleapis\.com|teebox-market\.firebasestorage\.app)\//.test(u)) ? u : ''; };
+    // Firestore REST value -> the plain value the SDK's data() gives. Timestamps
+    // get the toMillis/toDate/seconds shape the app reads (pendingUntil etc.).
+    var tsObj = function (iso) {
+      var ms = Date.parse(String(iso).replace(/(\.\d{3})\d+/, '$1'));
+      if (!isFinite(ms)) return null;
+      return { seconds: Math.floor(ms / 1000), nanoseconds: (ms % 1000) * 1e6,
+        toMillis: function () { return ms; }, toDate: function () { return new Date(ms); }, valueOf: function () { return ms; } };
+    };
+    var dec = function (v) {
+      if (!v || typeof v !== 'object') return null;
+      if ('stringValue' in v) return v.stringValue;
+      if ('integerValue' in v) return Number(v.integerValue);
+      if ('doubleValue' in v) return Number(v.doubleValue);
+      if ('booleanValue' in v) return v.booleanValue;
+      if ('timestampValue' in v) return tsObj(v.timestampValue);
+      if ('mapValue' in v) { var o = {}, mf = (v.mapValue && v.mapValue.fields) || {}; for (var k in mf) o[k] = dec(mf[k]); return o; }
+      if ('arrayValue' in v) return ((v.arrayValue && v.arrayValue.values) || []).map(dec);
+      if ('geoPointValue' in v) return v.geoPointValue;
+      if ('referenceValue' in v) return v.referenceValue;
+      return null;
+    };
+    var docDone; FL.docPromise = new Promise(function (res) { docDone = res; });
     FL.promise = fetch(url, ctl ? { signal: ctl.signal } : {})
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (doc) {
         clearTimeout(timer);
         var f = doc && doc.fields; if (!f) return null;
+        // Plan B handover copy: only for a listing the catalog would show
+        // (active, not a test listing, has photos). Same shape as the catalog's
+        // items ({id, name: title, ...data}), marked so checkout re-reads it.
+        try {
+          var data = dec({ mapValue: { fields: f } });
+          if (data.status === 'active' && data.isTest !== true && data.isTestListing !== true &&
+              !/^(mg_|qa_|pwbuyer_)/.test(String(data.sellerId || '')) &&
+              Array.isArray(data.photos) && data.photos.length && typeof data.title === 'string' &&
+              isFinite(Number(data.ask)) && Number(data.ask) > 0) {
+            var pd = { id: id, name: data.title };
+            for (var dk in data) pd[dk] = data[dk];
+            pd.__tbPrefetched = true;
+            FL.doc = pd;
+          }
+        } catch (_e) { FL.doc = null; }
+        docDone(FL.doc || null);
         var str = function (k) { return f[k] && typeof f[k].stringValue === 'string' ? f[k].stringValue : ''; };
         var ask = f.ask ? Number(f.ask.integerValue != null ? f.ask.integerValue : f.ask.doubleValue) : NaN;
         if (str('status') !== 'active') return null;
@@ -145,7 +186,14 @@ try { if (new URLSearchParams(location.search).get('guestco') === '1') sessionSt
         return { title: str('title'), brand: str('brand'), ask: ask, condition: str('condition'), hero: hero, photoCount: photos.filter(Boolean).length };
       })
       .catch(function () { return null; })
-      .then(function (d) { if (!d) { FL.state = 'skipped'; FL.heroSettled(); } return d; });
+      .then(function (d) { docDone(FL.doc || null); if (!d) { FL.state = 'skipped'; FL.heroSettled(); } return d; });
+    // Hands the page-head copy to openDetailModal once, and only until the
+    // catalog has loaded (from then on the catalog's live doc is the source).
+    window.__tbTakePrefetchedListing = function (want) {
+      if (!FL.doc || FL.taken || window.__listingsLoaded || String(FL.doc.id) !== String(want)) return null;
+      FL.taken = true;
+      return FL.doc;
+    };
   } catch (_e) {}
 })();
 </script>
@@ -8618,6 +8666,49 @@ window.tbEvent = function (name, surface) {
       setTimeout(giveUp, 20000);
     } catch (_e) { try { FL.heroSettled(); } catch (_e2) {} }
   });
+  // 2026-12-05 (Buy Now plan B): the app may have opened the sheet from the
+  // page-head copy (window.__tbTakePrefetchedListing). When the catalog lands,
+  // the live listing replaces it: if anything a buyer acts on changed (price,
+  // status, stock, seller, shipping category...), the sheet is re-rendered from
+  // the live doc; if the listing is gone (removed, flagged, expired, hidden),
+  // the sheet closes. Checkout also re-reads a page-head copy (openCheckout).
+  window.addEventListener('teebox-listings-loaded', function () {
+    var pre = FL.doc; if (!pre || !FL.taken) return;
+    var bd = document.getElementById('detailBackdrop'), g = document.getElementById('detailGallery');
+    var isOpen = function () { return !!(bd && bd.classList.contains('open') && g && g.dataset.listingId === String(pre.id)); };
+    // Order-independent value for comparing (timestamps as millis, map keys sorted).
+    var norm = function (v) {
+      if (v == null) return null;
+      if (typeof v.toMillis === 'function') return v.toMillis();
+      if (Array.isArray(v)) return v.map(norm);
+      if (typeof v === 'object') { var o = {}; Object.keys(v).sort().forEach(function (k) { o[k] = norm(v[k]); }); return o; }
+      return v;
+    };
+    var FIELDS = ['ask', 'status', 'pendingUntil', 'quantity', 'quantitySold', 'sellerId', 'cat', 'specCategory',
+      'title', 'brand', 'condition', 'desc', 'photos', 'specs'];
+    var changed = function (a, b) {
+      return FIELDS.filter(function (k) { return JSON.stringify(norm(a[k])) !== JSON.stringify(norm(b[k])); });
+    };
+    var rerender = function (why) {
+      FL.liveChanged = why;
+      if (isOpen() && window.openDetailModal) window.openDetailModal(pre.id, { refresh: true });
+    };
+    var live = (window.PRODUCTS || []).find(function (x) { return String(x.id) === String(pre.id); });
+    if (live) { var d1 = changed(live, pre); if (d1.length) rerender(d1); return; }
+    // Not in the catalog: sold, ended, hidden, or older than its newest 200.
+    Promise.resolve(window.__fetchListingForDetail ? window.__fetchListingForDetail(pre.id) : null).then(function (fresh) {
+      if (fresh) {
+        var list = window.PRODUCTS || [];
+        if (!list.some(function (x) { return String(x.id) === String(fresh.id); })) list.push(fresh);
+        var d2 = changed(fresh, pre); if (d2.length) rerender(d2);
+        return;
+      }
+      if (isOpen()) {
+        try { window.closeDetailModalDirect && window.closeDetailModalDirect(); } catch (_e) {}
+        try { window.showToast && window.showToast('This listing is no longer available.'); } catch (_e) {}
+      }
+    });
+  }, { once: true });
 })();
 </script>
 
@@ -9952,7 +10043,7 @@ async function showSellerNotReady(product, payBtn, payEl) {
 }
 
 window.openCheckout = async function(productId, qty, opts) {
-  const p = window.PRODUCTS.find(x => String(x.id) === String(productId));
+  let p = window.PRODUCTS.find(x => String(x.id) === String(productId));
   if (!(opts && (opts.__retry || opts.__tapped))) window.coEvent('buy_tapped', { listingId: String(productId), goes_to: 'other' });
   // r278 item 2: AddToCart on the Buy Now tap. TeeBox has no cart, so this
   // marks purchase INTENT — a genuinely earlier moment than InitiateCheckout,
@@ -9974,6 +10065,26 @@ window.openCheckout = async function(productId, qty, opts) {
     // all current callers are user-initiated taps, so they get the toast.
     if (!(opts && opts.silent)) showToast('Sorry, that listing is no longer available.');
     return;
+  }
+  // 2026-12-05 (Buy Now plan B): a listing still on the page-head copy (Buy
+  // tapped before the catalog arrived) is re-read first, so a sale, an end or a
+  // price change since the page loaded shows here. A slow read (4 s) goes on
+  // with the copy; createPaymentIntent prices and checks the listing itself.
+  if (p.__tbPrefetched && typeof window.__fetchListingForDetail === 'function') {
+    const fresh = await Promise.race([
+      window.__fetchListingForDetail(p.id),
+      new Promise((resolve) => setTimeout(() => resolve(undefined), 4000)),
+    ]);
+    if (fresh === null) {
+      if (!(opts && opts.silent)) showToast('Sorry, that listing is no longer available.');
+      return;
+    }
+    if (fresh) {
+      const list = window.PRODUCTS || [];
+      const i = list.findIndex(x => String(x.id) === String(p.id));
+      if (i >= 0) list[i] = fresh; else list.push(fresh);
+      p = fresh;
+    }
   }
   // Guest gate: surface the polished sign-in prompt and remember the
   // user's intent so we can replay openCheckout() after they sign in.
