@@ -116,7 +116,8 @@ test("M1/M2 oversized and non-JSON bodies are refused before anything is read", 
   assert.equal(code(await a.call("POST", "/v1/listings", big, {bodyBytes: big.length, headers: {"content-type": "application/octet-stream"}})), "413 payload_too_large");
   assert.equal(code(await a.call("POST", "/v1/listings", {}, {headers: {"content-length": "300000"}})), "413 payload_too_large");
   assert.equal(code(await a.call("POST", "/v1/listings", Buffer.from("abc"), {bodyBytes: 3, headers: {"content-type": "application/octet-stream"}})), "415 unsupported_media_type");
-  assert.equal(code(await a.call("PATCH", "/v1/listings/L1", Buffer.from("abc"))), "415 unsupported_media_type");
+  // 2026-12-05: raw bytes sent as JSON are parsed by the API itself; broken ones get invalid_json.
+  assert.equal(code(await a.call("PATCH", "/v1/listings/L1", Buffer.from("abc"))), "400 invalid_json");
   assert.equal(code(await a.call("POST", "/v1/listings", {a: "1"}, {bodyBytes: 3, headers: {"content-type": "application/x-www-form-urlencoded"}})), "415 unsupported_media_type");
   assert.equal(a.writes.length, 0);
   assert.equal(code(await a.call("POST", "/v1/listings", DRIVER(), {bodyBytes: 500, headers: {"content-type": "application/json; charset=utf-8"}})), "201 ok");

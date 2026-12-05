@@ -39,10 +39,10 @@
 <h1>TeeBox Seller API</h1>
 <p>Build a listing tool that posts, updates and ends golf listings on TeeBox for the sellers who connect it. JSON over HTTPS.</p>
 
-<div class="note" id="status"><p><strong>Live access by approval — <a href="#apply">apply below</a>.</strong> The sandbox is open. We issue test keys by hand when you apply. New to TeeBox? Start with the <a href="/developers/partners/">Partner Kit</a>. Use of the API is covered by the <a href="/developers/terms/">Seller API Terms</a>.</p></div>
+<div class="note" id="status"><p><strong>Live access by approval — <a href="#apply">apply below</a>.</strong> Sandbox keys are issued manually by TeeBox. New to TeeBox? Start with the <a href="/developers/partners/">Partner Kit</a>. Use of the API is covered by the <a href="/developers/terms/">Seller API Terms</a>.</p></div>
 <!-- gen:urls -->
 <div class="scroll"><table><thead><tr><th>Environment</th><th>Base URL</th><th>Keys</th><th>Status</th></tr></thead><tbody>
-<tr><td>Sandbox</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_test_...</code> <code>sk_conn_test_...</code></td><td>Open, keys on request</td></tr>
+<tr><td>Sandbox</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_test_...</code> <code>sk_conn_test_...</code></td><td>Keys issued manually by TeeBox</td></tr>
 <tr><td>Live</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_live_...</code> <code>sk_conn_live_...</code></td><td>By approval</td></tr>
 </tbody></table></div>
 <!-- /gen:urls -->
@@ -58,7 +58,7 @@
 <h2 id="quickstart">Quickstart</h2>
 <ol>
   <li>TeeBox approves your tool and issues a partner key.</li>
-  <li>You get a connection key for a seller. In the sandbox, TeeBox sends you one for a fake seller. On live, the seller opens Profile, Connected tools in TeeBox, picks your tool, and pastes the key into it.</li>
+  <li>You get a connection key for a seller. In the sandbox, TeeBox issues one manually for a fake seller. On live, the seller opens Profile, Connected tools in TeeBox, picks your tool, and pastes the key into it.</li>
   <li>Check the connection, then create a listing.</li>
 </ol>
 <div class="ex"><pre><code>export TEEBOX=https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1
@@ -261,8 +261,8 @@ curl "$TEEBOX/me" \
 <tr><td>401</td><td><code>missing_partner_key</code></td><td>Send X-TeeBox-Partner-Key.</td></tr>
 <tr><td>401</td><td><code>missing_connection_key</code></td><td>Send Authorization: Bearer with the seller's connection key.</td></tr>
 <tr><td>401</td><td><code>invalid_partner_key</code></td><td>Check the key, or whether it was replaced.</td></tr>
-<tr><td>401</td><td><code>invalid_connection_key</code></td><td>The key is wrong, or the seller disconnected or reconnected. Ask them for a new one.</td></tr>
-<tr><td>401</td><td><code>connection_revoked</code></td><td>The seller disconnected your tool. Ask them to connect again.</td></tr>
+<tr><td>401</td><td><code>invalid_connection_key</code></td><td>The key is wrong or was never issued. Check it, or ask the seller for their key.</td></tr>
+<tr><td>401</td><td><code>connection_revoked</code></td><td>The seller disconnected your tool, or connected it again (which replaces the old key). Ask them for the current key.</td></tr>
 <tr><td>401</td><td><code>wrong_environment</code></td><td>Use a test partner key with a test connection key, or live with live.</td></tr>
 <tr><td>401</td><td><code>seller_not_found</code></td><td>The seller's account is gone. Stop syncing it.</td></tr>
 <tr><td>403</td><td><code>partner_disabled</code></td><td>Your access is paused. Contact TeeBox.</td></tr>
@@ -298,7 +298,7 @@ curl "$TEEBOX/me" \
 <p>There are no endpoints for payments, payouts, refunds, transfers, orders, buyers or messages, and none are planned for version 1. Sellers handle sales in TeeBox.</p>
 
 <h2 id="apply">Apply for API access</h2>
-<p>Tell us about your tool. We read every application and reply by email, usually within two business days. Approved tools get sandbox keys first, then a live partner key.</p>
+<p>Tell us about your tool. We read every application and reply by email, usually within two business days. Sandbox keys are issued manually by TeeBox. Live partner keys go only to tools TeeBox approves.</p>
 <form class="form" id="apply-form" novalidate>
   <div><label for="ap-tool">Tool name</label><input type="text" id="ap-tool" name="tool" maxlength="80" autocomplete="off" required><div class="err" id="er-tool"></div></div>
   <div><label for="ap-company">Company <span class="hint">(legal name)</span></label><input type="text" id="ap-company" name="company" maxlength="120" autocomplete="organization" required><div class="err" id="er-company"></div></div>
