@@ -44,7 +44,7 @@ gal.GoogleAuth.prototype.getClient = async function() {
 };
 
 // ── Fake Shopify (OAuth token endpoint + Admin GraphQL) ──────────────────────
-const shop = {stock: 3, price: "249.99", status: "ACTIVE", adjust: [], keys: new Map(), tokens: new Set(), subs: [], calls: []};
+const shop = {stock: 3, price: "249.99", status: "ACTIVE", adjust: [], keys: new Map(), tokens: new Set(), subs: [], calls: [], stateIds: []};
 const product = () => ({id: "gid://shopify/Product/1", title: "TaylorMade Qi10 Driver", vendor: "TaylorMade", productType: "Drivers", tags: [],
   status: shop.status, isGiftCard: false, requiresSellingPlan: false, descriptionHtml: "<p>Light marks on the crown.</p>", description: "Light marks on the crown.",
   media: {nodes: [{mediaContentType: "IMAGE", image: {url: "https://cdn.shopify.com/s/files/1/qi10-a.jpg"}},
@@ -60,6 +60,7 @@ function graphql(q, v) {
   }
   if (name === "TeeBoxProducts") return {products: {nodes: [product()], pageInfo: {hasNextPage: false, endCursor: "c1"}}};
   if (name === "TeeBoxItemState") {
+    shop.stateIds.push(v.id);
     return {inventoryItem: {id: INV, tracked: true, requiresShipping: true, inventoryLevel: {quantities: [{name: "available", quantity: shop.stock}]},
       variant: {id: "v", price: shop.price, inventoryPolicy: "DENY", product: {id: "p", status: shop.status}}}};
   }
@@ -107,7 +108,12 @@ photoFetch.fetchPhoto = async (url) => {
 };
 // Emails: capture instead of sending.
 const sent = [];
-require(path.join(FN, "lib/email")).sendEmail = async (o) => { sent.push({to: o.to, subject: o.subject, template: o.template}); };
+const {render: renderEmail} = require(path.join(FN, "node_modules/@react-email/render"));
+const plain = (html) => html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+require(path.join(FN, "lib/email")).sendEmail = async (o) => {
+  const text = o.template === "ShopifyDoubleSale" && o.react ? plain(await renderEmail(o.react)) : "";
+  sent.push({to: o.to, subject: o.subject, template: o.template, text});
+};
 
 require(path.join(FN, "index.js")); // initializes firebase-admin, as in prod
 const S = require(path.join(FN, "shopifySync.js"));
@@ -309,6 +315,11 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   const incDone = await doc(`shopifyDoubleSales/${incId}`);
   check("double sale: record alerted, names the TeeBox order", incDone.status === "alerted" && incDone.opsAlertAtMs > 0 &&
       (incDone.teeboxOrderIds || []).includes("pi_e2e_double_sale"), incDone);
+  // 2026-12-05 (11): the Shopify side is the imported product (title, product id, SKU), never a Shopify order id.
+  check("double sale: both emails name the TeeBox order and the Shopify product title, product id and SKU",
+      ds.every((m) => /pi_e2e_double_sale/.test(m.text) && /TaylorMade Qi10 Driver/.test(m.text) && /Product ID 1\b/.test(m.text) &&
+        /SKU QI10/.test(m.text) && !/Shopify order/i.test(m.text)) &&
+      incDone.shopifyProductId === "1" && incDone.shopifyVariantSku === "QI10", ds.map((m) => m.text.slice(0, 900)));
   check("double sale: the order is unchanged and nothing was refunded", JSON.stringify(await doc("orders/pi_e2e_double_sale")) === orderBefore &&
       (await db.collection("refunds").get()).empty);
 
@@ -345,6 +356,49 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   check("every stored token and connection document is deleted", left.length === 0, left);
   const job = await doc(`shopifyRevocations/${SHOP}`);
   check("the revoke job keeps an audit row without the account id", job.status === "done" && job.uid === null && job.uninstalled === true, job);
+
+  // ── 2026-12-05 (13): reconcile pages through a 120-item shop; a deleted webhook is re-created ──
+  const big = await mkUser("big", CONSENTED);
+  await registry.setTestAccess(db, {shop: SHOP, uid: big, allow: true, now: Date.now()});
+  const at3 = "shpat_" + crypto.randomBytes(12).toString("hex"); shop.tokens.add(at3);
+  await db.doc(`shopifySecrets/${SHOP}`).set(sealedTokenFields(makeKeyring([process.env.SHOPIFY_TOKEN_KEY]), SHOP, {accessToken: at3,
+    accessTokenExpiresAtMs: Date.now() + 3600e3, refreshToken: "shprt_" + crypto.randomBytes(8).toString("hex"), refreshTokenExpiresAtMs: Date.now() + 864e5}));
+  await db.doc(`shopifyConnections/${SHOP}`).set({shopDomain: SHOP, uid: big, status: "active", locationGid: LOC, currency: "USD", shopName: "Fairway Finds"});
+  shop.stock = 3; shop.price = "249.99"; shop.status = "ACTIVE"; shop.uninstalled = false;
+  const BIG = 120;
+  for (let i0 = 0; i0 < BIG; i0 += 40) {
+    const bw = db.batch();
+    for (let i = i0; i < Math.min(BIG, i0 + 40); i++) {
+      const n = String(1000 + i);
+      bw.set(db.doc(`shopifyItems/e2e-big-${n}`), {shopDomain: SHOP, uid: big, state: "live", listingId: `e2e-big-l${n}`,
+        productGid: `gid://shopify/Product/${n}`, inventoryItemGid: `gid://shopify/InventoryItem/${n}`, teeboxSoldSynced: 0});
+      bw.set(db.doc(`listings/e2e-big-l${n}`), {sellerId: big, source: "shopify", status: "active", quantity: 3, quantitySold: 0, ask: 249.99});
+    }
+    await bw.commit();
+  }
+  shop.subs = ["PRODUCTS_UPDATE", "PRODUCTS_DELETE", "SHOP_UPDATE"].map((t, i) => ({id: "w-big-" + i, topic: t, uri: config.WEBHOOK_URL}));
+  config.syncWebhooksOn = () => true; // phase 3 on, for this section only
+  shop.stateIds = [];
+  const subCalls = () => shop.calls.filter((c) => c === "TeeBoxSubscribe").length;
+  const sc0 = subCalls();
+  await S.shopifyReconcile.run({});
+  check("reconcile re-checks all 120 items of the shop (not just the first 50), each once",
+      shop.stateIds.length === BIG && new Set(shop.stateIds).size === BIG, {reads: shop.stateIds.length, distinct: new Set(shop.stateIds).size});
+  const cBig = await doc(`shopifyConnections/${SHOP}`);
+  check("the pass finished: no cursor left, pass time recorded", cBig.reconcileCursor === null && cBig.reconcilePassAtMs > 0, cBig);
+  check("the deleted INVENTORY_LEVELS_UPDATE webhook was detected and re-created", subCalls() === sc0 + 1 &&
+      shop.subs.filter((x) => x.uri === config.WEBHOOK_URL).map((x) => x.topic).sort().join() === "INVENTORY_LEVELS_UPDATE,PRODUCTS_DELETE,PRODUCTS_UPDATE,SHOP_UPDATE" &&
+      (cBig.webhooksRecreated || []).join() === "INVENTORY_LEVELS_UPDATE" && (cBig.webhooksMissing || []).length === 0, {subs: shop.subs, c: cBig.webhooksRecreated});
+  const bigListings = await db.collection("listings").where("sellerId", "==", big).get();
+  check("a clean re-check changes no listing", bigListings.size === BIG && bigListings.docs.every((d) => d.data().ask === 249.99 && d.data().status === "active"));
+  shop.stateIds = [];
+  await S.shopifyReconcile.run({});
+  check("next run: every item again, nothing re-created (all four present)", shop.stateIds.length === BIG && subCalls() === sc0 + 1);
+  config.syncWebhooksOn = realOn;
+  shop.subs = shop.subs.filter((x) => x.topic !== "SHOP_UPDATE");
+  const sc1 = subCalls();
+  await S.shopifyReconcile.run({});
+  check("with the phase 3 switch off, reconcile subscribes to nothing", subCalls() === sc1);
 
   check("no request left this machine", blocked.length === 0, blocked);
   const orders = await db.collection("orders").get();

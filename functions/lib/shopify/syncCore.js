@@ -23,7 +23,8 @@ const {inCheckout, heldUnits} = require("../checkoutHold");
 const {MAX_QTY} = require("./mapping");
 
 const ITEM_LEASE_MS = 60000;
-const RECONCILE_BATCH = 50;
+const RECONCILE_BATCH = 50; // items per page
+const RECONCILE_MAX_PER_RUN = 250; // items per shop per run (about 1 Admin API read each); the cursor resumes the rest
 const REMOVED_VIA = "shopify";
 
 /**
@@ -203,7 +204,7 @@ async function itemsForEvent(deps, {shop, topic, payload}) {
 async function processEvent(deps, {shop, topic, payload}) {
   if (topic === "shop/update") {
     // Currency may have changed: every live item is re-checked by reconcile.
-    await deps.db.doc(`shopifyConnections/${shop}`).update({recheckAll: true, updatedAt: deps.serverNow()});
+    await deps.db.doc(`shopifyConnections/${shop}`).update({recheckAll: true, recheckAllAtMs: deps.now(), updatedAt: deps.serverNow()});
     return {items: 0};
   }
   const ids = await itemsForEvent(deps, {shop, topic, payload});
@@ -217,21 +218,70 @@ async function processEvent(deps, {shop, topic, payload}) {
 
 /**
  * Reconcile one shop (scheduled): retries held items, re-checks live ones,
- * takes everything off sale after an uninstall. Bounded per run.
+ * takes everything off sale after an uninstall.
+ *
+ * 2026-12-05: pages through ALL of the shop's live and held items (it used to
+ * stop at the first 50). Items are read in document-id order, RECONCILE_BATCH
+ * per page; one run checks at most `maxItems` items or until `deadlineMs`, and
+ * saves where it stopped (shopifyConnections.reconcileCursor) so the next run
+ * carries on. When a pass reaches the end the cursor is cleared and
+ * reconcilePassAtMs is set; recheckAll (a currency change) is cleared only by a
+ * pass that started after it was set.
  */
-async function reconcileShop(deps, shop) {
-  const conn = await deps.db.doc(`shopifyConnections/${shop}`).get();
+async function reconcileShop(deps, shop, {maxItems = RECONCILE_MAX_PER_RUN, deadlineMs = null} = {}) {
+  const cref = deps.db.doc(`shopifyConnections/${shop}`);
+  const conn = await cref.get();
   if (!conn.exists) return {shop, done: 0};
   const c = conn.data();
   if (c.listingsPendingOffSale) return takeListingsOffSale(deps, shop, c.status === "uninstalled" ? "shopify_uninstalled" : "shopify_disconnected");
-  const q = await deps.db.collection("shopifyItems").where("shopDomain", "==", shop).where("state", "in", ["live", "held"]).get();
-  const docsList = q.docs.slice(0, RECONCILE_BATCH);
+  const startCursor = typeof c.reconcileCursor === "string" && c.reconcileCursor ? c.reconcileCursor : null;
+  const passStartedAtMs = startCursor ? (Number(c.reconcilePassStartedAtMs) || 0) : deps.now();
+  let cursor = startCursor;
+  let finished = false;
   const outcomes = [];
-  for (const d of docsList) outcomes.push(await syncItem(deps, d.id));
-  if (c.recheckAll && docsList.length === q.docs.length) {
-    await deps.db.doc(`shopifyConnections/${shop}`).update({recheckAll: false, updatedAt: deps.serverNow()});
+  while (outcomes.length < maxItems) {
+    if (deadlineMs && deps.now() >= deadlineMs) break;
+    const size = Math.min(RECONCILE_BATCH, maxItems - outcomes.length);
+    let q = deps.db.collection("shopifyItems").where("shopDomain", "==", shop).where("state", "in", ["live", "held"]).orderBy("__name__");
+    if (cursor) q = q.startAfter(cursor);
+    const page = await q.limit(size).get();
+    let stopped = false;
+    for (let i = 0; i < page.docs.length; i++) {
+      outcomes.push(await syncItem(deps, page.docs[i].id));
+      cursor = page.docs[i].id;
+      if (deadlineMs && deps.now() >= deadlineMs && i < page.docs.length - 1) { stopped = true; break; }
+    }
+    if (stopped) break;
+    if (page.docs.length < size) { finished = true; break; }
   }
-  return {shop, done: outcomes.length, outcomes};
+  const upd = finished ?
+    {reconcileCursor: null, reconcilePassStartedAtMs: null, reconcilePassAtMs: deps.now(),
+      ...(c.recheckAll && (Number(c.recheckAllAtMs) || 0) <= passStartedAtMs ? {recheckAll: false} : {})} :
+    {reconcileCursor: cursor, reconcilePassStartedAtMs: passStartedAtMs};
+  await cref.update({...upd, updatedAt: deps.serverNow()});
+  return {shop, done: outcomes.length, outcomes, finished, cursor: finished ? null : cursor};
+}
+
+/**
+ * Webhook subscriptions (2026-12-05): compare what Shopify has for our address
+ * against SYNC_TOPICS and re-create any that are missing (a seller, or Shopify
+ * after repeated delivery failures, can delete them). Runs only while the
+ * phase 3 switch is on: with it off TeeBox subscribes to nothing.
+ * @return {Promise<{checked: boolean, missing?: string[], created?: string[], stillMissing?: string[]}>}
+ */
+async function checkWebhooks(deps, shop, {on = config.syncWebhooksOn()} = {}) {
+  if (!on) return {checked: false};
+  const r = await shopApi.ensureSubscriptions(deps, shop);
+  const stillMissing = shopApi.SYNC_TOPICS.filter((t) => !r.subscriptions[t]);
+  const missing = [...r.created, ...stillMissing];
+  await deps.db.doc(`shopifyConnections/${shop}`).update({webhooksCheckedAtMs: deps.now(),
+    ...(r.created.length ? {webhooksRecreatedAtMs: deps.now(), webhooksRecreated: r.created} : {}),
+    webhooksMissing: stillMissing, ...(stillMissing.length ? {} : {webhooksSubscribedAtMs: deps.now()}),
+    updatedAt: deps.serverNow()});
+  if (missing.length && deps.log) {
+    deps.log.warn("shopify: webhook subscriptions were missing", {shop, recreated: r.created, stillMissing});
+  }
+  return {checked: true, missing, created: r.created, stillMissing};
 }
 
 /**
@@ -256,4 +306,4 @@ async function takeListingsOffSale(deps, shop, reason) {
 }
 
 module.exports = {plan, syncItem, endForShopify, editForShopify, itemsForEvent, processEvent, reconcileShop, takeListingsOffSale,
-  REMOVED_VIA, RECONCILE_BATCH};
+  checkWebhooks, REMOVED_VIA, RECONCILE_BATCH, RECONCILE_MAX_PER_RUN};

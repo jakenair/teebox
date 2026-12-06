@@ -178,7 +178,6 @@ const publisher = require("./lib/shopify/publisher");
 const importer = require("./lib/shopify/importer");
 const syncCore = require("./lib/shopify/syncCore");
 const soldSync = require("./lib/shopify/soldSync");
-const shopApi = require("./lib/shopify/shopApi");
 
 async function scanListingText(fields, uid) {
   const {scanFields} = require("./moderation/contentFilter");
@@ -274,6 +273,9 @@ exports.shopifyEventWorker = onDocumentWritten({...WORKER, document: "shopifyEve
 exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minutes", memory: "512MiB", timeoutSeconds: 540,
   secrets: [SHOPIFY_TOKEN_KEY, RESEND_API_KEY, require("./opsAlert").OPS_ALERT_WEBHOOK]}, async () => {
   const d = workerDeps("reconcile");
+  // Leave time for the revoke and alert sweeps below (timeout 540 s). Items not
+  // reached this run are picked up next run from the shop's reconcileCursor.
+  const deadlineMs = Date.now() + 360 * 1000;
   const conns = await d.db.collection("shopifyConnections").where("status", "in", ["active", "uninstalled", "disconnected"]).get();
   for (const c of conns.docs) {
     const x = c.data();
@@ -287,12 +289,17 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
           listings: "end", live}, `shopify-uninstalled-${c.id}-${x.uninstalledAt && x.uninstalledAt.toMillis ? x.uninstalledAt.toMillis() : "x"}`);
       }
       if (x.status === "active") await soldSync.retryPendingRecords(d, c.id);
-      const r = await syncCore.reconcileShop(d, c.id);
-      if (x.status === "active" && !x.webhooksSubscribedAtMs && require("./lib/shopify/config").syncWebhooksOn()) {
-        await shopApi.ensureSubscriptions(d, c.id);
-        await c.ref.update({webhooksSubscribedAtMs: Date.now()});
+      const r = await syncCore.reconcileShop(d, c.id, {deadlineMs});
+      // Every run (phase 3 switch on only): re-create any of our webhook
+      // subscriptions that were deleted at Shopify.
+      let wh = {checked: false};
+      if (x.status === "active") {
+        try { wh = await syncCore.checkWebhooks(d, c.id); } catch (e) {
+          logger.error("shopifyReconcile: webhook check failed", {shop: c.id, error: String(e && e.code || "unexpected")});
+        }
       }
-      logger.info("shopifyReconcile", {shop: c.id, done: r.done || 0, ended: r.ended || 0, held: r.held || 0});
+      logger.info("shopifyReconcile", {shop: c.id, done: r.done || 0, ended: r.ended || 0, held: r.held || 0,
+        passFinished: r.finished !== false, webhooksChecked: wh.checked, webhooksRecreated: (wh.created || []).length});
     } catch (e) { logger.error("shopifyReconcile: shop failed", {shop: c.id, error: String(e && e.code || "unexpected")}); }
   }
   // Retries for the two 2026-12-05 jobs: account-deletion revokes, and

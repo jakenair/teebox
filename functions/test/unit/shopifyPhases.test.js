@@ -512,9 +512,16 @@ test("11a: the alert emails ops and the seller once, fires opsAlert once, reads 
   assert.equal(ctx.shopifyProductUrl, "https://admin.shopify.com/store/teebox-sync-test/products/1");
   assert.equal(a.alerts.length, 1); assert.equal(a.alerts[0].sev, "critical");
   assert.equal(a.alerts[0].details.teeboxOrders, "pi_test_newest, pi_test_older");
+  // 2026-12-05: the Shopify side is the imported product (title, product id, SKU), never a Shopify order id.
+  assert.equal(ctx.productTitle, "TaylorMade Qi10 Driver"); assert.equal(ctx.shopifyProductId, "1"); assert.equal(ctx.sku, "S1");
+  assert.equal(ctx.shopifyVariantId, "11");
+  assert.equal(a.alerts[0].details.shopifyProductTitle, "TaylorMade Qi10 Driver");
+  assert.equal(a.alerts[0].details.shopifyProductId, "1"); assert.equal(a.alerts[0].details.shopifyVariantSku, "S1");
+  assert.equal(Object.keys(a.alerts[0].details).some((k) => /order/i.test(k) && k !== "teeboxOrders"), false, "no Shopify order field");
   const rec = w.f.store.get("shopifyDoubleSales/" + id);
   assert.equal(rec.status, "alerted"); assert.ok(rec.alertDoneAtMs); assert.equal(rec.alertLease, null);
   assert.deepEqual(rec.teeboxOrderIds, ["pi_test_newest", "pi_test_older"]);
+  assert.equal(rec.shopifyProductId, "1"); assert.equal(rec.shopifyVariantSku, "S1");
   // Again (a retried trigger, or the sweep): nothing more is sent.
   assert.equal(await alert.sendDoubleSaleAlert(a.deps, id), "skipped");
   assert.equal(a.sent.length, 3); assert.equal(a.alerts.length, 1);
@@ -538,6 +545,20 @@ test("11a: a failed seller email is retried alone; ops email and opsAlert are no
   assert.deepEqual(await alert.sweepUnsent(a.deps), []);
 });
 
+test("11a: an incident record without product fields is filled from the imported Shopify item", async () => {
+  const w = world();
+  const listingId = await oversell(w);
+  const id = soldSync.doubleSaleId(listingId, 2);
+  const r0 = w.f.store.get("shopifyDoubleSales/" + id);
+  w.f.store.set("shopifyDoubleSales/" + id, {...r0, productGid: null, variantGid: null, productTitle: "", variantTitle: "", sku: ""});
+  const a = alertWorld(w);
+  assert.equal(await alert.sendDoubleSaleAlert(a.deps, id), "sent");
+  const ctx = a.sent[0].react.ctx;
+  assert.equal(ctx.productTitle, "TaylorMade Qi10 Driver"); assert.equal(ctx.shopifyProductId, "1"); assert.equal(ctx.sku, "S1");
+  assert.equal(ctx.variantTitle, "", "Shopify's 'Default Title' is not shown");
+  assert.equal(ctx.shopifyProductUrl, "https://admin.shopify.com/store/teebox-sync-test/products/1");
+});
+
 test("11a: a run holding the lease blocks a second one; no seller email address is recorded, not retried forever", async () => {
   const w = world();
   const listingId = await oversell(w);
@@ -556,13 +577,20 @@ test("11a: the email names both sides and says nothing was refunded", {skip: !fs
   const {render} = require("@react-email/render");
   const T = require(built("ShopifyDoubleSale"));
   const ctx = alert.alertContext({id: "L1_2", listingId: "L1", sellerId: "u1", shopDomain: SHOP, productGid: "gid://shopify/Product/7",
-    productTitle: "Qi10", sku: "QI10", shortfallUnits: 1, shopifyAvailable: 0, detectedAtMs: 1.75e12},
+    variantGid: "gid://shopify/ProductVariant/70", productTitle: "Qi10", variantTitle: "Black", sku: "QI10", shortfallUnits: 1, shopifyAvailable: 0, detectedAtMs: 1.75e12},
   {title: "TaylorMade Qi10"}, [{orderId: "pi_x", quantity: 1, amountCents: 1000, createdAtMs: 1.75e12, status: "paid", fulfillmentStatus: "", livemode: true}], "Fairway Finds");
   const text = async (c) => (await render(T(c))).replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;|’/g, "'").replace(/\s+/g, " ");
   const ops = await text({...ctx, audience: "ops"});
-  assert.match(ops, /pi_x/); assert.match(ops, /Nothing was cancelled or refunded/); assert.match(ops, /can't read Shopify orders/); assert.match(ops, /L1_2/);
+  assert.match(ops, /pi_x/); assert.match(ops, /Nothing was cancelled or refunded/); assert.match(ops, /L1_2/);
+  assert.match(ops, /Shopify product/); assert.match(ops, /Qi10 \( ?Black ?\)/); assert.match(ops, /Product ID 7/); assert.match(ops, /Variant ID 70/);
+  assert.match(ops, /SKU QI10/);
   const seller = await text({...ctx, audience: "seller"});
   assert.match(seller, /don't ship the TeeBox order yet/); assert.match(seller, /pi_x/); assert.match(seller, /Nothing has been cancelled or refunded yet/);
+  assert.match(seller, /Product ID 7/); assert.match(seller, /SKU QI10/);
+  for (const t of [ops, seller]) {
+    assert.doesNotMatch(t, /Shopify order(?! id)/i, "no Shopify order block");
+    assert.doesNotMatch(t, /order scope|can't read Shopify orders/);
+  }
   assert.ok(T.subject({...ctx, audience: "ops"}).length <= 50);
   assert.equal(T.subject({audience: "seller"}), "Action needed: an item may have sold twice");
 });
@@ -663,4 +691,106 @@ test("11b: deleteUserAccount queues the Shopify disconnect before it removes lis
   assert.ok(q > 0 && q < body.indexOf("removedReason: \"seller_account_deleted\""));
   const tryAt = body.lastIndexOf("try {", q); const catchAt = body.indexOf("} catch (e) {", q);
   assert.ok(tryAt > 0 && catchAt > q && !/throw /.test(body.slice(catchAt, body.indexOf("// ── 1.", catchAt))));
+});
+
+// ── 2026-12-05 (13): reconcile pages through every item; deleted webhooks are re-created ──
+
+/** A shop with `n` imported items, all live with matching listings (so a re-check changes nothing). */
+async function bigShop(n) {
+  const w = world({products: Array.from({length: n}, (_, i) => product(i + 1))});
+  const id = await importer.startImport(w.deps, {shop: SHOP, uid: "u1"});
+  let r = "continued";
+  for (let i = 0; i < 200 && r === "continued"; i++) r = await importer.importStep(w.deps, id);
+  assert.notEqual(r, "continued", "import finished");
+  const items = w.f.list("shopifyItems").filter((p) => w.f.store.get(p).shopDomain === SHOP);
+  assert.equal(items.length, n);
+  for (const p of items) {
+    const it = w.f.store.get(p);
+    const listingId = "L_" + p.split("/")[1];
+    w.f.store.set(p, {...it, state: "live", listingId, uid: "u1", lease: null});
+    w.f.store.set("listings/" + listingId, {status: "active", sellerId: "u1", quantity: 3, quantitySold: 0, ask: 249.99});
+  }
+  return w;
+}
+const stateReads = (w) => w.shop.st.calls.filter((c) => c.query === "TeeBoxItemState").length;
+
+test("13a: reconcile checks all 120 items of a shop in one run (it used to stop at 50)", async () => {
+  const w = await bigShop(120);
+  const c0 = stateReads(w);
+  const r = await syncCore.reconcileShop(w.deps, SHOP);
+  assert.equal(r.done, 120); assert.equal(r.finished, true);
+  assert.equal(stateReads(w) - c0, 120);
+  assert.ok(r.outcomes.every((o) => o === "none"), JSON.stringify([...new Set(r.outcomes)]));
+  const c = w.f.store.get(`shopifyConnections/${SHOP}`);
+  assert.equal(c.reconcileCursor, null); assert.ok(c.reconcilePassAtMs);
+});
+
+test("13a: a run capped below the shop's size saves a cursor and the next runs carry on, each item once per pass", async () => {
+  const w = await bigShop(120);
+  // A currency change asked for a full re-check before this pass started.
+  w.f.store.set(`shopifyConnections/${SHOP}`, {...w.f.store.get(`shopifyConnections/${SHOP}`), recheckAll: true, recheckAllAtMs: 1.75e12 - 1});
+  const seen = [];
+  const realSync = w.shop.fetch;
+  w.deps.fetch = async (url, init) => { const b = JSON.parse(init.body); if (/TeeBoxItemState/.test(b.query)) seen.push(b.variables.id); return realSync(url, init); };
+  const r1 = await syncCore.reconcileShop(w.deps, SHOP, {maxItems: 50});
+  assert.equal(r1.done, 50); assert.equal(r1.finished, false);
+  let c = w.f.store.get(`shopifyConnections/${SHOP}`);
+  assert.equal(c.reconcileCursor, r1.cursor); assert.equal(c.recheckAll, true, "not cleared mid-pass");
+  w.tick(15 * 60e3);
+  const r2 = await syncCore.reconcileShop(w.deps, SHOP, {maxItems: 50});
+  assert.equal(r2.done, 50); assert.equal(r2.finished, false);
+  w.tick(15 * 60e3);
+  const r3 = await syncCore.reconcileShop(w.deps, SHOP, {maxItems: 50});
+  assert.equal(r3.done, 20); assert.equal(r3.finished, true);
+  assert.equal(seen.length, 120); assert.equal(new Set(seen).size, 120, "every item exactly once");
+  c = w.f.store.get(`shopifyConnections/${SHOP}`);
+  assert.equal(c.reconcileCursor, null); assert.equal(c.recheckAll, false, "a full pass clears recheckAll");
+  // The next run starts a new pass from the top.
+  const r4 = await syncCore.reconcileShop(w.deps, SHOP, {maxItems: 50});
+  assert.equal(r4.done, 50); assert.equal(seen[120], seen[0]);
+});
+
+test("13a: recheckAll set during a pass survives that pass; a deadline stops a run without losing its place", async () => {
+  const w = await bigShop(120);
+  const r1 = await syncCore.reconcileShop(w.deps, SHOP, {maxItems: 100});
+  assert.equal(r1.finished, false);
+  w.tick(1000);
+  await syncCore.processEvent(w.deps, {shop: SHOP, topic: "shop/update", payload: {}});
+  w.tick(1000);
+  const r2 = await syncCore.reconcileShop(w.deps, SHOP, {maxItems: 100});
+  assert.equal(r2.done, 20); assert.equal(r2.finished, true);
+  assert.equal(w.f.store.get(`shopifyConnections/${SHOP}`).recheckAll, true, "the pass began before the currency change");
+  w.tick(1000);
+  // A run whose deadline has already passed checks nothing and keeps the cursor where it was.
+  const r3 = await syncCore.reconcileShop(w.deps, SHOP, {maxItems: 100, deadlineMs: 1});
+  assert.equal(r3.done, 0); assert.equal(r3.finished, false);
+  assert.equal(w.f.store.get(`shopifyConnections/${SHOP}`).reconcileCursor, null);
+  const r4 = await syncCore.reconcileShop(w.deps, SHOP);
+  assert.equal(r4.done, 120); assert.equal(r4.finished, true);
+  assert.equal(w.f.store.get(`shopifyConnections/${SHOP}`).recheckAll, false);
+});
+
+test("13b: a webhook subscription deleted at Shopify is detected and re-created; nothing happens with the switch off", async () => {
+  const w = world();
+  assert.deepEqual(await syncCore.checkWebhooks(w.deps, SHOP, {on: false}), {checked: false});
+  assert.equal(w.shop.st.calls.length, 0, "switch off: no Shopify call");
+  const first = await syncCore.checkWebhooks(w.deps, SHOP, {on: true});
+  assert.deepEqual(first.created.sort(), [...shopApi.SYNC_TOPICS].sort());
+  assert.equal(w.shop.st.subs.length, shopApi.SYNC_TOPICS.length);
+  // Nothing missing: no create call.
+  const creates = () => w.shop.st.calls.filter((c) => c.query === "TeeBoxSubscribe").length;
+  const n0 = creates();
+  assert.deepEqual((await syncCore.checkWebhooks(w.deps, SHOP, {on: true})).created, []);
+  assert.equal(creates(), n0);
+  // The seller (or Shopify, after failed deliveries) deletes one; another app's hook on a different address doesn't count.
+  w.shop.st.subs = w.shop.st.subs.filter((s) => s.topic !== "INVENTORY_LEVELS_UPDATE");
+  w.shop.st.subs.push({id: "other", topic: "INVENTORY_LEVELS_UPDATE", uri: "https://example.test/not-ours"});
+  w.tick(15 * 60e3);
+  const again = await syncCore.checkWebhooks(w.deps, SHOP, {on: true});
+  assert.deepEqual(again.created, ["INVENTORY_LEVELS_UPDATE"]); assert.deepEqual(again.stillMissing, []);
+  assert.equal(creates(), n0 + 1);
+  assert.equal(w.shop.st.subs.filter((s) => s.uri === C.WEBHOOK_URL).length, shopApi.SYNC_TOPICS.length);
+  const c = w.f.store.get(`shopifyConnections/${SHOP}`);
+  assert.deepEqual(c.webhooksRecreated, ["INVENTORY_LEVELS_UPDATE"]); assert.equal(c.webhooksRecreatedAtMs, 1.75e12 + 15 * 60e3);
+  assert.deepEqual(c.webhooksMissing, []);
 });

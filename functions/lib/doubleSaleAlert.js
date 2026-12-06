@@ -16,7 +16,9 @@
 // NO automatic cancel or refund. This file READS orders (to name the TeeBox
 // order in the email) and never writes them; it never touches the payment
 // processor (test/unit/noMoneyIntegrations.test.js lists this file).
-// The Shopify order is not visible: the app has no order scope.
+// The Shopify side is identified by the product as imported (title, product
+// id, variant SKU), never by a Shopify order id: the app has no order scope and
+// must not ask for one (founder, 2026-12-05).
 
 const LEASE_MS = 2 * 60 * 1000;
 const ORDERS_SHOWN = 5;
@@ -52,15 +54,39 @@ async function recentOrders(db, listingId) {
   }).sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, ORDERS_SHOWN);
 }
 
-/** Template context for both emails. Pure. */
-function alertContext(rec, listing, orders, shopName) {
+/**
+ * The Shopify product as we stored it at import (shopifyItems/{itemId}), used
+ * to fill gaps in an incident record. Read-only. The alert identifies the item
+ * on the Shopify side by product title, product id and variant SKU: the app
+ * has no order scope, so there is never a Shopify order id (2026-12-05 ruling).
+ */
+async function importedProduct(db, itemId) {
+  if (!itemId) return null;
+  const s = await db.doc(`shopifyItems/${itemId}`).get();
+  if (!s.exists) return null;
+  const it = s.data() || {};
+  const snap = it.snapshot || {};
+  return {productGid: it.productGid || null, variantGid: it.variantGid || null, productTitle: snap.productTitle || "",
+    variantTitle: snap.variantTitle || "", sku: snap.sku || ""};
+}
+
+/** Template context for both emails. Pure. `imported` fills fields the record lacks. */
+function alertContext(rec, listing, orders, shopName, imported) {
+  const imp = imported || {};
+  const productGid = rec.productGid || imp.productGid || null;
+  const variantGid = rec.variantGid || imp.variantGid || null;
+  const productTitle = String(rec.productTitle || imp.productTitle || "").slice(0, 200);
+  const variantTitleRaw = String(rec.variantTitle || imp.variantTitle || "").slice(0, 120);
+  const variantTitle = variantTitleRaw === "Default Title" ? "" : variantTitleRaw;
+  const sku = String(rec.sku || imp.sku || "").slice(0, 80);
   const handle = shopHandle(rec.shopDomain);
-  const productNum = numericGid(rec.productGid);
-  const title = String((listing && (listing.title || listing.name)) || rec.productTitle || "").slice(0, 200);
+  const productNum = numericGid(productGid);
+  const title = String((listing && (listing.title || listing.name)) || productTitle || "").slice(0, 200);
   return {
     incidentId: rec.id, listingId: rec.listingId, sellerId: rec.sellerId || "", itemTitle: title,
     listingUrl: rec.listingId ? `${SITE}/listing/${rec.listingId}` : "",
-    shopName: shopName || "", shopDomain: rec.shopDomain || "", productTitle: rec.productTitle || "", sku: rec.sku || "",
+    shopName: shopName || "", shopDomain: rec.shopDomain || "", productTitle, variantTitle, sku,
+    shopifyProductId: productNum || "", shopifyVariantId: numericGid(variantGid) || "",
     shopifyProductUrl: handle && productNum ? `https://admin.shopify.com/store/${handle}/products/${productNum}` : "",
     shopifyOrdersUrl: handle ? `https://admin.shopify.com/store/${handle}/orders` : "",
     shortfallUnits: Number(rec.shortfallUnits) || 1, shopifyAvailable: Number(rec.shopifyAvailable) || 0,
@@ -96,12 +122,14 @@ async function sendDoubleSaleAlert(deps, incidentId) {
   const rec = {...rec0, id: incidentId};
   const done = {};
   let failed = false;
-  const [lsnap, csnap, orders] = await Promise.all([
+  const needImported = !(rec.productGid && rec.productTitle && rec.sku);
+  const [lsnap, csnap, orders, imported] = await Promise.all([
     rec.listingId ? deps.db.doc(`listings/${rec.listingId}`).get() : Promise.resolve({exists: false}),
     rec.shopDomain ? deps.db.doc(`shopifyConnections/${rec.shopDomain}`).get() : Promise.resolve({exists: false}),
     rec.listingId ? recentOrders(deps.db, rec.listingId).catch(() => []) : Promise.resolve([]),
+    needImported ? importedProduct(deps.db, rec.itemId).catch(() => null) : Promise.resolve(null),
   ]);
-  const ctx = alertContext(rec, lsnap.exists ? lsnap.data() : null, orders, csnap.exists ? csnap.data().shopName : "");
+  const ctx = alertContext(rec, lsnap.exists ? lsnap.data() : null, orders, csnap.exists ? csnap.data().shopName : "", imported);
   const T = deps.template;
 
   if (!rec.opsEmailAtMs) {
@@ -142,13 +170,16 @@ async function sendDoubleSaleAlert(deps, incidentId) {
     // opsAlert never throws (functions/opsAlert.js); critical because nothing was refunded.
     await deps.opsAlert("critical", "Shopify double sale: item sold on TeeBox and Shopify (no refund made)", {
       incidentId, listingId: rec.listingId, sellerId: rec.sellerId || null, shopDomain: rec.shopDomain || null,
-      teeboxOrders: ctx.orders.map((o) => o.orderId).join(", ") || "none found", shopifyOrder: "not visible (no order scope)",
+      teeboxOrders: ctx.orders.map((o) => o.orderId).join(", ") || "none found",
+      shopifyProductTitle: ctx.productTitle || null, shopifyProductId: ctx.shopifyProductId || null,
+      shopifyVariantSku: ctx.sku || null, shopifyVariantId: ctx.shopifyVariantId || null,
       shortfallUnits: ctx.shortfallUnits, shopifyAvailable: ctx.shopifyAvailable});
     done.opsAlertAtMs = deps.now();
   }
 
   const complete = !failed && (rec.opsEmailAtMs || done.opsEmailAtMs) && (rec.sellerEmailAtMs || done.sellerEmailAtMs);
-  await ref.update({...done, teeboxOrderIds: ctx.orders.map((o) => o.orderId), alertLease: null,
+  await ref.update({...done, teeboxOrderIds: ctx.orders.map((o) => o.orderId), shopifyProductId: ctx.shopifyProductId || null,
+    shopifyVariantSku: ctx.sku || null, alertLease: null,
     ...(complete ? {alertDoneAtMs: deps.now(), status: "alerted"} : {alertAttempts: (Number(rec.alertAttempts) || 0) + 1})});
   return complete ? "sent" : "partial";
 }
@@ -163,4 +194,4 @@ async function sweepUnsent(deps, {olderThanMs = 5 * 60 * 1000, max = 10, maxAtte
   return out;
 }
 
-module.exports = {sendDoubleSaleAlert, sweepUnsent, alertContext, recentOrders, shopHandle, LEASE_MS};
+module.exports = {sendDoubleSaleAlert, sweepUnsent, alertContext, recentOrders, importedProduct, shopHandle, LEASE_MS};
