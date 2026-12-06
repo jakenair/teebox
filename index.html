@@ -10417,9 +10417,13 @@ window.confirmPayment = async function() {
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
 <script defer src="/js/ship-info.js?v=r458"></script>
-<script defer src="/js/app-main.js?v=r458"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r458"></script>
 <script defer src="/js/checkout-guest.js?v=r458"></script>
 <script defer src="/js/pull-refresh.js?v=r458"></script>
+<!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
+     the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
+     Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
+<script defer src="/js/deeplinks.js?v=r458" data-bingo="/js/bingo.js?v=r458" data-s9="/js/sunday-nine.js?v=r458"></script>
 <script type="module" src="/js/app-auth.js?v=r458"></script>
 <script type="module" src="/js/featured-shops.js?v=r458"></script>
 
@@ -10451,8 +10455,7 @@ window.confirmPayment = async function() {
      CSP: script is `type="module"` and the import target lives at our origin
      (`./bingo-courses.js`), satisfied by `script-src 'self'`.
      ───────────────────────────────────────────────────────────────────── -->
-<script type="module" src="/js/bingo.js?v=r458"></script>
-<script type="module" src="/js/sunday-nine.js?v=r458"></script>
+<!-- r459: /js/bingo.js and /js/sunday-nine.js load after the page (js/deeplinks.js). -->
 </div><!-- /#app-scroll (r171) -->
 </body>
 </html>
