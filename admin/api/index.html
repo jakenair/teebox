@@ -45,6 +45,9 @@
   .reveal:empty { display: none; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .empty { color: var(--muted); }
+  label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; }
+  label.check input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }
+  .hint { color: var(--muted); font-size: .85rem; font-weight: 400; margin: 2px 0 0; }
 </style>
 </head>
 <body>
@@ -114,12 +117,25 @@ window.addEventListener('pagehide', () => $('reveal').replaceChildren());
 function appCard(a) {
   const pid = el('input', { type: 'text', id: 'pid-' + a.id, value: idFrom(a.tool), maxLength: 40, autocomplete: 'off', spellcheck: false });
   const why = el('textarea', { id: 'why-' + a.id, maxLength: 500 });
+  // Test-only: the tool shows to QA accounts and these sellers only.
+  const tOnly = el('input', { type: 'checkbox', id: 'tonly-' + a.id });
+  const tUids = el('textarea', { id: 'tuids-' + a.id, maxLength: 3300, placeholder: 'One seller uid per line', spellcheck: false, autocomplete: 'off' });
+  const tBox = el('div', { hidden: true },
+    el('label', { htmlFor: tUids.id, textContent: 'Seller uids who can see and connect it' }),
+    el('p', { className: 'hint', textContent: 'QA accounts always can. Up to 25 uids, one per line or comma separated.' }), tUids);
+  tOnly.onchange = () => { tBox.hidden = !tOnly.checked; ok.textContent = tOnly.checked ? 'Approve test-only and issue live key' : 'Approve and issue live key'; };
   const ok = el('button', { type: 'button', textContent: 'Approve and issue live key' });
   const no = el('button', { type: 'button', className: 'danger', textContent: 'Decline' });
   ok.onclick = async () => {
-    if (!window.confirm('Approve ' + a.tool + ' and issue a LIVE partner key? It will be shown once.')) return;
+    const test = tOnly.checked;
+    const uids = tUids.value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+    const who = test ? ' It will be visible only to QA accounts' + (uids.length ? ' and ' + uids.length + ' listed seller' + (uids.length > 1 ? 's' : '') : '') + '.' : '';
+    if (!window.confirm('Approve ' + a.tool + ' and issue a LIVE partner key? It will be shown once.' + who)) return;
     ok.disabled = no.disabled = true;
-    try { const r = await callFresh('apiAdminApprove', { applicationId: a.id, partnerId: pid.value.trim() }); reveal(r); note('Approved ' + a.tool + '.'); await load(); }
+    try {
+      const r = await callFresh('apiAdminApprove', { applicationId: a.id, partnerId: pid.value.trim(), ...(test ? { testOnly: true, testOnlyUids: uids } : {}) });
+      reveal(r); note('Approved ' + a.tool + (r.testOnly ? ' (test-only).' : '.')); await load();
+    }
     catch (e) { note(e.message || 'Could not approve.', true); ok.disabled = no.disabled = false; }
   };
   no.onclick = async () => {
@@ -139,6 +155,8 @@ function appCard(a) {
     a.declineReason ? el('p', { className: 'meta', textContent: 'Declined: ' + a.declineReason }) : null,
     open ? el('label', { htmlFor: pid.id, textContent: 'Partner id (lowercase, shown to nobody but you)' }) : null,
     open ? pid : null,
+    open ? el('label', { className: 'check', htmlFor: tOnly.id }, tOnly, el('span', { textContent: 'Test-only: visible only to QA accounts and the sellers I list' })) : null,
+    open ? tBox : null,
     open ? el('label', { htmlFor: why.id, textContent: 'Note if you decline (for your records)' }) : null,
     open ? why : null,
     open ? el('div', { className: 'row' }, ok, no) : null);
@@ -157,6 +175,7 @@ function partnerCard(p) {
     el('h3', { textContent: p.name + (p.testOnly ? ' (test accounts only)' : '') }),
     el('p', { className: 'meta' }, 'Partner id ' + p.partnerId + ' · ' + p.mode + ' · key ', el('span', { className: 'mono', textContent: masked(prefix, p.keyLast4) })),
     el('p', { className: 'meta', textContent: (p.contactEmail || 'no contact on file') + (p.createdAt ? ' · since ' + when(p.createdAt) : '') }),
+    p.testOnly ? el('p', { className: 'meta', textContent: 'Visible to QA accounts' + (p.testOnlyUids && p.testOnlyUids.length ? ' and sellers ' + p.testOnlyUids.join(', ') : ' only') }) : null,
     el('span', { className: active ? 'state ok' : 'state bad', textContent: p.status }),
     el('div', { className: 'row' }, btn));
 }

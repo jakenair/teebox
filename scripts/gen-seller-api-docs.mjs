@@ -33,8 +33,11 @@ const int = (o) => ({type: "integer", ...o});
 const time = {type: "string", format: "date-time"};
 const ref = (n) => ({$ref: `#/components/schemas/${n}`});
 const json = (schemaObj) => ({content: {"application/json": {schema: schemaObj}}});
+// Malformed JSON never reaches the API code: the platform answers it with a
+// plain 400 of its own (not JSON). Said in the docs (Jake, 2026-12-05).
+const MALFORMED_JSON = " A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).";
 const errorsFor = (...statuses) => Object.fromEntries(statuses.map((s) => [String(s), {
-  description: "Codes: " + ERRORS.filter((e) => e.status === s).map((e) => e.code).join(", "), ...json(ref("Error"))}]));
+  description: "Codes: " + ERRORS.filter((e) => e.status === s).map((e) => e.code).join(", ") + (s === 400 ? MALFORMED_JSON : ""), ...json(ref("Error"))}]));
 const COMMON = [401, 403, 429, 500];
 const idParam = {name: "id", in: "path", required: true, schema: str({})};
 const withId = (o) => ({type: "object", properties: {...o, request_id: str({})}});
@@ -67,12 +70,16 @@ const inputProps = {
 const pick = (keys) => Object.fromEntries(keys.map((k) => [k, inputProps[k]]));
 const photoErrors = {type: "array", items: {type: "object", properties: {index: int({}), url: {type: ["string", "null"]}, message: str({})}}};
 const listingOut = {...withId({listing: ref("Listing"), photo_errors: photoErrors})};
+const createOut = withId({listing: ref("Listing"), photo_errors: {...photoErrors, description: "Photo URLs that could not be used. Always present on create; empty when every photo worked."}});
+const patchOut = withId({listing: ref("Listing"),
+  photo_errors: {...photoErrors, description: "Only when the edit sent photo_urls: the URLs that could not be used."},
+  already_ended: {type: "boolean", description: "Only when quantity_available: 0 was sent on its own (which ends the listing): true if it had already ended."}});
 
 const openapi = {
   openapi: "3.1.0",
   info: {title: "TeeBox Seller API", version: "1.0.0",
-    description: "List, update and end a seller's items on TeeBox. The sandbox is open to approved tools; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist."},
-  servers: [{url: sandbox.baseUrl.replace(/\/v1$/, ""), description: "Sandbox (open; test keys on request)"},
+    description: "List, update and end a seller's items on TeeBox. Sandbox keys are issued manually by TeeBox; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist. Malformed JSON gets HTTP 400 with a non-JSON body."},
+  servers: [{url: sandbox.baseUrl.replace(/\/v1$/, ""), description: "Sandbox (keys issued manually by TeeBox)"},
     {url: live.baseUrl.replace(/\/v1$/, ""), description: "Live (approved tools only)"}],
   security: [{partnerKey: [], connectionKey: []}],
   paths: {
@@ -102,13 +109,13 @@ const openapi = {
       post: {operationId: "create", summary: "Create a listing", parameters: [
         {name: "Idempotency-Key", in: "header", schema: str({maxLength: 255})}],
       requestBody: {required: true, ...json(ref("ListingCreate"))},
-      responses: {201: {description: "Created", ...json(listingOut)}, ...errorsFor(400, 409, 413, 415, 422, 503, ...COMMON)}},
+      responses: {201: {description: "Created", ...json(createOut)}, ...errorsFor(400, 409, 413, 415, 422, 503, ...COMMON)}},
     },
     "/v1/listings/{id}": {
       parameters: [idParam],
       get: {operationId: "get", summary: "Get one listing", responses: {200: {description: "OK", ...json(withId({listing: ref("Listing")}))}, ...errorsFor(404, ...COMMON)}},
       patch: {operationId: "patch", summary: "Edit a listing or sync its quantity", requestBody: {required: true, ...json(ref("ListingUpdate"))},
-        responses: {200: {description: "OK", ...json(listingOut)}, ...errorsFor(400, 404, 409, 413, 415, 422, 503, ...COMMON)}},
+        responses: {200: {description: "OK", ...json(patchOut)}, ...errorsFor(400, 404, 409, 413, 415, 422, 503, ...COMMON)}},
     },
     "/v1/listings/{id}/end": {parameters: [idParam], post: {operationId: "end", summary: "End a listing",
       responses: {200: {description: "OK", ...json(withId({listing: ref("Listing"), already_ended: {type: "boolean"}}))}, ...errorsFor(404, 409, 413, 415, ...COMMON)}}},
@@ -128,7 +135,14 @@ const openapi = {
       ListingUpdate: {type: "object", additionalProperties: false, minProperties: 1, properties: pick(core.PATCH_FIELDS)},
       Error: {type: "object", properties: {error: {type: "object", required: ["code", "message"], properties: {
         code: str({enum: ERRORS.map((e) => e.code)}), message: str({}),
-        errors: {type: "array", items: {type: "object", properties: {field: str({}), message: str({})}}}}}, request_id: str({})}},
+        errors: {type: "array", description: "validation_failed: every field that failed.", items: {type: "object", properties: {field: str({}), message: str({})}}},
+        fields: {type: "array", description: "unknown_field: the field names that aren't accepted.", items: str({})},
+        category: {type: ["string", "null"], description: "content_violation: which listing rule the text broke, when known."},
+        photo_errors: {...photoErrors, description: "photo_fetch_failed: why each photo URL could not be used."},
+        daily_limit: int({description: "daily_limit_reached: the seller's limit."}),
+        resets_at: {...time, description: "daily_limit_reached: when the seller can try again."},
+        retry_after: int({description: "rate_limited, busy: seconds to wait (also in the Retry-After header)."})}},
+        request_id: str({})}},
     },
   },
 };
@@ -160,7 +174,7 @@ const blocks = {
     ["Condition", cats.conditions.map(code).join(" ")],
     ["Browse category (only for category other)", cats.browse_categories.map(code).join(" ")]]),
   urls: table(["Environment", "Base URL", "Keys", "Status"], [
-    ["Sandbox", code(sandbox.baseUrl), `${code(sandbox.partnerPrefix + "...")} ${code(sandbox.connectionPrefix + "...")}`, "Open, keys on request"],
+    ["Sandbox", code(sandbox.baseUrl), `${code(sandbox.partnerPrefix + "...")} ${code(sandbox.connectionPrefix + "...")}`, "Keys issued manually by TeeBox"],
     ["Live", code(live.baseUrl), `${code(live.partnerPrefix + "...")} ${code(live.connectionPrefix + "...")}`, "By approval"]]),
 };
 

@@ -38,6 +38,12 @@
       location.replace('/?prefs=email');
       return;
     }
+    // The Pro welcome + payment-retry emails link /shop/dashboard, which never
+    // existed: forward to My Shop's real URL (?view=shop) (2026-12-05).
+    if (/^\/shop\/dashboard\/?$/.test(path)) {
+      location.replace('/?view=shop');
+      return;
+    }
     // Brand SEO: /brand/<slug> works directly; if it's missing, bounce home.
     if (/^\/brand\//.test(path)) {
       location.replace('/');

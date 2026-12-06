@@ -111,6 +111,41 @@ const FORM = (o) => ({tool: "Acme Lister", company: "Acme Lister Inc.", name: "P
   r = await run("createApiConnection", {auth: {uid: qa.uid, token: {email: qa.email, auth_time: now()}}, data: {partnerId: "qa-tool", consent}});
   check("5d a QA account can", r.ok && /^sk_conn_live_/.test(r.data.key || ""), r.ok ? "ok" : r);
 
+  // ── Test-only on approval, with a seller allowlist (2026-12-05) ──────────
+  const listedSeller = await admin.auth().createUser({email: `listed-${Date.now()}@example.test`, password: "qa-pass-123456", emailVerified: true});
+  await db.doc("users/" + listedSeller.uid).set({sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "2026-11-17"});
+  r = await run("applyForApiAccess", {data: FORM({tool: "Pilot Lister"}), rawRequest: {ip: "10.0.0.3", headers: {}}});
+  const pilotApp = r.data && r.data.applicationId;
+  r = await run("applyForApiAccess", {data: FORM({tool: "Typo Lister"}), rawRequest: {ip: "10.0.0.4", headers: {}}});
+  const typoApp = r.data && r.data.applicationId;
+  r = await run("apiAdminApprove", {auth: ADMIN, data: {applicationId: typoApp, testOnly: true, testOnlyUids: ["no-such-uid-123"]}});
+  check("6a a uid with no account is refused, nothing issued", !r.ok && r.code === "invalid-argument" && r.details && r.details.field === "testOnlyUids" &&
+    (await db.doc("apiApplications/" + typoApp).get()).data().status === "new" && !(await db.doc("apiPartners/typo-lister").get()).exists, r);
+  r = await run("apiAdminApprove", {auth: ADMIN, data: {applicationId: typoApp, testOnlyUids: [listedSeller.uid]}});
+  check("6b a uid list without test-only is refused", !r.ok && r.code === "invalid-argument", r);
+  r = await run("apiAdminApprove", {auth: ADMIN, data: {applicationId: pilotApp, testOnly: true, testOnlyUids: [listedSeller.uid]}});
+  check("6c approve test-only with one listed seller", r.ok && r.data.testOnly === true && r.data.testOnlyUids.length === 1 && /^pk_live_/.test(r.data.key || ""), r.ok ? r.data.partnerId : r);
+  const pp = (await db.doc("apiPartners/pilot-lister").get()).data();
+  check("6d stored test-only with the list", pp.testOnly === true && pp.testOnlyUids.length === 1 && pp.testOnlyUids[0] === listedSeller.uid, pp);
+  const listedSees = await names(listedSeller.uid, listedSeller.email);
+  const realSees2 = await names(seller.uid, seller.email); const qaSees2 = await names(qa.uid, qa.email);
+  check("6e VISIBLE to the listed seller", listedSees.includes("pilot-lister") && !listedSees.includes("qa-tool"), listedSees);
+  check("6f HIDDEN from other sellers", !realSees2.includes("pilot-lister"), realSees2);
+  check("6g visible to QA accounts", qaSees2.includes("pilot-lister"), qaSees2);
+  r = await run("createApiConnection", {auth: {uid: seller.uid, token: {email: seller.email, auth_time: now()}}, data: {partnerId: "pilot-lister", consent}});
+  check("6h CONNECT REFUSED for another seller (not-found, nothing written)", !r.ok && r.code === "not-found" &&
+    (await db.collection("apiConnections").where("uid", "==", seller.uid).where("partnerId", "==", "pilot-lister").get()).empty, r);
+  r = await run("createApiConnection", {auth: {uid: listedSeller.uid, token: {email: listedSeller.email, auth_time: now()}}, data: {partnerId: "pilot-lister", consent}});
+  check("6i the listed seller can connect", r.ok && /^sk_conn_live_/.test(r.data.key || ""), r.ok ? "ok" : r);
+  r = await run("apiAdminList", {auth: ADMIN});
+  const pl = r.ok && r.data.partners.find((x) => x.partnerId === "pilot-lister");
+  check("6j the admin list shows test-only and the uids", pl && pl.testOnly === true && pl.testOnlyUids[0] === listedSeller.uid, pl);
+  const plain = r.ok && r.data.partners.find((x) => x.partnerId === "acme-lister");
+  check("6k a plain approval is unchanged: not test-only, no list", plain && plain.testOnly === false && plain.testOnlyUids.length === 0, plain);
+  r = await run("apiAdminPartnerStatus", {auth: ADMIN, data: {partnerId: "acme-lister", status: "active"}});
+  const allSee = await names(seller.uid, seller.email);
+  check("6l existing (non-test-only) partners still show to every seller", allSee.includes("acme-lister"), allSee);
+
   const failed = results.filter((x) => !x.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   process.exit(failed.length ? 1 : 0);

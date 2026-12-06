@@ -114,6 +114,7 @@ async function sendTemplated({
   uid,
   ctx = {},
   subject: subjectOverride,
+  idempotencyKey,
 }) {
   const Tpl = getTemplate(templateCategory, templateName);
   let subject = subjectOverride;
@@ -146,6 +147,9 @@ async function sendTemplated({
     category,
     uid,
     template: templateName,
+    // Only callers that pass one (onListingLive, 2026-12-05); every other
+    // email keeps sendEmail's default key exactly as before.
+    ...(idempotencyKey ? {idempotencyKey} : {}),
   });
 }
 
@@ -641,6 +645,19 @@ exports.onListingLive = onDocumentCreated(
         } catch (_e) { /* listing removed meanwhile */ }
         return r;
       }
+      // 2026-12-05: a CSV bulk-upload listing (source "csv", only ever set by
+      // bulkCreateListings) gets no email of its own. Its upload sends ONE
+      // "N listings are live" email instead (onBulkUploadLive, bulkListings.js).
+      // One email per listing collided on Resend's per-minute key (35 of 37
+      // failed on 2026-12-04). Stamped so a retry stays quiet.
+      if (freshData.source === "csv") {
+        logger.info(`[onListingLive] ${listingId} is a bulk-upload listing; the upload summary announces it`);
+        try {
+          await event.data.ref.update(
+              {listingLiveEmailedAt: admin.firestore.FieldValue.serverTimestamp()});
+        } catch (_e) { /* listing removed meanwhile */ }
+        return {skipped: true, reason: "bulk-upload"};
+      }
       // 2026-11-16 (founder GO): the users doc carries no email for real
       // accounts; resolve from Auth like the order emails (lib/emailRecipient).
       const resolved = await resolveUserEmail(sellerId, seller.email, authEmailGetter);
@@ -663,6 +680,10 @@ exports.onListingLive = onDocumentCreated(
           to: seller.email,
           uid: seller.uid,
           ctx,
+          // 2026-12-05 (Jake): keyed on the listing, not seller+minute, so two
+          // listings in one minute both send and a trigger retry of the same
+          // listing is still refused by Resend.
+          idempotencyKey: `listing-live-${listingId}`,
         });
       } else {
         // Phone-only seller: no email, but the payout push below still goes.

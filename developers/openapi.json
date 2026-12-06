@@ -3,12 +3,12 @@
   "info": {
     "title": "TeeBox Seller API",
     "version": "1.0.0",
-    "description": "List, update and end a seller's items on TeeBox. The sandbox is open to approved tools; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist."
+    "description": "List, update and end a seller's items on TeeBox. Sandbox keys are issued manually by TeeBox; live keys are issued to tools TeeBox approves. No payment, payout, refund or order endpoints exist. Malformed JSON gets HTTP 400 with a non-JSON body."
   },
   "servers": [
     {
       "url": "https://us-central1-teebox-market.cloudfunctions.net/sellerApi",
-      "description": "Sandbox (open; test keys on request)"
+      "description": "Sandbox (keys issued manually by TeeBox)"
     },
     {
       "url": "https://us-central1-teebox-market.cloudfunctions.net/sellerApi",
@@ -349,7 +349,7 @@
             }
           },
           "400": {
-            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list",
+            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).",
             "content": {
               "application/json": {
                 "schema": {
@@ -452,7 +452,8 @@
                             "type": "string"
                           }
                         }
-                      }
+                      },
+                      "description": "Photo URLs that could not be used. Always present on create; empty when every photo worked."
                     },
                     "request_id": {
                       "type": "string"
@@ -463,7 +464,7 @@
             }
           },
           "400": {
-            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list",
+            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).",
             "content": {
               "application/json": {
                 "schema": {
@@ -692,7 +693,12 @@
                             "type": "string"
                           }
                         }
-                      }
+                      },
+                      "description": "Only when the edit sent photo_urls: the URLs that could not be used."
+                    },
+                    "already_ended": {
+                      "type": "boolean",
+                      "description": "Only when quantity_available: 0 was sent on its own (which ends the listing): true if it had already ended."
                     },
                     "request_id": {
                       "type": "string"
@@ -703,7 +709,7 @@
             }
           },
           "400": {
-            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list",
+            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).",
             "content": {
               "application/json": {
                 "schema": {
@@ -986,7 +992,7 @@
             }
           },
           "400": {
-            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list",
+            "description": "Codes: invalid_json, unknown_field, empty_update, conflicting_fields, use_end, invalid_limit, invalid_status, invalid_updated_since, invalid_cursor, invalid_idempotency_key, seller_cannot_list A body that is not valid JSON at all is refused before it reaches the API: HTTP 400 with a non-JSON body (no error object, no request id).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1486,6 +1492,7 @@
               },
               "errors": {
                 "type": "array",
+                "description": "validation_failed: every field that failed.",
                 "items": {
                   "type": "object",
                   "properties": {
@@ -1497,6 +1504,54 @@
                     }
                   }
                 }
+              },
+              "fields": {
+                "type": "array",
+                "description": "unknown_field: the field names that aren't accepted.",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "category": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "content_violation: which listing rule the text broke, when known."
+              },
+              "photo_errors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "index": {
+                      "type": "integer"
+                    },
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "photo_fetch_failed: why each photo URL could not be used."
+              },
+              "daily_limit": {
+                "type": "integer",
+                "description": "daily_limit_reached: the seller's limit."
+              },
+              "resets_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "daily_limit_reached: when the seller can try again."
+              },
+              "retry_after": {
+                "type": "integer",
+                "description": "rate_limited, busy: seconds to wait (also in the Retry-After header)."
               }
             }
           },

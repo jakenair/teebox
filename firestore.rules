@@ -327,7 +327,7 @@ service cloud.firestore {
               // r422: the post-create photo attach on a listing saved before
               // payouts. Status and reason stay put; publishing is server-only.
               || (prev.get('status', 'active') == 'hidden'
-                  && prev.get('hiddenReason', '') == 'awaiting_payouts'
+                  && (prev.get('hiddenReason', '') == 'awaiting_payouts' || prev.get('hiddenReason', '') == 'test_account')
                   && next.get('status', 'active') == 'hidden'
                   && next.diff(prev).affectedKeys().hasOnly(['photos','updatedAt'])))
         && next.sellerId == prev.sellerId

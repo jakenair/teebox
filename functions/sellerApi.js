@@ -98,6 +98,13 @@ const environments = {
   },
 };
 
+// BROKEN JSON (2026-12-05): Cloud Functions' server (functions-framework)
+// parses application/json before this handler runs and, on a truncated body or
+// a literal null, answers HTML "Bad Request" itself; this code never sees the
+// request. lib/sellerApiCore parses a raw body into the documented
+// invalid_json, but that only takes effect where the API is served with the
+// body unparsed (a server of its own); nothing in a function can change it.
+//
 // The platform parses the body (up to 32 MB) before this code runs, and the
 // worst JSON body measured takes about 1.3 GB. Memory and concurrency are set
 // so an instance survives two of those at once; maxInstances caps the cost.
@@ -149,7 +156,8 @@ const CALLABLE = {region: REGION, memory: "256MiB", timeoutSeconds: 30};
 
 // A QA account (lib/testAccounts.js) also sees and may connect test-only
 // partners, so Connected tools can be checked on live without a QA tool
-// showing to real sellers (2026-12-03).
+// showing to real sellers (2026-12-03). So do the sellers on that partner's
+// own allowlist (testOnlyUids, set on /admin/api/ approval, 2026-12-05).
 async function isTester(req) {
   const ta = require("./lib/testAccounts");
   const uid = req.auth.uid;
@@ -158,10 +166,10 @@ async function isTester(req) {
 }
 
 exports.listApiPartners = onCall(CALLABLE, async (req) => {
-  signedIn(req);
+  const uid = signedIn(req);
   const {CONSENT} = require("./lib/sellerApiConsent");
   try {
-    return {open: config.liveEnabled(), partners: await keys.listPartners({db: admin.firestore()}, {tester: await isTester(req)}),
+    return {open: config.liveEnabled(), partners: await keys.listPartners({db: admin.firestore()}, {tester: await isTester(req), uid}),
       consent: {version: CONSENT.version, allows: CONSENT.allows, never: CONSENT.never}};
   } catch (e) { throw toHttps(e); }
 });

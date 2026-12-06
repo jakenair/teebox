@@ -11,6 +11,7 @@ const FN = path.join(__dirname, "..", "..");
 const FILES = [
   "bulkListings.js",
   "lib/bulkUploadCore.js",
+  "lib/bulkLiveSummary.js",
   "lib/listingCreate.js",
   "lib/listingSchema.js",
   "lib/photoFetch.js",

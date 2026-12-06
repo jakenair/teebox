@@ -6,12 +6,14 @@
 //   finishBulkListings   (callable) attach browser-uploaded photo files
 //   reviewBulkUpload     (callable, admin) approve / decline a held upload
 //   bulkPhotoSweep       (every 30 min) take down rows whose photos never came
+//   onBulkUploadLive     (bulkUploads update) ONE "N listings are live" email per upload
 //
 // NO payments, payouts, refunds, transfers or Stripe anywhere in here
 // (founder hard rule; test/unit/noMoneyIntegrations.test.js enforces it).
 
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
+const {onDocumentUpdated} = require("firebase-functions/v2/firestore");
 const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
 const core = require("./lib/bulkUploadCore");
@@ -116,6 +118,47 @@ exports.reviewBulkUpload = onCall(
         logger.warn("reviewBulkUpload: seller email failed", {uploadId, error: String(e && e.message || e)});
       }
       return {ok: true, status};
+    },
+);
+
+// ONE "N listings are live" email per upload (2026-12-05), sent when every row
+// has an outcome. onListingLive sends nothing for these listings (source csv).
+// Logic in lib/bulkLiveSummary.js.
+function loadBulkLiveTemplate() {
+  try { return require("./emails-build/transactional/BulkListingsLive"); } catch (_e) { return null; }
+}
+
+async function sendBulkLiveEmail({to, uid, count, uploadId}) {
+  const {sendEmail} = require("./lib/email");
+  const {summaryKey} = require("./lib/bulkLiveSummary");
+  const ctx = {user: {uid}, count, appUrl: "https://teeboxmarket.com",
+    shopUrl: `https://teeboxmarket.com/seller/${encodeURIComponent(uid)}`};
+  const Tpl = loadBulkLiveTemplate();
+  const subject = Tpl ? Tpl.subject(ctx) : `${count} listings are live on TeeBox`;
+  return sendEmail({to, uid, category: "transactional", template: "BulkListingsLive", subject,
+    ...(Tpl ? {react: Tpl(ctx)} : {html: `<p>${count} listings from your upload are now live on TeeBox.</p>` +
+      `<p><a href="${ctx.shopUrl}">View your shop</a></p>`}),
+    idempotencyKey: summaryKey(uploadId)});
+}
+
+exports.onBulkUploadLive = onDocumentUpdated(
+    {document: "bulkUploads/{uploadId}", region: REGION, memory: "256MiB", timeoutSeconds: 120,
+      secrets: [RESEND_API_KEY]},
+    async (event) => {
+      const S = require("./lib/bulkLiveSummary");
+      const after = event.data && event.data.after && event.data.after.data();
+      if (!S.shouldSummarize(after)) return;
+      await new Promise((r) => setTimeout(r, S.SETTLE_MS));
+      const {resolveUserEmail} = require("./lib/emailRecipient");
+      const r = await S.summarizeUpload({
+        db: admin.firestore(), FieldValue: admin.firestore.FieldValue,
+        buyable: require("./lib/buyable"),
+        resolveEmail: async (uid, docEmail) =>
+          (await resolveUserEmail(uid, docEmail, (x) => admin.auth().getUser(x))).email,
+        send: sendBulkLiveEmail,
+      }, event.params.uploadId);
+      logger.info("onBulkUploadLive", {uploadId: event.params.uploadId, ...r});
+      return r;
     },
 );
 

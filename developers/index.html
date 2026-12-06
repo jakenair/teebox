@@ -39,10 +39,10 @@
 <h1>TeeBox Seller API</h1>
 <p>Build a listing tool that posts, updates and ends golf listings on TeeBox for the sellers who connect it. JSON over HTTPS.</p>
 
-<div class="note" id="status"><p><strong>Live access by approval — <a href="#apply">apply below</a>.</strong> The sandbox is open. We issue test keys by hand when you apply. New to TeeBox? Start with the <a href="/developers/partners/">Partner Kit</a>. Use of the API is covered by the <a href="/developers/terms/">Seller API Terms</a>.</p></div>
+<div class="note" id="status"><p><strong>Live access by approval — <a href="#apply">apply below</a>.</strong> Sandbox keys are issued manually by TeeBox. New to TeeBox? Start with the <a href="/developers/partners/">Partner Kit</a>. Use of the API is covered by the <a href="/developers/terms/">Seller API Terms</a>.</p></div>
 <!-- gen:urls -->
 <div class="scroll"><table><thead><tr><th>Environment</th><th>Base URL</th><th>Keys</th><th>Status</th></tr></thead><tbody>
-<tr><td>Sandbox</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_test_...</code> <code>sk_conn_test_...</code></td><td>Open, keys on request</td></tr>
+<tr><td>Sandbox</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_test_...</code> <code>sk_conn_test_...</code></td><td>Keys issued manually by TeeBox</td></tr>
 <tr><td>Live</td><td><code>https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1</code></td><td><code>pk_live_...</code> <code>sk_conn_live_...</code></td><td>By approval</td></tr>
 </tbody></table></div>
 <!-- /gen:urls -->
@@ -58,7 +58,7 @@
 <h2 id="quickstart">Quickstart</h2>
 <ol>
   <li>TeeBox approves your tool and issues a partner key.</li>
-  <li>You get a connection key for a seller. In the sandbox, TeeBox sends you one for a fake seller. On live, the seller opens Profile, Connected tools in TeeBox, picks your tool, and pastes the key into it.</li>
+  <li>You get a connection key for a seller. In the sandbox, TeeBox issues one manually for a fake seller. On live, the seller opens Profile, Connected tools in TeeBox, picks your tool, and pastes the key into it.</li>
   <li>Check the connection, then create a listing.</li>
 </ol>
 <div class="ex"><pre><code>export TEEBOX=https://us-central1-teebox-market.cloudfunctions.net/sellerApi/v1
@@ -95,7 +95,7 @@ curl "$TEEBOX/me" \
 <div class="rule"><p><strong>Sellers confirm for themselves.</strong> A seller must confirm they are 18 or older and agree to the Seller Terms once, in TeeBox. Your tool can't do it for them. Until they do, creating a listing returns <code>seller_consent_required</code>.</p></div>
 
 <h2 id="endpoints">Endpoints</h2>
-<p>Every response is JSON with a <code>request_id</code>, also sent as <code>X-Request-Id</code>. The examples use the variables from the quickstart.</p>
+<p>Every response is JSON with a <code>request_id</code>, also sent as <code>X-Request-Id</code>, with one exception: a body that is not valid JSON at all gets HTTP 400 with a non-JSON body. The examples use the variables from the quickstart.</p>
 
 <h3 id="ep-me"><span class="verb">GET</span> <code>/v1/me</code></h3>
 <p>Which environment, partner and seller this connection belongs to. Check <code>seller.can_list</code> before you post; when it is false, show <code>cannot_list_reason.message</code> to the seller. <code>listings_created_today</code> counts the current 24-hour window.</p>
@@ -244,10 +244,10 @@ curl "$TEEBOX/me" \
   },
   "request_id": "req_4f9c"
 }</code></pre></div>
-<p>Act on <code>code</code>. Show <code>message</code> to the seller; it is written for them.</p>
+<p>Act on <code>code</code>. Show <code>message</code> to the seller; it is written for them. Malformed JSON (a truncated body, for example) is the one error without this shape: it returns HTTP 400 with a non-JSON body, so treat any non-JSON 400 as <code>invalid_json</code>.</p>
 <!-- gen:errors -->
 <div class="scroll"><table><thead><tr><th>HTTP</th><th>Code</th><th>What to do</th></tr></thead><tbody>
-<tr><td>400</td><td><code>invalid_json</code></td><td>Send a JSON object with Content-Type: application/json.</td></tr>
+<tr><td>400</td><td><code>invalid_json</code></td><td>Send a JSON object with Content-Type: application/json. A body that is not valid JSON at all (truncated, or a bare null) is refused before it reaches the API: HTTP 400 with a non-JSON body, no error code and no request id.</td></tr>
 <tr><td>400</td><td><code>unknown_field</code></td><td>Remove the fields named in error.fields.</td></tr>
 <tr><td>400</td><td><code>empty_update</code></td><td>Send at least one field to change.</td></tr>
 <tr><td>400</td><td><code>conflicting_fields</code></td><td>Send quantity or quantity_available, not both.</td></tr>
@@ -261,8 +261,8 @@ curl "$TEEBOX/me" \
 <tr><td>401</td><td><code>missing_partner_key</code></td><td>Send X-TeeBox-Partner-Key.</td></tr>
 <tr><td>401</td><td><code>missing_connection_key</code></td><td>Send Authorization: Bearer with the seller's connection key.</td></tr>
 <tr><td>401</td><td><code>invalid_partner_key</code></td><td>Check the key, or whether it was replaced.</td></tr>
-<tr><td>401</td><td><code>invalid_connection_key</code></td><td>The key is wrong, or the seller disconnected or reconnected. Ask them for a new one.</td></tr>
-<tr><td>401</td><td><code>connection_revoked</code></td><td>The seller disconnected your tool. Ask them to connect again.</td></tr>
+<tr><td>401</td><td><code>invalid_connection_key</code></td><td>The key is wrong or was never issued. Check it, or ask the seller for their key.</td></tr>
+<tr><td>401</td><td><code>connection_revoked</code></td><td>The seller disconnected your tool, or connected it again (which replaces the old key). Ask them for the current key.</td></tr>
 <tr><td>401</td><td><code>wrong_environment</code></td><td>Use a test partner key with a test connection key, or live with live.</td></tr>
 <tr><td>401</td><td><code>seller_not_found</code></td><td>The seller's account is gone. Stop syncing it.</td></tr>
 <tr><td>403</td><td><code>partner_disabled</code></td><td>Your access is paused. Contact TeeBox.</td></tr>
@@ -298,7 +298,7 @@ curl "$TEEBOX/me" \
 <p>There are no endpoints for payments, payouts, refunds, transfers, orders, buyers or messages, and none are planned for version 1. Sellers handle sales in TeeBox.</p>
 
 <h2 id="apply">Apply for API access</h2>
-<p>Tell us about your tool. We read every application and reply by email, usually within two business days. Approved tools get sandbox keys first, then a live partner key.</p>
+<p>Tell us about your tool. We read every application and reply by email, usually within two business days. Sandbox keys are issued manually by TeeBox. Live partner keys go only to tools TeeBox approves.</p>
 <form class="form" id="apply-form" novalidate>
   <div><label for="ap-tool">Tool name</label><input type="text" id="ap-tool" name="tool" maxlength="80" autocomplete="off" required><div class="err" id="er-tool"></div></div>
   <div><label for="ap-company">Company <span class="hint">(legal name)</span></label><input type="text" id="ap-company" name="company" maxlength="120" autocomplete="organization" required><div class="err" id="er-company"></div></div>

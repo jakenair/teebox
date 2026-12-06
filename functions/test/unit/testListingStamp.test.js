@@ -69,7 +69,9 @@ test("create trigger: a real seller's listing is never stamped; a stamped one is
   assert.equal(await ta.stampIfTestListing(ctx, db.store.get("listings/L_real"), "L_real"), false);
   assert.equal(db.store.get("listings/L_real").isTestListing, undefined);
   assert.equal(webHides({id: "L_real", ...db.store.get("listings/L_real")}), false);
-  assert.equal(await ta.stampIfTestListing(ctx, {sellerId: "flaggedSeller", isTestListing: true}, "L_flagged"), false);
+  // 2026-12-05: stamped AND hidden is left alone; stamped but still active is hidden.
+  assert.equal(await ta.stampIfTestListing(ctx, {sellerId: "flaggedSeller", isTestListing: true,
+    status: "hidden", hiddenReason: "test_account"}, "L_flagged"), false);
 });
 
 test("backfill: report-only writes nothing; --apply stamps exactly the test accounts' listings", async () => {

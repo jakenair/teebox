@@ -1,5 +1,5 @@
 [
-  {"status": 400, "code": "invalid_json", "fix": "Send a JSON object with Content-Type: application/json."},
+  {"status": 400, "code": "invalid_json", "fix": "Send a JSON object with Content-Type: application/json. A body that is not valid JSON at all (truncated, or a bare null) is refused before it reaches the API: HTTP 400 with a non-JSON body, no error code and no request id."},
   {"status": 400, "code": "unknown_field", "fix": "Remove the fields named in error.fields."},
   {"status": 400, "code": "empty_update", "fix": "Send at least one field to change."},
   {"status": 400, "code": "conflicting_fields", "fix": "Send quantity or quantity_available, not both."},
@@ -13,8 +13,8 @@
   {"status": 401, "code": "missing_partner_key", "fix": "Send X-TeeBox-Partner-Key."},
   {"status": 401, "code": "missing_connection_key", "fix": "Send Authorization: Bearer with the seller's connection key."},
   {"status": 401, "code": "invalid_partner_key", "fix": "Check the key, or whether it was replaced."},
-  {"status": 401, "code": "invalid_connection_key", "fix": "The key is wrong, or the seller disconnected or reconnected. Ask them for a new one."},
-  {"status": 401, "code": "connection_revoked", "fix": "The seller disconnected your tool. Ask them to connect again."},
+  {"status": 401, "code": "invalid_connection_key", "fix": "The key is wrong or was never issued. Check it, or ask the seller for their key."},
+  {"status": 401, "code": "connection_revoked", "fix": "The seller disconnected your tool, or connected it again (which replaces the old key). Ask them for the current key."},
   {"status": 401, "code": "wrong_environment", "fix": "Use a test partner key with a test connection key, or live with live."},
   {"status": 401, "code": "seller_not_found", "fix": "The seller's account is gone. Stop syncing it."},
   {"status": 403, "code": "partner_disabled", "fix": "Your access is paused. Contact TeeBox."},

@@ -106,7 +106,7 @@ async function processBatch(deps, req) {
   if (!rows.length) throw new BulkError("invalid-argument", "No rows sent.");
   if (rows.length > MAX_BATCH) throw new BulkError("invalid-argument", `Send at most ${MAX_BATCH} rows at a time.`);
 
-  const {cap, paymentReady} = await lc.assertSellerCanList({db, auth, uid});
+  const {cap, paymentReady, testAccount} = await lc.assertSellerCanList({db, auth, uid});
 
   // Check-only pass for the preview table: the exact server validation, with
   // nothing created, no quota used and no moderation scan.
@@ -132,7 +132,7 @@ async function processBatch(deps, req) {
       results.push({rowNumber: row.rowNumber, status: "failed", errors: [{field: "row", message: "Bad row number."}]});
       continue;
     }
-    results.push(await processRow(deps, {uid, cap, paymentReady, uploadId: req.uploadId, rowNumber, row}));
+    results.push(await processRow(deps, {uid, cap, paymentReady, testAccount, uploadId: req.uploadId, rowNumber, row}));
   }
 
   // Counters for the upload (best-effort summary; per-row docs are the truth).
@@ -148,7 +148,7 @@ async function processBatch(deps, req) {
   return {uploadId: req.uploadId, status: up.status, results};
 }
 
-async function processRow(deps, {uid, cap, paymentReady, uploadId, rowNumber, row}) {
+async function processRow(deps, {uid, cap, paymentReady, testAccount, uploadId, rowNumber, row}) {
   const {db, FieldValue, Timestamp} = deps;
   const rowRef = db.doc(`bulkUploads/${uploadId}/rows/r${rowNumber}`);
   const prev = await rowRef.get();
@@ -195,7 +195,7 @@ async function processRow(deps, {uid, cap, paymentReady, uploadId, rowNumber, ro
 
   let listingId;
   try {
-    listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid, value: v.value, source: "csv", paymentReady, nowMs: deps.nowMs});
+    listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid, value: v.value, source: "csv", paymentReady, testAccount, nowMs: deps.nowMs});
   } catch (e) {
     await lc.releaseBulkQuota({db, uid, n: 1});
     const err = {field: "row", message: String(e && e.message || e)};

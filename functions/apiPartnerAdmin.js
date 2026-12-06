@@ -4,7 +4,8 @@
 //
 //   applyForApiAccess        (callable, no sign-in) the form on /developers
 //   apiAdminList             (admin) applications, seller tool requests, partners
-//   apiAdminApprove          (admin, fresh sign-in) approve -> live partner key, returned ONCE
+//   apiAdminApprove          (admin, fresh sign-in) approve -> live partner key, returned ONCE;
+//                            optional test-only: visible only to QA accounts + listed seller uids
 //   apiAdminDecline          (admin) decline an application
 //   apiAdminPartnerStatus    (admin, fresh sign-in) pause or resume a partner (the kill switch)
 //
@@ -69,9 +70,12 @@ exports.apiAdminApprove = onCall(CALLABLE, async (req) => {
   if (!config.liveEnabled()) throw new HttpsError("failed-precondition", "Live access is switched off.");
   const d = req.data || {};
   try {
-    const r = await apps.approveApplication({...deps(), cfg: config.resolve("live")},
-        {applicationId: String(d.applicationId || ""), partnerId: String(d.partnerId || ""), adminUid: req.auth.uid});
-    logger.info("apiAdminApprove", {applicationId: r.applicationId, partnerId: r.partnerId, by: req.auth.uid});
+    const r = await apps.approveApplication({...deps(), cfg: config.resolve("live"), auth: admin.auth()},
+        {applicationId: String(d.applicationId || ""), partnerId: String(d.partnerId || ""), adminUid: req.auth.uid,
+          // Test-only (2026-12-05): only QA accounts and these seller uids see the tool.
+          testOnly: d.testOnly === true, testOnlyUids: d.testOnlyUids});
+    logger.info("apiAdminApprove", {applicationId: r.applicationId, partnerId: r.partnerId, by: req.auth.uid,
+      testOnly: r.testOnly, testOnlyUids: r.testOnlyUids.length});
     return r; // the key is returned this once and never stored
   } catch (e) { throw toHttps(e); }
 });
