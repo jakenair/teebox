@@ -6396,7 +6396,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r458</span></div>
+        <span class="auth-build" aria-hidden="true">r459</span></div>
     </div>
   </div>
 </div>
@@ -8314,8 +8314,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r458"></script>
-      <script async src="/js/feed-rank.js?v=r458"></script>
+      <script async src="/js/feed-rank-config.js?v=r459"></script>
+      <script async src="/js/feed-rank.js?v=r459"></script>
       <script>
       (function bootPaintFeed() {
         try {
@@ -10461,16 +10461,16 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r458"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r458"></script>
-<script defer src="/js/checkout-guest.js?v=r458"></script>
-<script defer src="/js/pull-refresh.js?v=r458"></script>
+<script defer src="/js/ship-info.js?v=r459"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r459"></script>
+<script defer src="/js/checkout-guest.js?v=r459"></script>
+<script defer src="/js/pull-refresh.js?v=r459"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r458" data-bingo="/js/bingo.js?v=r458" data-s9="/js/sunday-nine.js?v=r458"></script>
-<script type="module" src="/js/app-auth.js?v=r458"></script>
-<script type="module" src="/js/featured-shops.js?v=r458"></script>
+<script defer src="/js/deeplinks.js?v=r459" data-bingo="/js/bingo.js?v=r459" data-s9="/js/sunday-nine.js?v=r459"></script>
+<script type="module" src="/js/app-auth.js?v=r459"></script>
+<script type="module" src="/js/featured-shops.js?v=r459"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
