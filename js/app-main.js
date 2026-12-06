@@ -1456,10 +1456,18 @@ window.__fetchListingForDetail = async function(id) {
     return { id: snap.id, name: d.title, ...d };
   } catch (_e) { return null; }
 };
-async function openDetailModal(id) {
+async function openDetailModal(id, opts) {
+  // 2026-12-05 (Buy Now plan B): opts.refresh re-renders a sheet that is
+  // already open (the live listing replaced the page-head copy). It skips the
+  // view counters and analytics, which already fired on the first open.
+  const __refresh = !!(opts && opts.refresh);
   let p = window.PRODUCTS.find(x=>String(x.id)===String(id));
   if (!p) {
-    p = await window.__fetchListingForDetail(id);
+    // Plan B: a ?listing= link whose page already fetched this listing (index.html
+    // fast path) opens from that copy instead of waiting for the catalog. Only
+    // before the catalog arrives; index.html swaps in the live doc when it does.
+    p = (window.__tbTakePrefetchedListing && window.__tbTakePrefetchedListing(id)) ||
+      await window.__fetchListingForDetail(id);
     if (!p) {
       if (window.showToast) window.showToast('This listing is no longer available.');
       return;
@@ -1484,6 +1492,7 @@ async function openDetailModal(id) {
     } catch (_e) { /* checkout loads it itself */ }
   }, 0);
   injectListingJsonLd(p);
+  if (!__refresh) {
   // Meta Pixel: product view (guarded — fbq is web-only; no PII).
   // eventID so the CAPI copy (guests included) dedupes against the pixel hit.
   window.fbTrack && window.fbTrack('ViewContent', { content_ids: [String(p.id)], content_type: 'product', value: Number(p.ask || 0), currency: 'USD' },
@@ -1528,6 +1537,7 @@ async function openDetailModal(id) {
   } catch (_e) { /* never block modal open on analytics */ }
   // For You: this device remembers what kinds of gear the buyer opens.
   try { window.TBFeedRank && window.TBFeedRank.logSignal('view', p); } catch (_e) {}
+  } // end if (!__refresh)
   document.getElementById('detailBrand').textContent = p.brand;
   document.getElementById('detailName').textContent = p.name;
   // Detail condition badge — color-code via conditionBadgeMeta to match
@@ -1790,9 +1800,8 @@ async function openDetailModal(id) {
     });
   }
 
-  // Bid display removed — Buy-Now-only. Offer/bid negotiation purged in r116
-  // (entry points + wiring removed; orphaned handlers/modals left inert,
-  // filed for post-launch tidy-up).
+  // Bids were removed in r116. Offers are live since r215 (Make Offer on the
+  // listing, accept/counter/decline in My Shop).
   // Sale-history sparkline
   loadSparkline(p);
   // Seller reviews — collapsed preview right inside the listing detail.
@@ -1803,7 +1812,9 @@ async function openDetailModal(id) {
     .map(window.safeImgUrl)
     .filter(Boolean);
   const galleryEl = document.getElementById('detailGallery');
-  galleryEl.textContent = '';
+  // 2026-12-05: buildIgSwiper clears the gallery itself and keeps a first photo
+  // that is already on screen (fast path), so only the no-photo branch clears here.
+  if (photos.length === 0) galleryEl.textContent = '';
   // r283: the double-tap handler inside buildIgSwiper reads the listing id
   // off the container, and the like row needs its pre-toggle baseline.
   galleryEl.dataset.listingId = String(p.id);
@@ -2096,6 +2107,15 @@ function tbSmallPhoto(d, idx, size) {
 // `small` (optional): { slides: [...], thumbs: [...] }, a smaller copy per
 // photo index ('' = use the original). The lightbox always opens `urls`.
 window.buildIgSwiper = function(container, urls, alt, firstSmall, small) {
+  // 2026-12-05 (listing photo reuse): if the sheet already shows the same first
+  // photo (the index.html fast path on a ?listing= link, or a re-render), keep
+  // that <img> instead of throwing it away and downloading/painting it again.
+  let keepFirst = null;
+  try {
+    const old = container.querySelector('.ig-slide[data-idx="0"] img');
+    const want = urls && urls.length ? ((firstSmall && firstSmall !== urls[0]) ? firstSmall : urls[0]) : '';
+    if (old && want && old.src === new URL(want, location.href).href && !(old.complete && old.naturalWidth === 0)) keepFirst = old;
+  } catch (_e) { keepFirst = null; }
   container.textContent = '';
   if (!urls || !urls.length) return;
   const single = urls.length < 2;
@@ -2124,11 +2144,16 @@ window.buildIgSwiper = function(container, urls, alt, firstSmall, small) {
     const slide = document.createElement('div');
     slide.className = 'ig-slide';
     slide.setAttribute('data-idx', String(i));
-    const img = document.createElement('img');
+    const reuse = i === 0 && keepFirst;
+    const img = reuse || document.createElement('img');
+    // The first photo is the page's main image: high priority, always.
+    if (i === 0) img.setAttribute('fetchpriority', 'high');
     // Perf E: photos 2 onward load their 1200px copy; same fallback to the
     // original as the first photo if the copy fails.
     const slideSmall = i === 0 ? firstSmall : (small && small.slides && small.slides[i]);
-    if (slideSmall && slideSmall !== url) {
+    if (reuse) {
+      if (slideSmall && slideSmall !== url) img.addEventListener('error', () => { img.src = url; }, { once: true });
+    } else if (slideSmall && slideSmall !== url) {
       img.addEventListener('error', () => { img.src = url; }, { once: true });
       img.src = slideSmall;
     } else img.src = url;
@@ -9969,6 +9994,17 @@ if (__launch || __action || __brandQ || __listingQ || __orderQ || __sellerQ || _
       if (window.__listingsLoaded) openIt();
       else {
         window.addEventListener('teebox-listings-loaded', openIt, { once: true });
+        // 2026-12-05 (Buy Now plan B): or as soon as the page-head fetch of
+        // this listing lands, whichever is first (index.html fast path).
+        // After DOMContentLoaded, so app-auth.js (a module: Firebase init) has
+        // run and the sheet's seller / payout-ready reads can start.
+        if (window.__tbFL && window.__tbFL.docPromise) {
+          const __domReady = document.readyState === 'loading'
+            ? new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true })) : Promise.resolve();
+          Promise.all([window.__tbFL.docPromise, __domReady]).then(([d]) => {
+            if (d && String(d.id) === String(__listingQ)) openIt();
+          });
+        }
         setTimeout(openIt, 8000);
       }
     } else if (__brandQ) {
@@ -11259,11 +11295,23 @@ function renderProfileView(profile, listings, reviews, recentSold) {
     pinnedListing = active.find(l =>
       l.id === profile.pinnedListingId && !isListingExpired(l)) || null;
   }
+  // 2026-12-05 (seller page speed): thumbnails use the feed's smaller photo
+  // copies (w400/w800, browser picks by width) instead of each listing's
+  // full-size original; the first four grid photos load right away at high
+  // priority, the rest lazily. variantImgUrl falls back to the original when a
+  // listing has no smaller copies.
+  const profThumbAttrs = (l, eager) => {
+    const v = (l.photoVariants && l.photoVariants['0']) || null;
+    const w4 = v && window.safeImgUrl(v.w400), w8 = v && window.safeImgUrl(v.w800);
+    const src = w4 || (window.variantImgUrl ? window.variantImgUrl(l, 0, 'w400') : '') || window.safeImgUrl(l.photos && l.photos[0]);
+    const srcset = (w4 && w8) ? ` srcset="${window.safeAttr(w4)} 400w, ${window.safeAttr(w8)} 800w" sizes="(max-width: 600px) 46vw, 220px"` : '';
+    return `src="${window.safeAttr(src)}"${srcset} loading="${eager ? 'eager' : 'lazy'}"${eager ? ' fetchpriority="high"' : ''}`;
+  };
   if (pinnedListing) {
     const pid = window.safeId(pinnedListing.id);
     const purl = window.safeImgUrl(pinnedListing.photos && pinnedListing.photos[0]);
     const pimg = purl
-      ? `<img src="${window.safeAttr(purl)}" alt="${window.safeAttr(pinnedListing.title || '')}" loading="lazy" decoding="async" />`
+      ? `<img ${profThumbAttrs(pinnedListing, false)} alt="${window.safeAttr(pinnedListing.title || '')}" decoding="async" />`
       : `<div class="placeholder-art" style="width:100%;height:100%">${window.CATEGORY_ICON(pinnedListing.cat)}</div>`;
     featuredHtml = `
       <div class="profile-section">
@@ -11283,11 +11331,11 @@ function renderProfileView(profile, listings, reviews, recentSold) {
   // Active listings grid — pinned card gets a small indicator + isMe gets
   // pin/unpin buttons inline.
   const listingsHtml = active.length
-    ? active.map(l => {
+    ? active.map((l, li) => {
         const id = window.safeId(l.id);
         const url = window.safeImgUrl(l.photos && l.photos[0]);
         const img = url
-          ? `<img src="${window.safeAttr(url)}" alt="${window.safeAttr(l.title||'')}" loading="lazy" decoding="async" />`
+          ? `<img ${profThumbAttrs(l, li < 4)} alt="${window.safeAttr(l.title||'')}" decoding="async" />`
           : `<div class="placeholder-art" style="width:100%;height:100%">${window.CATEGORY_ICON(l.cat)}</div>`;
         const isPinned = profile.pinnedListingId === l.id;
         const expired = isListingExpired(l);
@@ -11341,7 +11389,9 @@ function renderProfileView(profile, listings, reviews, recentSold) {
       const title = listing.title || o.listingTitle || 'Sold item';
       const url = window.safeImgUrl((listing.photos && listing.photos[0]) || o.listingPhotoUrl);
       const thumb = url
-        ? `<img src="${window.safeAttr(url)}" alt="" loading="lazy" decoding="async" />`
+        ? ((listing.photos && listing.photos[0])
+          ? `<img ${profThumbAttrs(listing, false)} alt="" decoding="async" />`
+          : `<img src="${window.safeAttr(url)}" alt="" loading="lazy" decoding="async" />`)
         : `<div class="placeholder-art" style="width:100%;height:100%">${window.CATEGORY_ICON(listing.cat)}</div>`;
       const dlv = o.deliveredAt && o.deliveredAt.toDate ? o.deliveredAt.toDate() : null;
       const when = dlv ? 'Sold ' + relativeTimeFromDate(dlv) : 'Sold';
@@ -11516,7 +11566,10 @@ function renderProfileView(profile, listings, reviews, recentSold) {
 
     ${bagHtml}
 
-    <div class="profile-section">
+    <!-- 2026-12-05 (CLS): on someone else's profile this starts hidden and
+         renderPassportInto shows it only when the passport has courses, so an
+         empty passport no longer appears and then collapses above Listings. -->
+    <div class="profile-section"${isMe ? '' : ' hidden'}>
       <div class="passport-head">
         <h4 style="margin-bottom:0">Courses Played</h4>
         <span class="passport-count" id="passportCount"></span>
@@ -15934,6 +15987,16 @@ A['detail-buy-now']          = async () => {
       goes_to: _bb && _bb.dataset.notifySetup === '1' ? 'notify' : (window.CURRENT_USER ? 'checkout' : (_ok ? 'guest_checkout' : 'sign_in')) });
   }
   if (_bb && _bb.dataset.notifySetup === '1') { A['notify-seller-setup'](); return; }
+  // 2026-12-05 (Buy Now plan B): the sheet can now open before sign-in state
+  // and the guest-checkout flag have loaded. Wait for both (at most 3 s) so a
+  // signed-in buyer isn't asked to sign in and a guest gets guest checkout.
+  if (!window.CURRENT_USER) {
+    const _wid = currentDetailId;
+    const _flags = typeof window.loadFeatureFlags === 'function' ? Promise.resolve(window.loadFeatureFlags()).catch(() => {}) : Promise.resolve();
+    const _auth = new Promise((r) => { const t0 = Date.now(); (function w() { if (window.__authResolved || Date.now() - t0 > 3000) r(); else setTimeout(w, 100); })(); });
+    await Promise.race([Promise.all([_flags, _auth]), new Promise((r) => setTimeout(r, 3000))]);
+    if (String(currentDetailId) !== String(_wid)) return;
+  }
   // 2026-11-30: the cached profile says the seller is payment-ready. Re-read
   // profiles/{sellerId} from the server before checkout; if it now says not
   // ready, switch the Buy slot to the notify flow. A failed, slow (2.5 s) or
