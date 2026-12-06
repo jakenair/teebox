@@ -87,11 +87,25 @@ for FN in "$@"; do
   fi
 done
 
+# FIXED EGRESS IP (2026-12-05, founder-approved): the functions that call a
+# shop's Shopify Admin API must leave Google from ONE static IP, 136.65.88.108
+# (address teebox-shopify-egress), because Shopify rejects Admin API calls from
+# IPs outside the app's allowlist (403). They use Direct VPC egress on network
+# teebox-egress / subnet teebox-egress-uc1, all traffic, through Cloud NAT
+# teebox-egress-nat. The setting lives on the function (serviceConfig), so it
+# is passed again on every deploy of these functions. Add a function here only
+# if its code calls https://{shop}.myshopify.com/admin/... ; do NOT add the rest
+# of TeeBox (Stripe, Resend, Shippo stay on Google's shared egress).
+SHOPIFY_EGRESS_FNS=" shopifyAuth shopifyImportWorker shopifyReconcile shopifyOnListingSold shopifyEventWorker shopifyRevokeWorker "
+EGRESS_FLAGS=(--network=teebox-egress --subnet=teebox-egress-uc1 --direct-vpc-egress=all)
+
 for FN in "$@"; do
   REGION="$(awk -v f="$FN" '$1==f{print $2}' "$REGION_MAP")"
+  EXTRA=()
+  case "$SHOPIFY_EGRESS_FNS" in *" $FN "*) EXTRA=("${EGRESS_FLAGS[@]}"); echo "  (Shopify Admin API function: keeping the fixed egress IP)";; esac
   echo "→ deploying $FN @ ${SHA:0:7} to $REGION"
   gcloud functions deploy "$FN" --source=./functions --region="$REGION" \
-    --gen2 --project="$PROJECT" --quiet
+    --gen2 --project="$PROJECT" --quiet ${EXTRA[@]+"${EXTRA[@]}"}
   # stamp the manifest (node for safe JSON edit; region recorded so drift
   # checks and future readers can see where this actually landed)
   FN="$FN" REGION="$REGION" SHA="$SHA" MANIFEST="$MANIFEST" node -e "

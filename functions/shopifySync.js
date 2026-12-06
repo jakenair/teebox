@@ -33,6 +33,13 @@ const {ShopifyError} = require("./lib/shopify/oauth");
 const SHOPIFY_TOKEN_KEY = defineSecret("SHOPIFY_TOKEN_KEY");
 const RESEND_API_KEY = defineSecret("RESEND_API_KEY");
 const REGION = "us-central1";
+// Fixed egress IP (2026-12-05, founder-approved): functions that call a shop's
+// Admin API leave Google from one static IP (136.65.88.108, address
+// teebox-shopify-egress) via Direct VPC egress + Cloud NAT, so the app's
+// Shopify IP allowlist can name it. Only those functions get this; the rest of
+// TeeBox stays on Google's shared egress. scripts/deploy-fn.sh passes the same
+// settings to gcloud for these functions.
+const SHOPIFY_EGRESS = {networkInterface: {network: "teebox-egress", subnetwork: "teebox-egress-uc1"}, vpcEgress: "ALL_TRAFFIC"};
 
 // Per-app client secrets from Secret Manager (REST, through the function's own
 // service account). Only shopify-app-* names are ever read.
@@ -76,7 +83,7 @@ function send(res, out) {
 
 // The query is passed RAW: the OAuth hmac is checked against Shopify's own pairs.
 exports.shopifyAuth = onRequest(
-    {secrets: [SHOPIFY_TOKEN_KEY], region: REGION, memory: "256MiB", timeoutSeconds: 30, maxInstances: 5, cors: false},
+    {secrets: [SHOPIFY_TOKEN_KEY], region: REGION, memory: "256MiB", timeoutSeconds: 30, maxInstances: 5, cors: false, ...SHOPIFY_EGRESS},
     async (req, res) => {
       const url = String(req.originalUrl || req.url || "");
       const i = url.indexOf("?");
@@ -242,7 +249,7 @@ exports.shopifyStartImport = onCall({...CALLABLE, secrets: [SHOPIFY_TOKEN_KEY]},
   } catch (e) { throw toHttps(e); }
 });
 
-exports.shopifyImportWorker = onDocumentWritten({...WORKER, document: "shopifyImports/{importId}"}, async (event) => {
+exports.shopifyImportWorker = onDocumentWritten({...WORKER, ...SHOPIFY_EGRESS, document: "shopifyImports/{importId}"}, async (event) => {
   const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
   const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
   if (!after || after.status !== "running" || (before && before.step === after.step)) return;
@@ -256,7 +263,7 @@ exports.shopifyPublishWorker = onDocumentUpdated({...WORKER, document: "shopifyI
   logger.info("shopifyPublishWorker", {itemId: event.params.itemId, state: r.state, error: r.error || null});
 });
 
-exports.shopifyEventWorker = onDocumentWritten({...WORKER, document: "shopifyEvents/{webhookId}"}, async (event) => {
+exports.shopifyEventWorker = onDocumentWritten({...WORKER, ...SHOPIFY_EGRESS, document: "shopifyEvents/{webhookId}"}, async (event) => {
   const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
   const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
   if (!after || after.status !== "queued" || (before && before.status === "queued")) return;
@@ -270,7 +277,7 @@ exports.shopifyEventWorker = onDocumentWritten({...WORKER, document: "shopifyEve
   }
 });
 
-exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minutes", memory: "512MiB", timeoutSeconds: 540,
+exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minutes", memory: "512MiB", timeoutSeconds: 540, ...SHOPIFY_EGRESS,
   secrets: [SHOPIFY_TOKEN_KEY, RESEND_API_KEY, require("./opsAlert").OPS_ALERT_WEBHOOK]}, async () => {
   const d = workerDeps("reconcile");
   // Leave time for the revoke and alert sweeps below (timeout 540 s). Items not
@@ -346,7 +353,7 @@ exports.shopifyDoubleSaleAlert = onDocumentCreated({region: REGION, memory: "256
   logger.info("shopifyDoubleSaleAlert", {incidentId: event.params.incidentId, outcome: r});
 });
 
-exports.shopifyRevokeWorker = onDocumentCreated({...WORKER, memory: "256MiB", timeoutSeconds: 120, maxInstances: 2,
+exports.shopifyRevokeWorker = onDocumentCreated({...WORKER, ...SHOPIFY_EGRESS, memory: "256MiB", timeoutSeconds: 120, maxInstances: 2,
   document: "shopifyRevocations/{shop}"}, async (event) => {
   const r = await accountDeletion.processRevocation(workerDeps("revoke-" + event.id), event.params.shop);
   logger.info("shopifyRevokeWorker", {shop: event.params.shop, outcome: r});
@@ -354,7 +361,7 @@ exports.shopifyRevokeWorker = onDocumentCreated({...WORKER, memory: "256MiB", ti
 
 // Fires on every listing write; does nothing unless quantitySold went up AND
 // the listing came from Shopify sync. Reads quantitySold only.
-exports.shopifyOnListingSold = onDocumentUpdated({...WORKER, memory: "256MiB", timeoutSeconds: 60, maxInstances: 10,
+exports.shopifyOnListingSold = onDocumentUpdated({...WORKER, ...SHOPIFY_EGRESS, memory: "256MiB", timeoutSeconds: 60, maxInstances: 10,
   document: "listings/{listingId}"}, async (event) => {
   // Runs on EVERY listing update in prod. First check, no reads: only listings
   // published by Shopify sync (source "shopify") whose sold count went up.
