@@ -6276,6 +6276,51 @@ window.tbEvent = function (name, surface) {
     <p class="welcome-fine">Golfer-to-golfer. Secured payments, flat 8.5% seller fee.</p>
   </div>
 </div>
+<script>
+  // r459: /?sell=1 for a signed-out visitor shows this screen right away instead
+  // of after Firebase Auth has loaded (+500 ms). Same state handleSellClick sets
+  // for a guest (js/app-auth.js). Only when this device has no saved session
+  // (tb_had_session, or the Firebase user that browserLocalPersistence keeps in
+  // localStorage), so a member never sees it; web only. The auth code still runs
+  // its normal guest path (finds it open), and hideWelcome('signed-in') closes it
+  // for a restored member. Once app-main.js has run, showWelcome() takes over in
+  // the same frame so the photo rows fill in.
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search);
+      if (q.get('sell') !== '1' || q.get('payouts') === 'setup') return;
+      if (location.pathname !== '/' && location.pathname !== '/index.html') return;
+      if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return;
+      try {
+        if (localStorage.getItem('tb_had_session') === '1') return;
+        for (var i = 0; i < localStorage.length; i++) if (String(localStorage.key(i)).indexOf('firebase:authUser:') === 0) return;
+      } catch (_e) { return; }
+      var el = document.getElementById('welcomeScreen'); if (!el) return;
+      window.__pendingAuthIntent = function () { return window.handleSellClick(); };
+      window.__pendingAuthReason = 'to start selling on TeeBox';
+      window.__welcomeFromSell = true;
+      var sk = el.querySelector('.welcome-skip');
+      if (sk) { if (!sk.dataset.label) sk.dataset.label = sk.textContent; sk.textContent = 'Not now'; }
+      el.classList.add('open'); el.setAttribute('aria-hidden', 'false'); document.body.classList.add('welcome-open');
+      // Closed by a guest before the auth code has picked up the ?sell=1 intent
+      // (Not now, Back, or on to the sign-in sheet): drop the intent so the guest
+      // path doesn't reopen this screen. A sign-in still replays it through
+      // __pendingAuthIntent, exactly as after a normal guest Sell tap.
+      if (window.MutationObserver) {
+        var mo = new MutationObserver(function () {
+          if (el.classList.contains('open')) return;
+          mo.disconnect();
+          if (!window.CURRENT_USER && window.__pendingDeepLink === 'sell') window.__pendingDeepLink = null;
+        });
+        mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+      }
+      document.addEventListener('DOMContentLoaded', function () {
+        if (!el.classList.contains('open') || typeof window.showWelcome !== 'function') return;
+        el.classList.remove('open'); window.showWelcome();
+      });
+    } catch (_e) {}
+  })();
+</script>
 <!-- AUTH -->
 <div id="authScreen">
   <div class="auth-box">
