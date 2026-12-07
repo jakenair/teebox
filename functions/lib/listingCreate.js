@@ -193,8 +193,11 @@ async function attachListingPhotos({db, FieldValue, uid, listingId, urls, isPhot
       }
       return {ok: false, photos: photos.length, reason: "needs-a-photo"};
     }
-    const back = paymentReady !== undefined && l.status === "hidden" && l.hiddenReason === "photos_missing" ?
-      {status: "active", hiddenReason: FieldValue.delete()} : {};
+    // 2026-12-07: back on sale only for a seller who can take payment; an
+    // unready seller's listing waits for payouts (awaiting_payouts).
+    const retry = paymentReady !== undefined && l.status === "hidden" && l.hiddenReason === "photos_missing";
+    const back = !retry ? {} : paymentReady === true ?
+      {status: "active", hiddenReason: FieldValue.delete()} : {hiddenReason: "awaiting_payouts"};
     tx.update(ref, {photos, ...back, updatedAt: FieldValue.serverTimestamp()});
     return {ok: true, photos: photos.length};
   });

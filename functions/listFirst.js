@@ -102,12 +102,8 @@ exports.countListingCreate = onDocumentCreated(
       } catch (e) {
         logger.error(`countListingCreate failed for ${uid}`, e);
       }
-      // 2026-11-30 (founder): a listing is live before payouts are set up.
-      // A seller who can't take payment yet keeps an "active" create as is
-      // (Buy was never possible: createPaymentIntent 409s for an unready
-      // seller). Older app builds and API clients still save such a listing
-      // as hidden/awaiting_payouts; publish those here, seconds after create.
-      // A seller who CAN take payment is unchanged: a club or bag without a
+      // A seller who can't take payment yet has no live listing (2026-12-07,
+      // see below). A seller who CAN take payment: a club or bag without a
       // ship-from address is held. onCreate only; no onUpdate trigger (#34).
       // A test listing is never published or moved to another hidden reason
       // (which a later sweep could publish).
@@ -128,24 +124,29 @@ exports.countListingCreate = onDocumentCreated(
           }
           return;
         }
-        if (!awaiting) return; // already live
+        // 2026-12-07 (founder): no listing is live before its seller can take
+        // payment. An awaiting_payouts create stays as it is; an "active"
+        // create (installed iOS builds, older web) is demoted to it here,
+        // seconds after the write. onSellerChargesReady publishes both when
+        // Stripe enables charges.
+        if (awaiting) return;
         const lref = event.data.ref;
-        const promoted = await db.runTransaction(async (tx) => {
+        const demoted = await db.runTransaction(async (tx) => {
           const cur = await tx.get(lref);
           const l = cur.exists ? (cur.data() || {}) : null;
-          // Only a listing still in exactly that state: one that was taken
-          // down, held for photos or moderated meanwhile stays where it is.
-          if (!l || l.status !== HIDDEN_STATUS || l.hiddenReason !== AWAITING_REASON) return false;
+          // Only a listing still live: one that was taken down, held for
+          // photos or moderated meanwhile stays where it is.
+          if (!l || l.status !== "active") return false;
           tx.update(lref, {
-            status: "active",
-            hiddenReason: admin.firestore.FieldValue.delete(),
+            status: HIDDEN_STATUS,
+            hiddenReason: AWAITING_REASON,
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
           return true;
         });
-        if (promoted) logger.info(`[listFirst] awaiting_payouts create → active ${event.params.listingId} (seller ${uid})`);
+        if (demoted) logger.info(`[listFirst] unready seller's active create → awaiting_payouts ${event.params.listingId} (seller ${uid})`);
       } catch (e) {
-        logger.error(`[listFirst] live-before-payouts promotion failed ${event.params.listingId}`, e);
+        logger.error(`[listFirst] awaiting_payouts demotion failed ${event.params.listingId}`, e);
       }
     },
 );

@@ -56,20 +56,41 @@ const emailFor = (o) => ({to: o.to, template: o.templateName, ctx: o.ctx});
 // ── A1: creation ───────────────────────────────────────────────────────────
 const created = (f, id, data) => LF.countListingCreate.run({params: {listingId: id}, data: {data: () => data, ref: f.db.doc("listings/" + id)}});
 
-test("A1 an unready seller's listing saved hidden/awaiting_payouts (older app, API) is made active", async () => {
+// 2026-12-07 (founder): no listing is live before its seller can take payment.
+test("A1 an unready seller's listing saved hidden/awaiting_payouts stays that way", async () => {
   const doc = {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_payouts", title: "Putter", cat: "clubs"};
   const f = fakeFirestore({"users/s1": {stripeChargesEnabled: false}, "listings/L1": {...doc}});
   await withAdmin(f, () => created(f, "L1", doc));
-  assert.equal(f.store.get("listings/L1").status, "active");
-  assert.equal("hiddenReason" in f.store.get("listings/L1"), false);
+  assert.equal(f.store.get("listings/L1").status, "hidden");
+  assert.equal(f.store.get("listings/L1").hiddenReason, "awaiting_payouts");
 });
 
-test("A1 an unready seller's active create stays active, a club with no ship-from address included", async () => {
-  const doc = {sellerId: "s1", status: "active", cat: "clubs", title: "Driver"};
-  const f = fakeFirestore({"users/s1": {}, "listings/L1": {...doc}});
-  await withAdmin(f, () => created(f, "L1", doc));
+test("A1 an unready seller's active create (installed iOS, older web) is demoted to awaiting_payouts", async () => {
+  for (const user of [{}, {stripeChargesEnabled: false}, null]) {
+    const doc = {sellerId: "s1", status: "active", cat: "clubs", title: "Driver"};
+    const f = fakeFirestore({...(user ? {"users/s1": user} : {}), "listings/L1": {...doc}});
+    await withAdmin(f, () => created(f, "L1", doc));
+    assert.equal(f.store.get("listings/L1").status, "hidden");
+    assert.equal(f.store.get("listings/L1").hiddenReason, "awaiting_payouts");
+  }
+});
+
+test("A1 a demotion never touches a listing that moved on meanwhile (taken down, sold, photos missing)", async () => {
+  for (const now of [{status: "removed"}, {status: "sold"}, {status: "hidden", hiddenReason: "photos_missing"}]) {
+    const f = fakeFirestore({"users/s1": {}, "listings/L1": {sellerId: "s1", ...now}});
+    await withAdmin(f, () => created(f, "L1", {sellerId: "s1", status: "active"}));
+    assert.equal(f.store.get("listings/L1").status, now.status);
+    assert.equal(f.store.get("listings/L1").hiddenReason, now.hiddenReason);
+  }
+});
+
+test("A1 a demoted listing is published by onSellerChargesReady when Stripe enables charges", async () => {
+  const f = fakeFirestore({"users/s1": {stripeChargesEnabled: true},
+    "listings/L1": {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_payouts", cat: "accessories", title: "Glove"},
+    "listings/L2": {sellerId: "s1", status: "hidden", hiddenReason: "payouts_pending", cat: "accessories", title: "Hat"}});
+  await withAdmin(f, () => core.onSellerChargesReady("s1"));
   assert.equal(f.store.get("listings/L1").status, "active");
-  assert.equal(f.store.get("listings/L1").hiddenReason, undefined);
+  assert.equal(f.store.get("listings/L2").status, "active");
 });
 
 test("A1 a READY seller is unchanged: a club with no ship-from address is still held", async () => {
@@ -97,32 +118,30 @@ test("A1 a listing that moved on meanwhile (photos missing, taken down) is never
   assert.equal(f.store.get("listings/L1").status, "hidden");
 });
 
-test("A1 server-built documents are active for an unready seller; the rules mirror still understands awaiting_payouts", () => {
+test("A1 server-built documents: active for a ready seller, awaiting_payouts for an unready one; both pass the rules mirror", () => {
   const v = schema.validateListingInput({title: "TaylorMade Qi10 Driver", brand: "TaylorMade", category: "driver", condition: "Very Good",
     price: 249.99, specs: {model: "Qi10", loft: "10.5", flex: "S", dexterity: "RH"}, photoCount: 2}).value;
   const FV = {serverTimestamp: () => "ts"}; const TS = {fromMillis: (m) => ({toMillis: () => m})};
-  for (const paymentReady of [true, false, undefined]) {
+  for (const [paymentReady, status, reason] of [[true, "active", undefined], [undefined, "active", undefined], [false, "hidden", "awaiting_payouts"]]) {
     const d = schema.buildListingDoc(v, {uid: "u1", source: "api", FieldValue: FV, Timestamp: TS, nowMs: 1e12, paymentReady});
-    assert.equal(d.status, "active"); assert.equal("hiddenReason" in d, false);
+    assert.equal(d.status, status); assert.equal(d.hiddenReason, reason);
     assert.deepEqual(schema.rulesCreateCheck(d), []);
-    assert.deepEqual(schema.rulesCreateCheck({...d, status: "hidden", hiddenReason: "awaiting_payouts"}), []);
   }
 });
 
-test("A1 photos path and ship-from release put an unready seller's listing on sale, not awaiting_payouts", async () => {
+test("A1 photos retry: back on sale for a ready seller, awaiting_payouts for an unready one; ship-from release unchanged", async () => {
   const url = "https://firebasestorage.googleapis.com/v0/b/teebox-market.firebasestorage.app/o/listings%2Fs1%2FL1%2Fa.jpg?alt=media";
-  const f = fakeFirestore({"listings/L1": {sellerId: "s1", status: "hidden", hiddenReason: "photos_missing", photos: []}});
-  const r = await lc.attachListingPhotos({db: f.db, FieldValue, uid: "s1", listingId: "L1", urls: [url], paymentReady: false});
-  assert.equal(r.ok, true);
-  assert.equal(f.store.get("listings/L1").status, "active");
-  assert.equal("hiddenReason" in f.store.get("listings/L1"), false);
+  for (const [paymentReady, status, reason] of [[true, "active", undefined], [false, "hidden", "awaiting_payouts"]]) {
+    const f = fakeFirestore({"listings/L1": {sellerId: "s1", status: "hidden", hiddenReason: "photos_missing", photos: []}});
+    const r = await lc.attachListingPhotos({db: f.db, FieldValue, uid: "s1", listingId: "L1", urls: [url], paymentReady});
+    assert.equal(r.ok, true);
+    assert.equal(f.store.get("listings/L1").status, status);
+    assert.equal(f.store.get("listings/L1").hiddenReason, reason);
+  }
   const g = fakeFirestore({"users/s1": {shippingFrom: {line1: "1 Main", city: "X", state: "IL", postal_code: "60647"}},
     "listings/L2": {sellerId: "s1", status: "hidden", hiddenReason: "awaiting_ship_from", cat: "clubs"}});
   assert.equal(await hold.publishHeld(g.db, FieldValue, "s1"), 1);
   assert.equal(g.store.get("listings/L2").status, "active");
-  for (const file of ["lib/listingSchema.js", "lib/listingCreate.js", "lib/shipFromHold.js", "lib/sellerApiCore.js", "listFirst.js"]) {
-    assert.doesNotMatch(src(file), /hiddenReason(:| =) ("awaiting_payouts"|AWAITING_REASON)[,;} ]/, file + " still writes awaiting_payouts");
-  }
 });
 
 test("A1 reminder 1 fires for an unready seller's ACTIVE listing, by push and email, with the live copy", async () => {

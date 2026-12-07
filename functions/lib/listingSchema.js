@@ -189,9 +189,11 @@ function buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paym
     condition: value.condition, desc: value.desc, badge: "new",
     specCategory: value.specCategory, specs: value.specs,
     photos: [], sellerId: uid,
-    // 2026-11-30: live at once, payment-ready or not (`paymentReady` no
-    // longer changes the document). Buy stays off until payouts are set up.
-    status: "active",
+    // 2026-12-07 (founder): no listing is live before its seller can take
+    // payment (reverses 2026-11-30). An unready seller's listing is saved
+    // hidden/awaiting_payouts and publishes when Stripe enables charges
+    // (listFirstCore.onSellerChargesReady).
+    ...(paymentReady === false ? {status: "hidden", hiddenReason: "awaiting_payouts"} : {status: "active"}),
     createdAt: FieldValue.serverTimestamp(),
     expiresAt: Timestamp.fromMillis(now + EXPIRY_DAYS * 24 * 60 * 60 * 1000),
     quantity: value.quantity, quantitySold: 0,

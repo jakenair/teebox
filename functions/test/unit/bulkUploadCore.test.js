@@ -74,15 +74,24 @@ test("valid rows are created through the Sell-form path; a bad row never blocks 
   assert.equal(up.failed, 1);
 });
 
-test("r452: a seller without payouts gets a live listing (checkout refuses the sale until payouts are set up)", async () => {
+test("2026-12-07: a seller without payouts gets a listing that waits for them (awaiting_payouts), photos attached", async () => {
   const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
   const {d} = deps(db);
   const r = await B.processBatch(d, req([row(1)]));
   assert.equal(r.results[0].status, "created");
   const l = db.store.get("listings/" + r.results[0].listingId);
+  assert.equal(l.status, "hidden");
+  assert.equal(l.hiddenReason, "awaiting_payouts");
+  assert.equal(l.photos.length, 1);
+});
+
+test("2026-12-07: a seller WITH payouts still gets a live listing", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}});
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1)]));
+  const l = db.store.get("listings/" + r.results[0].listingId);
   assert.equal(l.status, "active");
   assert.equal(l.hiddenReason, undefined);
-  assert.equal(l.photos.length, 1);
 });
 
 test("retrying a batch never double-creates", async () => {
