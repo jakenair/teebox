@@ -8834,13 +8834,11 @@ window.tbEvent = function (name, surface) {
     <div class="sell-form">
       <div class="seller-verified-bar"><span data-ico="check" aria-hidden="true"></span> Payouts are set up. Your listings go live instantly.</div>
 
-      <!-- LIST-FIRST heads-up (r348, founder ruling 2026-10-19). Shown to
-           sellers who haven't finished Stripe: they CAN publish now; buyers
-           see "Seller is finishing setup — tap to get notified" instead of
-           Buy until payouts are set up, and listings auto-pause after 7 days.
-           Non-blocking. CTA launches Stripe Connect onboarding. -->
+      <!-- Payout heads-up. Shown to sellers who haven't finished Stripe
+           (2026-12-07: their listing is saved and goes live when payouts are
+           set up). -->
       <div class="sell-payout-headsup" id="sellPayoutHeadsUp" role="status" style="display:none;">
-        <strong>List it now.</strong> It's live for buyers right away. Set up payouts (about 3 minutes) so they can pay.
+        <strong>Saved until payouts are set up.</strong> Your listing goes live as soon as you finish payout setup (about 3 minutes).
       </div>
 
       <!-- IMAGE UPLOAD -->
@@ -9053,23 +9051,27 @@ window.tbEvent = function (name, surface) {
 <div class="sell-modal-backdrop" id="stripeRequiredBackdrop" data-close-on-backdrop="close-stripe-required">
   <div class="sell-modal" role="dialog" aria-modal="true" aria-labelledby="stripeRequiredTitle" style="max-width:480px;">
     <div class="modal-header">
-      <span class="modal-title" id="stripeRequiredTitle">You're live</span>
+      <span class="modal-title" id="stripeRequiredTitle">Set up payouts to start selling</span>
       <button class="modal-close" data-action="close-stripe-required" aria-label="Close" data-ico="close"></button>
     </div>
+    <!-- 2026-12-07: one dialog, two moments. js/app-auth.js tbSetPayoutDialog
+         sets 'pre' (tapping Sell without payouts) or 'post' (a listing just
+         saved, waiting for payouts). Listings go live only once payouts are set up. -->
     <div class="sell-form">
       <div class="stripe-connect-banner cta" style="margin-bottom:14px;">
         <div>
-          <strong>Set up payouts so buyers can pay</strong>
-          <span>Buyers can see your listing now, but they can't check out until payouts are set up. Stripe will ask for your name, address, date of birth, the last 4 of your SSN and a bank account. About 3 minutes.</span>
+          <strong id="stripeRequiredLead">It takes about 3 minutes</strong>
+          <span id="stripeRequiredBody">Stripe asks for your name, address, date of birth, the last 4 of your SSN and a bank account. Do it once, and every listing goes live the moment you post it.</span>
         </div>
       </div>
       <p style="margin:0 0 14px 0;font-size:13.5px;color:var(--gray-700);line-height:1.45;">
         Buyers pay securely through TeeBox and Stripe sends the money to your bank.
       </p>
       <div class="modal-footer" style="padding:0;margin-top:0;">
-        <button class="btn-full ghost" data-action="close-stripe-required">Later</button>
-        <button class="btn-full green" data-action="stripe-connect">Finish payout setup</button>
+        <button class="btn-full ghost" data-action="close-stripe-required">Not now</button>
+        <button class="btn-full green" data-action="stripe-connect">Set up payouts</button>
       </div>
+      <button type="button" id="stripeRequiredListAnyway" class="link-btn" style="display:none;width:fit-content;margin:12px auto 0;background:none;border:0;padding:8px;font:inherit;font-size:13.5px;color:var(--gray-700);text-decoration:underline;cursor:pointer;">List it now, it goes live after setup</button>
     </div>
   </div>
 </div>

@@ -1580,6 +1580,28 @@
     await fbSignOut(auth);
   };
 
+  // 2026-12-07: the payout dialog (#stripeRequiredBackdrop) has two moments.
+  // 'pre': tapping Sell without payouts. 'post': a listing just saved, waiting.
+  window.tbSetPayoutDialog = function(mode) {
+    const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+    const pre = mode === 'pre';
+    set('stripeRequiredTitle', pre ? 'Set up payouts to start selling' : 'Saved. One step to go live');
+    set('stripeRequiredLead', pre ? 'It takes about 3 minutes' : 'Set up payouts and it goes live');
+    set('stripeRequiredBody', pre
+      ? 'Stripe asks for your name, address, date of birth, the last 4 of your SSN and a bank account. Do it once, and every listing goes live the moment you post it.'
+      : 'Your listing goes live as soon as payouts are set up. Stripe asks for your name, address, date of birth, the last 4 of your SSN and a bank account. About 3 minutes.');
+    const any = document.getElementById('stripeRequiredListAnyway');
+    if (any) any.style.display = pre ? 'block' : 'none';
+  };
+  document.addEventListener('click', (e) => {
+    if (!e.target || !e.target.closest || !e.target.closest('#stripeRequiredListAnyway')) return;
+    const bd = document.getElementById('stripeRequiredBackdrop');
+    if (bd) bd.classList.remove('open');
+    window.tbEvent && window.tbEvent('payout_prompt_list_anyway', 'pre_sell');
+    window.__sellPayoutGatePassed = true;
+    window.handleSellClick();
+  });
+
   window.handleSellClick = async function() {
     // Guest? Show the friendly "Sign in to start selling" prompt and
     // remember the intent so we resume the seller-verification flow
@@ -1609,15 +1631,32 @@
       if (_a) { _a.classList.remove('hidden'); _a.classList.add('open'); }
       return;
     }
-    // LIST-FIRST (founder ruling 2026-10-19, r348): Stripe is NO LONGER a
-    // gate on listing. Anyone with a verified email can publish; Stripe is
-    // required only before an item can be BOUGHT (createPaymentIntent 409s
-    // for a non-charges-ready seller). So: straight into the sell modal.
-    // The payout flag is refreshed in the background purely to drive the
-    // in-modal heads-up + the post-publish nudge — and it can never block,
-    // which also retires the old fail-closed-on-read-error behaviour (a
-    // flaky users/{uid} read used to bounce onboarded sellers to the
-    // "finish setup" wall).
+    // 2026-12-07 (founder): no listing is live before its seller can take
+    // payment. A seller without payouts gets the payout pop-up first (how
+    // easy setup is). "Set up payouts" starts Stripe; "List now, publish
+    // later" opens the form and the listing is saved hidden/awaiting_payouts
+    // (it goes live by itself when Stripe enables charges). A failed or slow
+    // read never blocks: the form opens and the server still holds the
+    // listing (countListingCreate).
+    if (window.__sellPayoutGatePassed !== true) {
+      let ready = window.STRIPE_CHARGES_ENABLED === true;
+      if (!ready) {
+        try {
+          const snap = await Promise.race([
+            getDoc(doc(db, 'users', window.CURRENT_USER.uid)),
+            new Promise((_r, rej) => setTimeout(() => rej(new Error('slow')), 2500))]);
+          ready = !!(snap.exists() && snap.data().stripeChargesEnabled === true);
+          window.STRIPE_CHARGES_ENABLED = ready;
+        } catch (_e) { ready = null; /* unknown: don't block */ }
+      }
+      if (ready === false && typeof window.showStripeRequiredDialog === 'function') {
+        window.tbSetPayoutDialog && window.tbSetPayoutDialog('pre');
+        window.showStripeRequiredDialog();
+        window.tbEvent && window.tbEvent('payout_prompt_shown', 'pre_sell');
+        return;
+      }
+    }
+    window.__sellPayoutGatePassed = false;
     (async () => {
       try {
         const snap = await getDoc(doc(db, 'users', window.CURRENT_USER.uid));
@@ -3848,10 +3887,10 @@
       // renew from the My Shop dashboard. expireListings also tops up any
       // shorter expiry written by older app builds.
       const expiresAt = new Date(Date.now() + 182 * 24 * 60 * 60 * 1000);
-      // 2026-11-30: every complete listing saves as active, payment-ready
-      // or not. A not-ready seller's listing is live but can't be bought
-      // (createPaymentIntent refuses); the server hides it after the time
-      // limit. The fresh read only drives the toast and the payout prompt.
+      // 2026-12-07 (founder): a seller who can't take payment yet saves the
+      // listing hidden/awaiting_payouts; it goes live by itself when Stripe
+      // enables charges (listFirstCore.onSellerChargesReady). The rules
+      // admit that create; the server demotes a stray "active" one too.
       let __payReady = window.STRIPE_CHARGES_ENABLED === true;
       try {
         const _us = await getDoc(doc(db, 'users', window.CURRENT_USER.uid));
@@ -3866,7 +3905,7 @@
         specCategory: window.getSpecCategory ? (window.getSpecCategory() || 'other') : 'other',
         specs: window.collectSpecs ? window.collectSpecs() : {},
         photos: [], sellerId: window.CURRENT_USER.uid,
-        status: 'active',
+        ...(__payReady ? { status: 'active' } : { status: 'hidden', hiddenReason: 'awaiting_payouts' }),
         createdAt: serverTimestamp(),
         expiresAt,
         // Quantity in stock. Most listings are 1 (used unique gear);
@@ -3962,7 +4001,7 @@
       if (__payReady) {
         showToast("You're live — your listing is on the marketplace now.", 'success');
       } else {
-        showToast("You're live. Set up payouts so buyers can pay.", 'success');
+        showToast("Saved. It goes live as soon as payouts are set up.", 'success');
       }
       // 2026-11-09 (founder): after publishing, a seller without payouts gets
       // the "connect payouts now so you get paid when it sells" pop-up
@@ -3982,6 +4021,7 @@
           try {
             if (!ready) {
               window.tbWhenNoDialog(() => {
+                window.tbSetPayoutDialog && window.tbSetPayoutDialog('post');
                 window.showStripeRequiredDialog && window.showStripeRequiredDialog();
                 window.tbEvent && window.tbEvent('payout_prompt_shown', 'post_publish');
               });
