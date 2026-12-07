@@ -317,21 +317,53 @@ async function resolvePartyEmail(party, fallbackUid) {
 }
 
 // 1. Order placed → buyer + seller
+// 2.6.7 (founder 2026-12-07): 512MiB (the Nov 20 order's run died at 272 MiB
+// of 256 and sent nothing), retries on, and orderEmailState/{orderId} records
+// who already got their email so a retry only re-sends the missing one. Ops
+// gets one alert once two attempts have failed. See lib/orderEmailRetry.js.
 exports.onOrderCreatedEmail = onDocumentCreated(
-    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "orders/{orderId}", ...EMAIL_FN, memory: "512MiB", retry: true,
+      secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK]},
     async (event) => {
       const order = {id: event.params.orderId, ...(event.data && event.data.data())};
       if (!order || !order.buyerId) return;
+      const R = require("./lib/orderEmailRetry");
+      const db = admin.firestore();
+      const stateRef = db.collection("orderEmailState").doc(order.id);
+      const eventTimeMs = Date.parse(event.time || "");
+      const start = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(stateRef);
+        const st = snap.exists ? (snap.data() || {}) : {};
+        const d = R.startAttempt(st, {eventTimeMs, nowMs: Date.now()});
+        if (d.write) {
+          tx.set(stateRef, {...d.write, orderId: order.id,
+            lastAttemptAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
+        }
+        if (d.alert) tx.set(stateRef, {alerted: true}, {merge: true});
+        return {...d, alerted: !!st.alerted || d.alert};
+      });
+      if (start.alert) {
+        await opsAlert("critical", "Order-placed email failed twice",
+            {orderId: order.id, stage: "retry", reason: start.reason || "earlier attempts did not finish",
+              notSent: ["buyer", "seller"].filter((r) => !start.done[r])});
+      }
+      if (start.stop) {
+        if (start.reason !== "complete") {
+          logger.error("onOrderCreatedEmail: giving up", {orderId: order.id, reason: start.reason});
+        }
+        return;
+      }
       const {buyer, seller, listing} = await loadOrderParties(order);
       const ctx = {order, buyer, seller, listing};
+      const buyerPending = !start.done.buyer;
       // r421 guest checkout: one-time claim link (raw token lives only in
       // this email; Firestore keeps its hash). Tapping it proves the guest
       // controls the inbox, then claimGuestOrder attaches the order.
-      if (buyer.isGuest) {
+      if (buyerPending && buyer.isGuest) {
         try {
           const G = require("./lib/guestCheckout");
           const t = G.newClaimToken();
-          await admin.firestore().collection("guestClaims").doc(t.id).set({
+          await db.collection("guestClaims").doc(t.id).set({
             email: String(order.buyerEmail).toLowerCase(),
             guestBuyerId: order.buyerId,
             orderId: order.id,
@@ -345,7 +377,7 @@ exports.onOrderCreatedEmail = onDocumentCreated(
       }
       // 2026-11-23: buyers no longer verify before paying. An account whose
       // email isn't confirmed gets the confirm link in this email instead.
-      if (!buyer.isGuest) {
+      if (buyerPending && !buyer.isGuest) {
         try {
           const u = await admin.auth().getUser(order.buyerId);
           if (u.email && !u.emailVerified) {
@@ -368,31 +400,59 @@ exports.onOrderCreatedEmail = onDocumentCreated(
           docEmail: buyer.email, template: "OrderPlacedBuyer"},
         {role: "seller", uid: seller.uid || order.sellerId,
           docEmail: seller.email, template: "OrderPlacedSeller"},
-      ];
-      const tasks = recipients.map(async (r) => {
-        if (!r.uid) return; // party absent on the order (e.g. no sellerId)
-        const {email} = await resolveUserEmail(r.uid, r.docEmail, authGetter);
-        if (!email) {
-          // NEVER silent-skip (the original defect). Log + record the miss.
-          logger.error(
-              `onOrderCreatedEmail: no deliverable email for ${r.role} ` +
-              `${r.uid} on order ${order.id} (auth + users-doc both empty)`);
-          await recordEmailMiss({
-            uid: r.uid, template: r.template, orderId: order.id,
-            reason: `no email for ${r.role} (auth-miss + no users-doc email)`,
+      ].filter((r) => !start.done[r.role]);
+      const outcomes = await Promise.all(recipients.map(async (r) => {
+        try {
+          if (!r.uid) return {role: r.role, ok: true}; // party absent on the order
+          const {email} = await resolveUserEmail(r.uid, r.docEmail, authGetter);
+          if (!email) {
+            // NEVER silent-skip (the original defect). Log + record the miss.
+            // Not retried: a missing address doesn't fix itself in minutes.
+            logger.error(
+                `onOrderCreatedEmail: no deliverable email for ${r.role} ` +
+                `${r.uid} on order ${order.id} (auth + users-doc both empty)`);
+            await recordEmailMiss({
+              uid: r.uid, template: r.template, orderId: order.id,
+              reason: `no email for ${r.role} (auth-miss + no users-doc email)`,
+            });
+            return {role: r.role, ok: true};
+          }
+          const res = await sendTemplated({
+            category: CATEGORIES.TRANSACTIONAL,
+            templateCategory: "transactional",
+            templateName: r.template,
+            to: email,
+            uid: r.uid,
+            ctx,
           });
-          return;
+          return {role: r.role, ok: R.settled(res), error: res && res.error};
+        } catch (e) {
+          return {role: r.role, ok: false, error: String((e && e.message) || e)};
         }
-        return sendTemplated({
-          category: CATEGORIES.TRANSACTIONAL,
-          templateCategory: "transactional",
-          templateName: r.template,
-          to: email,
-          uid: r.uid,
-          ctx,
-        });
-      });
-      await Promise.allSettled(tasks);
+      }));
+      const doneNow = {};
+      for (const o of outcomes) if (o.ok) doneNow[o.role] = true;
+      const failed = outcomes.filter((o) => !o.ok);
+      const fin = R.finishAttempt(start.attempt, start.alerted, failed.map((o) => o.role));
+      await stateRef.set({
+        done: {...start.done, ...doneNow},
+        complete: fin.complete,
+        ...(fin.alert ? {alerted: true} : {}),
+        ...(failed.length ? {lastError: failed.map((o) => `${o.role}: ${o.error || "failed"}`).join("; ").slice(0, 500)} : {}),
+      }, {merge: true});
+      if (fin.alert) {
+        await opsAlert("critical", "Order-placed email failed twice",
+            {orderId: order.id, attempt: start.attempt, notSent: failed.map((o) => o.role),
+              error: failed.map((o) => o.error || "failed").join("; ").slice(0, 300),
+              retrying: fin.retry});
+      }
+      if (fin.retry) {
+        // Throwing makes the platform deliver the event again (retry: true).
+        throw new Error(`order ${order.id}: order-placed email not sent to ${failed.map((o) => o.role).join(", ")} (attempt ${start.attempt})`);
+      }
+      if (failed.length) {
+        logger.error("onOrderCreatedEmail: out of attempts", {orderId: order.id, notSent: failed.map((o) => o.role)});
+      }
     },
 );
 
