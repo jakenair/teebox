@@ -343,8 +343,8 @@
     "region": "us-central1"
   },
   "messageHoldsDailyDigest": {
-    "sha": "9707bbd79e80ff335269f0fbe66a31647b877156",
-    "at": "2026-11-24",
+    "sha": "5d863ae8ff82d7bcbd1c92137a4a1240e71924f2",
+    "at": "2026-12-05",
     "region": "us-central1"
   },
   "metaFeed": {
@@ -686,8 +686,8 @@
     "region": "us-central1"
   },
   "requestApiAccess": {
-    "sha": "529c9a49f4bf8209457504e8aae98fcbbe1760b4",
-    "at": "2026-12-03",
+    "sha": "5d863ae8ff82d7bcbd1c92137a4a1240e71924f2",
+    "at": "2026-12-05",
     "region": "us-central1"
   },
   "requestSellerVerification": {
