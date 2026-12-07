@@ -42,6 +42,19 @@ test("never throws and never tries a third time", async () => {
   process.env.SMOKE_ALERT_WEBHOOK = "not a url";
   await opsAlert("warn", "e");
 });
+test("info alerts log at INFO, everything else at ERROR; info still posts", async () => {
+  const {logger} = require("firebase-functions");
+  const seen = []; const orig = {info: logger.info, error: logger.error};
+  logger.info = (m) => seen.push(["info", m]); logger.error = (m) => seen.push(["error", m]);
+  try {
+    await withServer((n, s) => s.end("ok"), async (got) => {
+      await opsAlert("info", "digest"); await opsAlert("warn", "w"); await opsAlert("critical", "c");
+      assert.equal(got.length, 3);
+    });
+  } finally { Object.assign(logger, orig); }
+  const ops = seen.filter(([, m]) => String(m).startsWith("[OPS_ALERT]"));
+  assert.deepEqual(ops, [["info", "[OPS_ALERT][INFO] digest"], ["error", "[OPS_ALERT][WARN] w"], ["error", "[OPS_ALERT][CRITICAL] c"]]);
+});
 test("relay: both mailboxes once each, ids kept or made, junk ids replaced", () => {
   const box = R.recipients("")[0];
   assert.deepEqual(R.recipients("ops@example.test"), ["ops@example.test", box]);
