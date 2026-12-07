@@ -1,4 +1,4 @@
-// Featured Shops on TeeBox: the logo row at the bottom of the home page.
+// Featured Shops on TeeBox: the logo strip under the hero (2.6.7).
 //
 // Shops come from the featuredShops collection (doc id = sellerId), managed
 // at /admin/featured-shops. Only docs with active == true are public, and the
@@ -82,6 +82,80 @@ function tileFor(shop) {
   return a;
 }
 
+// 2.6.7 (founder 2026-12-07): the row is a slow, continuous logo strip that
+// loops without a gap, web and app. The set of tiles is repeated inside one
+// group until the group is at least as wide as the row, and the group is shown
+// twice; the track moves left by exactly one group, then starts over, so the
+// seam never shows (3 shops at 1280 or 48). Hover or a finger on the strip
+// pauses it; a tap opens that shop. prefers-reduced-motion keeps today's
+// static row. Copies are hidden from screen readers and the tab order, so each
+// shop is announced and focusable once.
+const SPEED_PX_PER_S = 32;
+const reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+let shopsCache = [];
+
+function staticRow() {
+  rail.classList.remove('is-marquee');
+  rail.replaceChildren(...shopsCache.map(tileFor));
+}
+
+function copyOf(tile) {
+  const c = tile.cloneNode(true);
+  c.setAttribute('aria-hidden', 'true');
+  c.setAttribute('tabindex', '-1');
+  c.removeAttribute('role');
+  const img = c.querySelector('img');
+  if (img) img.addEventListener('error', () => nameFallback(c, c.getAttribute('aria-label') || ''), { once: true });
+  return c;
+}
+
+function buildMarquee() {
+  if (!shopsCache.length) return;
+  if (reduceMotion && reduceMotion.matches) { staticRow(); return; }
+  const width = rail.clientWidth;
+  if (!width) return;
+  const originals = shopsCache.map(tileFor);
+  const track = document.createElement('div');
+  track.className = 'shops-track';
+  const group = document.createElement('div');
+  group.className = 'shops-group';
+  group.append(...originals);
+  track.append(group);
+  rail.classList.add('is-marquee');
+  rail.replaceChildren(track);
+  // One pass of the set, trailing gap included (the group's right padding).
+  const setWidth = group.scrollWidth;
+  if (!setWidth) return;
+  const repeats = Math.max(0, Math.ceil(width / setWidth) - 1);
+  for (let i = 0; i < repeats; i++) group.append(...originals.map(copyOf));
+  const second = group.cloneNode(false);
+  second.setAttribute('aria-hidden', 'true');
+  second.append(...[...group.children].map(copyOf));
+  track.append(second);
+  const groupWidth = group.scrollWidth;
+  track.style.setProperty('--shops-shift', `-${groupWidth}px`);
+  track.style.setProperty('--shops-dur', `${Math.max(12, groupWidth / SPEED_PX_PER_S).toFixed(1)}s`);
+}
+
+let lastWidth = 0;
+function render() {
+  const w = rail.clientWidth;
+  if (w === lastWidth && rail.classList.contains('is-marquee')) return;
+  lastWidth = w;
+  buildMarquee();
+}
+
+// A finger on the strip pauses it; it moves again a moment after release.
+let resumeTimer = 0;
+rail && rail.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') return;
+  clearTimeout(resumeTimer);
+  rail.classList.add('is-paused');
+}, { passive: true });
+const resume = () => { clearTimeout(resumeTimer); resumeTimer = setTimeout(() => rail.classList.remove('is-paused'), 1500); };
+rail && rail.addEventListener('pointerup', resume, { passive: true });
+rail && rail.addEventListener('pointercancel', resume, { passive: true });
+
 let started = false;
 async function load() {
   if (started) return;
@@ -89,8 +163,12 @@ async function load() {
   try {
     const shops = clean(await fetchShops());
     if (!shops.length) return;
-    rail.replaceChildren(...shops.map(tileFor));
+    shopsCache = shops;
     section.hidden = false;
+    staticRow(); // today's row first; the strip replaces it once there's a width
+    requestAnimationFrame(render);
+    if ('ResizeObserver' in window) new ResizeObserver(() => render()).observe(rail);
+    if (reduceMotion && reduceMotion.addEventListener) reduceMotion.addEventListener('change', () => { lastWidth = 0; render(); });
   } catch (e) {
     console.warn('[featured-shops] not shown:', (e && (e.code || e.message)) || e);
   }

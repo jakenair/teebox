@@ -4641,6 +4641,19 @@ window.tbEvent = function (name, surface) {
     .shops-rail::-webkit-scrollbar { display: none; }
     .shop-tile { width: 132px; height: 92px; padding: var(--space-3); }
   }
+  /* 2.6.7 (founder 2026-12-07): the row loops as a slow logo strip
+     (js/featured-shops.js builds two identical groups; the track moves left
+     by one group). Same tiles, sizes and gap as the static row. Paused on
+     hover and while a finger is down. prefers-reduced-motion never gets the
+     strip (the script keeps the static row). */
+  .shops-rail.is-marquee { display: block; flex-wrap: nowrap; overflow: hidden; padding-top: 6px; padding-bottom: 14px; margin-top: -6px; margin-bottom: -14px; }
+  .shops-track { display: flex; width: max-content; animation: shops-loop var(--shops-dur, 30s) linear infinite; will-change: transform; }
+  .shops-group { display: flex; gap: var(--space-3); padding-right: var(--space-3); flex: none; }
+  .shops-rail.is-marquee:hover .shops-track,
+  .shops-rail.is-marquee:focus-within .shops-track,
+  .shops-rail.is-paused .shops-track { animation-play-state: paused; }
+  @keyframes shops-loop { from { transform: translateX(0); } to { transform: translateX(var(--shops-shift, -50%)); } }
+  @media (prefers-reduced-motion: reduce) { .shops-track { animation: none; } }
   /* Native home orders its children (r186 block). 2.6.7: this row goes first,
      above the category chips (the app hides the hero). */
   body.is-native main > #featuredShops { order: -1; }
