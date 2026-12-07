@@ -1431,7 +1431,9 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     match /config/{configId} {
-      allow read: if request.auth != null;
+      // config/shopifySync holds the Shopify test lists (test uids and shops):
+      // admins and the server only (2026-12-03).
+      allow read: if request.auth != null && (configId != 'shopifySync' || isAdmin());
       allow write: if isAdmin();
     }
 
@@ -1609,6 +1611,24 @@ service cloud.firestore {
       allow create, update: if isAdmin() && isValidFeaturedShop(request.resource.data);
       allow delete: if isAdmin();
     }
+
+    // ─────────────────────────────────────────────
+    // SHOPIFY SYNC (2026-12-03) — server-only. Tokens, webhook events, items,
+    // links and logs are read and written only by the Admin SDK in
+    // functions/shopifySync.js; sellers see their connection through
+    // callables. Spelled out so the intent is on the page (the default deny
+    // below would refuse them anyway).
+    // ─────────────────────────────────────────────
+    match /shopifyApps/{doc=**} { allow read, write: if false; }
+    match /shopifyConnections/{doc=**} { allow read, write: if false; }
+    match /shopifySecrets/{doc=**} { allow read, write: if false; }
+    match /shopifyItems/{doc=**} { allow read, write: if false; }
+    match /shopifyLinks/{doc=**} { allow read, write: if false; }
+    match /shopifyEvents/{doc=**} { allow read, write: if false; }
+    match /shopifySyncLog/{doc=**} { allow read, write: if false; }
+    match /shopifyOAuthStates/{doc=**} { allow read, write: if false; }
+    match /shopifyClaims/{doc=**} { allow read, write: if false; }
+    match /shopifyImports/{doc=**} { allow read, write: if false; }
 
     // ─────────────────────────────────────────────
     // DEFAULT DENY
