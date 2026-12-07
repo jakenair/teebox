@@ -337,7 +337,7 @@ service cloud.firestore {
         // seller). The hidden/awaiting_payouts renewal stays allowed for
         // older app builds. All other status transitions are server-only.
         && (next.get('status', 'active') == prev.get('status', 'active')
-            || (prev.get('status', 'active') == 'expired' && next.get('status', 'active') == 'active')
+            || (prev.get('status', 'active') == 'expired' && next.get('status', 'active') == 'active' && sellerPaymentReady())
             || (prev.get('status', 'active') == 'expired' && next.get('status', 'active') == 'hidden'
                 && next.get('hiddenReason', '') == 'awaiting_payouts'))
         // hiddenReason only moves with that expired → awaiting renewal.
