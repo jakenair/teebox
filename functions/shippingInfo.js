@@ -221,7 +221,7 @@ async function sendReminder(o, day) {
     kind: "ship-reminder", deepLink: `teebox://order/${o.id}`, orderId: o.id}, "orders").catch((e) => logger.error("ship reminder push failed", {orderId: o.id, error: String(e && e.message || e)}));
   const {uid, email} = await E.resolvePartyEmail(seller, o.sellerId);
   if (!email) return E.recordEmailMiss({uid, template: "ShipReminder", orderId: o.id, reason: "no seller email (auth + doc both empty)"});
-  return E.sendTemplated({category: CATEGORIES.TRANSACTIONAL, templateCategory: "transactional", templateName: "ShipReminder", to: email, uid,
+  return E.sendOrderEmail({orderId: o.id, role: "seller"}, {category: CATEGORIES.TRANSACTIONAL, templateCategory: "transactional", templateName: "ShipReminder", to: email, uid,
     ctx: {order: o, seller, listing, day, shipByDate: date}, idempotencyKey: `ship-reminder-${day}-${o.id}`});
 }
 

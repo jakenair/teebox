@@ -169,7 +169,14 @@ exports.setAccountEmail = onCall({...USER_CALLABLE, secrets: [RESEND_API_KEY, UN
     logger.error("[setAccountEmail] updateUser failed", {uid, code: e && e.code, message: e && e.message});
     throw new HttpsError("internal", "Could not save that email. Try again.");
   }
-  await admin.firestore().collection("users").doc(uid).set({emailAddedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true}).catch(() => {});
+  // 2026-12-07: soft domain flag (never blocks): emailDomainOk false when the
+  // domain can't receive mail, true otherwise; a DNS timeout writes nothing.
+  let domainFlag = null;
+  try {
+    const ED = require("./lib/emailDomain");
+    domainFlag = ED.profileFlag(await ED.checkEmailDomain(email), admin.firestore.FieldValue.serverTimestamp());
+  } catch (_e) { /* unknown */ }
+  await admin.firestore().collection("users").doc(uid).set({emailAddedAt: admin.firestore.FieldValue.serverTimestamp(), ...(domainFlag || {})}, {merge: true}).catch(() => {});
   const verificationEmail = await sendVerificationEmailOnce(uid);
   logger.info(`[setAccountEmail] ${uid}`, {verificationEmail});
   return {ok: true, verificationEmail};

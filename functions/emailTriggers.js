@@ -38,6 +38,7 @@ const {
   CATEGORIES,
   RESEND_API_KEY,
   UNSUBSCRIBE_SECRET,
+  UNREACHABLE_REASONS,
 } = require("./lib/email");
 const {resolveUserEmail} = require("./lib/emailRecipient");
 
@@ -302,6 +303,67 @@ async function recordEmailMiss({uid, template, orderId, reason}) {
   }
 }
 
+/**
+ * 2026-12-07 (bounce fix): an order email was skipped because the address is
+ * on the bounce/complaint suppression list or its domain can't receive mail.
+ * Logs it (address masked) and sends ONE ops alert per order + role, so the
+ * team can reach that buyer/seller another way. The claim lives on
+ * orderEmailState/{orderId}.unreachableAlerted.{role}, shared by every order
+ * email, so the shipped/refund/... emails for the same person don't alert
+ * again. Never throws.
+ * @param {{orderId: (string|null), role: string, uid: (string|null), template: string, reason: string, to: string}} p
+ * @return {Promise<{alerted: boolean}>}
+ */
+async function noteUnreachableOrderRecipient({orderId, role, uid, template, reason, to}) {
+  const {maskEmail} = require("./lib/emailDomain");
+  const address = maskEmail(to);
+  logger.warn("order email not sent: recipient unreachable",
+      {orderId: orderId || null, role, uid: uid || null, template, reason, address});
+  if (!orderId) return {alerted: false};
+  const db = admin.firestore();
+  const ref = db.collection("orderEmailState").doc(String(orderId));
+  let claimed;
+  try {
+    claimed = await db.runTransaction(async (tx) => {
+      const s = await tx.get(ref);
+      const st = s.exists ? (s.data() || {}) : {};
+      const prev = st.unreachableAlerted || {};
+      if (prev[role]) return false;
+      tx.set(ref, {orderId: String(orderId),
+        unreachableAlerted: {...prev, [role]: true},
+        unreachable: {...(st.unreachable || {}), [role]: reason}}, {merge: true});
+      return true;
+    });
+  } catch (e) {
+    // Can't tell whether it was alerted already: alerting twice beats never.
+    logger.error("noteUnreachableOrderRecipient: claim failed", {orderId, role, error: String(e && e.message || e)});
+    claimed = true;
+  }
+  if (!claimed) return {alerted: false};
+  await opsAlert("warn", `Order email not sent: ${role} can't be emailed`, {
+    orderId: String(orderId), role, uid: uid || null, template,
+    reason: reason === "suppressed" ? "address on bounce/complaint suppression list" : "email domain can't receive mail",
+    address, action: `reach the ${role} another way (in-app message, phone on the order)`,
+  });
+  return {alerted: true};
+}
+
+/**
+ * sendTemplated for an order email, plus the unreachable-recipient alert.
+ * Returns sendTemplated's result unchanged.
+ * @param {{orderId: (string|null), role: string}} meta
+ * @param {object} args sendTemplated arguments
+ * @return {Promise<object>}
+ */
+async function sendOrderEmail(meta, args) {
+  const res = await sendTemplated(args);
+  if (res && res.skipped && UNREACHABLE_REASONS.has(res.reason)) {
+    await noteUnreachableOrderRecipient({orderId: meta.orderId, role: meta.role, uid: args.uid,
+      template: args.templateName, reason: res.reason, to: args.to});
+  }
+  return res;
+}
+
 // Resolve a party's deliverable address: Firebase Auth is canonical, the
 // users-doc email is a legacy/smoke fallback (real accounts have NO doc
 // email). 2026-08-06 sweep: every producer below EXCEPT onOrderCreatedEmail
@@ -417,7 +479,10 @@ exports.onOrderCreatedEmail = onDocumentCreated(
             });
             return {role: r.role, ok: true};
           }
-          const res = await sendTemplated({
+          // Suppressed / undeliverable-domain skips come back settled
+          // (skipped), so they never retry or reach the "failed twice"
+          // alert; sendOrderEmail sends one ops alert per order + role.
+          const res = await sendOrderEmail({orderId: order.id, role: r.role}, {
             category: CATEGORIES.TRANSACTIONAL,
             templateCategory: "transactional",
             templateName: r.template,
@@ -473,7 +538,7 @@ exports.onOrderLabelEmail = onDocumentUpdated(
           orderId: order.id, reason: "no buyer email (auth + doc both empty)"});
         return;
       }
-      await sendTemplated({
+      await sendOrderEmail({orderId: order.id, role: "buyer"}, {
         category: CATEGORIES.TRANSACTIONAL,
         templateCategory: "transactional",
         templateName: "LabelCreated",
@@ -531,7 +596,7 @@ exports.onOrderShippingStatusEmail = onDocumentUpdated(
           const {uid: buyerUid, email: buyerEmail} =
             await resolvePartyEmail(buyer, order.buyerId);
           if (buyerEmail) {
-            await sendTemplated({
+            await sendOrderEmail({orderId: order.id, role: "buyer"}, {
               category: CATEGORIES.TRANSACTIONAL,
               templateCategory: "transactional",
               templateName: "OrderOutForDelivery",
@@ -596,7 +661,7 @@ exports.onPayoutReleasedEmail = onDocumentCreated(
       const order = orderSnap && orderSnap.exists ?
         {id: orderSnap.id, ...orderSnap.data()} :
         {};
-      await sendTemplated({
+      await sendOrderEmail({orderId: payout.orderId || null, role: "seller"}, {
         category: CATEGORIES.TRANSACTIONAL,
         templateCategory: "transactional",
         templateName: "FundsReleased",
@@ -625,7 +690,7 @@ exports.onRefundEmail = onDocumentCreated(
           orderId: order.id, reason: "no buyer email (auth + doc both empty)"});
         return;
       }
-      await sendTemplated({
+      await sendOrderEmail({orderId: order.id, role: "buyer"}, {
         category: CATEGORIES.TRANSACTIONAL,
         templateCategory: "transactional",
         templateName: "RefundIssued",
@@ -653,7 +718,7 @@ exports.onDisputeOpenedEmail = onDocumentCreated(
         resolvePartyEmail(seller, order.sellerId),
       ]);
       await Promise.allSettled([
-        b.email ? sendTemplated({
+        b.email ? sendOrderEmail({orderId: order.id, role: "buyer"}, {
           category: CATEGORIES.TRANSACTIONAL,
           templateCategory: "transactional",
           templateName: "DisputeOpenedBuyer",
@@ -662,7 +727,7 @@ exports.onDisputeOpenedEmail = onDocumentCreated(
           ctx,
         }) : recordEmailMiss({uid: b.uid, template: "DisputeOpenedBuyer",
           orderId: order.id, reason: "no buyer email (auth + doc both empty)"}),
-        s.email ? sendTemplated({
+        s.email ? sendOrderEmail({orderId: order.id, role: "seller"}, {
           category: CATEGORIES.TRANSACTIONAL,
           templateCategory: "transactional",
           templateName: "DisputeOpenedSeller",
@@ -919,11 +984,17 @@ exports.weeklyDigestScheduler = onSchedule(
           .get()
           .catch(() => null);
       if (!snap) return;
+      // 2026-12-07: only email-verified, active accounts (lib/digestRecipients).
+      // The Auth record is the address source; no users-doc fallback here.
+      const {digestEligible, tally} = require("./lib/digestRecipients");
+      const seen = [];
       for (const u of snap.docs) {
         const user = {uid: u.id, ...u.data()};
-        // 2026-11-16: users docs carry no email — resolve from Auth (doc fallback).
-        user.email = (await resolveUserEmail(user.uid, user.email, authEmailGetter)).email;
-        if (!user.email) continue;
+        const authUser = await admin.auth().getUser(user.uid).catch(() => null);
+        const ok = digestEligible(authUser, user, Date.now());
+        seen.push(ok);
+        if (!ok.ok) continue;
+        user.email = authUser.email;
         await sendTemplated({
           category: CATEGORIES.WEEKLY_DIGEST,
           templateCategory: "lifecycle",
@@ -933,6 +1004,7 @@ exports.weeklyDigestScheduler = onSchedule(
           ctx: {user, items: []},
         });
       }
+      logger.info("weeklyDigestScheduler: recipients", tally(seen));
     },
 );
 
@@ -1315,7 +1387,7 @@ exports.markOrderShipped = onCall(
         const {uid: buyerUid, email: buyerEmail} =
           await resolvePartyEmail(buyer, order.buyerId);
         if (buyerEmail) {
-          await sendTemplated({
+          await sendOrderEmail({orderId: String(orderId), role: "buyer"}, {
             category: CATEGORIES.TRANSACTIONAL,
             templateCategory: "transactional",
             templateName: "OrderShipped",
@@ -1418,7 +1490,7 @@ exports.confirmOrderDelivered = onCall(
         const {uid: sellerUid, email: sellerEmail} =
           await resolvePartyEmail(seller, order.sellerId);
         if (sellerEmail) {
-          await sendTemplated({
+          await sendOrderEmail({orderId: String(orderId), role: "seller"}, {
             category: CATEGORIES.TRANSACTIONAL,
             templateCategory: "transactional",
             templateName: "DeliveredSeller",
@@ -1447,4 +1519,4 @@ exports.confirmOrderDelivered = onCall(
 // ═══════════════════════════════════════════════════════════════════════
 module.exports.__emailTriggersLoaded = true;
 // For shippingInfo.js (carrier tracking + ship-by reminders).
-module.exports._shared = {sendTemplated, loadOrderParties, resolvePartyEmail, recordEmailMiss};
+module.exports._shared = {sendTemplated, sendOrderEmail, noteUnreachableOrderRecipient, loadOrderParties, resolvePartyEmail, recordEmailMiss};

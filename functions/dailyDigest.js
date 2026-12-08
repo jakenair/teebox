@@ -49,6 +49,30 @@ async function runDigest(db, date, o) {
   return {metrics: m, sent: results.filter(Boolean).length, of: o.to.length, results};
 }
 
+/**
+ * 2026-12-07: DIGEST_RECIPIENTS addresses that belong to an email-verified,
+ * active account (lib/digestRecipients; team test flags allowed, it is an
+ * internal report). Dropped addresses are logged masked, with the reason.
+ * @param {string[]} addrs
+ * @param {{auth: object, db: object, nowMs: number}} ctx
+ * @return {Promise<{to: string[], dropped: Array<{address: string, why: string}>}>}
+ */
+async function filterRecipients(addrs, ctx) {
+  const {digestEligible} = require("./lib/digestRecipients");
+  const {maskEmail} = require("./lib/emailDomain");
+  const to = []; const dropped = [];
+  for (const a of addrs) {
+    const authUser = await ctx.auth.getUserByEmail(a).catch(() => null);
+    let doc = {};
+    if (authUser) {
+      try { const s = await ctx.db.collection("users").doc(authUser.uid).get(); doc = s.exists ? s.data() : {}; } catch (_e) { /* flags unknown */ }
+    }
+    const r = digestEligible(authUser, doc, ctx.nowMs, {allowTest: true});
+    if (r.ok) to.push(a); else dropped.push({address: maskEmail(a), why: r.why});
+  }
+  return {to, dropped};
+}
+
 exports.dailyActivityDigest = onSchedule(
     {schedule: "0 7 * * *", timeZone: core.TZ, region: "us-central1", memory: "512MiB", timeoutSeconds: 120, maxInstances: 1,
       secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK]},
@@ -69,7 +93,10 @@ exports.dailyActivityDigest = onSchedule(
       try {
         const to = String(process.env.DIGEST_RECIPIENTS || "").split(",").map((s) => s.trim()).filter(Boolean);
         if (!to.length) throw new Error("DIGEST_RECIPIENTS is not set");
-        const r = await runDigest(admin.firestore(), date, {to, auth: admin.auth()});
+        const pick = await filterRecipients(to, {auth: admin.auth(), db: admin.firestore(), nowMs: Date.now()});
+        if (pick.dropped.length) await opsAlert("warn", "Daily digest: recipient(s) left out", {date, dropped: pick.dropped});
+        if (!pick.to.length) throw new Error(`no DIGEST_RECIPIENTS address is a verified, active account (${pick.dropped.map((d) => d.why).join(", ")})`);
+        const r = await runDigest(admin.firestore(), date, {to: pick.to, auth: admin.auth()});
         logger.info("dailyActivityDigest", {date, sent: r.sent, of: r.of, errors: r.metrics.errors.length});
         // 2026-11-30: a day with over 5% of mail bouncing gets an alert.
         if (core.bounceAlert(r.metrics)) {
@@ -92,3 +119,4 @@ exports.listDailyMetrics = onCall({region: "us-central1", memory: "256MiB", time
 });
 
 module.exports.runDigest = runDigest;
+module.exports.filterRecipients = filterRecipients;
