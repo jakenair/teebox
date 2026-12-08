@@ -4740,7 +4740,11 @@ function renderShopStats() {
   renderShipItBanner(orders);
   const totalRevenue = orders.reduce((sum, o) => sum + orderItemDollars(o), 0);
   const itemsSold = orders.length;
-  const activeListings = listings.filter(l => l.status !== 'sold').length;
+  // 2026-12-07 (Jake): the tile counts LIVE listings only: active, not
+  // expired, and the owner can take payment. Hidden/expired/pending don't count.
+  const _liveReady = !ownerPayoutsUnready(window.SHOP_DATA.profile);
+  const activeListings = listings.filter(l => _liveReady && l.status === 'active' &&
+    !(typeof isListingExpired === 'function' && isListingExpired(l))).length;
   const avgSale = itemsSold > 0 ? totalRevenue / itemsSold : 0;
   const totalViews = listings.reduce((sum, l) => sum + getListingViews(l), 0);
   // Conversion rate: views → sales. Uses lifetime totals so it stays
@@ -4758,7 +4762,7 @@ function renderShopStats() {
     const waiting = listings.filter(l => (_unready && l.status === 'active') ||
       (l.status === 'hidden' && (l.hiddenReason === 'awaiting_payouts' || l.hiddenReason === 'payouts_pending'))).length;
     const subA = document.querySelector('#statActive + .stat-sub');
-    if (subA) subA.textContent = waiting > 0 ? `${waiting} waiting on payout setup` : 'Currently for sale';
+    if (subA) subA.textContent = waiting > 0 ? `${waiting} waiting on payouts` : 'Currently for sale';
   } catch (_e) {}
   // r345: the Featured Sellers bar as a progress line in the seller's own
   // numbers. Counted the way the feed counts (live + photographed), not the
@@ -5010,10 +5014,10 @@ function renderShopTables() {
     const awaitingBar = (ownerUnready && awaitingN > 0)
       ? `<div class="stripe-connect-banner cta awaiting-payouts-banner" style="margin-bottom:12px">
            <div>
-             <strong>Live, but buyers can’t pay yet</strong>
-             <span>Set up payouts so buyers can check out. About 3 minutes. Listings without payouts are hidden after 8 days and come back when you finish.</span>
+             <strong>Your listings are saved but hidden until you set up payouts.</strong>
+             <span>Set up payouts and they go live right away.</span>
            </div>
-           <button class="btn-stripe-connect" data-action="stripe-connect" data-surface="awaiting_banner" type="button">Finish payout setup</button>
+           <button class="btn-stripe-connect" data-action="stripe-connect" data-surface="awaiting_banner" type="button">Set up payouts</button>
          </div>`
       : '';
     activeEl.innerHTML = `
@@ -14212,7 +14216,7 @@ window.addEventListener('pageshow', (ev) => {
   showStripeConnecting(false);
   document.querySelectorAll('[data-action="stripe-connect"][disabled]').forEach((b) => {
     b.disabled = false;
-    if (/Connecting to Stripe/.test(b.textContent)) b.textContent = 'Finish payout setup';
+    if (/Connecting to Stripe/.test(b.textContent)) b.textContent = 'Set up payouts';
   });
 });
 A['close-seller-age']        = () => {
@@ -14396,7 +14400,10 @@ A['stripe-connect']          = async (_el, _ev, opts) => {
       try { window.maybeShowVerifyBanner && window.maybeShowVerifyBanner(window.CURRENT_USER, { force: true }); } catch (_e) {}
       showToast('Verify your email to set up payouts — tap the link in your inbox (Resend is on the banner).', 'error');
     } else {
-      showToast('Could not start Stripe setup. Try again.');
+      // 2026-12-07 (Jake): never fail silently. Error screen with a retry
+      // (js/app-auth.js tbStripeConnectFailed); the toast is only a fallback.
+      if (window.tbStripeConnectFailed) window.tbStripeConnectFailed();
+      else showToast('Couldn’t open Stripe. Try again.', 'error');
     }
   }
 };
