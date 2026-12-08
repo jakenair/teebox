@@ -523,7 +523,7 @@ exports.onOrderCreatedEmail = onDocumentCreated(
 
 // 2. Label created → buyer
 exports.onOrderLabelEmail = onDocumentUpdated(
-    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const before = event.data && event.data.before && event.data.before.data();
       const after = event.data && event.data.after && event.data.after.data();
@@ -553,7 +553,7 @@ exports.onOrderLabelEmail = onDocumentUpdated(
 // 4. Out for delivery
 // 5. Delivered (buyer + seller)
 exports.onOrderShippingStatusEmail = onDocumentUpdated(
-    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const before = event.data && event.data.before && event.data.before.data();
       const after = event.data && event.data.after && event.data.after.data();
@@ -640,7 +640,7 @@ exports.onOrderShippingStatusEmail = onDocumentUpdated(
 
 // 6. Funds released → seller
 exports.onPayoutReleasedEmail = onDocumentCreated(
-    {document: "payouts/{payoutId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "payouts/{payoutId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const payout = {id: event.params.payoutId, ...(event.data && event.data.data())};
       if (!payout || !payout.sellerId) return;
@@ -674,7 +674,7 @@ exports.onPayoutReleasedEmail = onDocumentCreated(
 
 // 7. Refund issued → buyer
 exports.onRefundEmail = onDocumentCreated(
-    {document: "refunds/{refundId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "refunds/{refundId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const refund = {id: event.params.refundId, ...(event.data && event.data.data())};
       if (!refund || !refund.orderId) return;
@@ -703,7 +703,7 @@ exports.onRefundEmail = onDocumentCreated(
 
 // 8. Dispute opened → buyer + seller
 exports.onDisputeOpenedEmail = onDocumentCreated(
-    {document: "disputes/{disputeId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "disputes/{disputeId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const dispute = {id: event.params.disputeId, ...(event.data && event.data.data())};
       if (!dispute || !dispute.orderId) return;
