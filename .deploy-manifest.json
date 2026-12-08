@@ -103,8 +103,9 @@
     "region": "us-central1"
   },
   "confirmOrderDelivered": {
-    "at": "2026-08-27",
-    "sha": "59ad7e8b71c017f3f51140790f1d4b6fea8e185d"
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
+    "region": "us-central1"
   },
   "countListingCreate": {
     "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
@@ -150,8 +151,8 @@
     "sha": "57dc61d14a11724c23c729c453b763861cf1f185"
   },
   "dailyActivityDigest": {
-    "sha": "bdadefec7795555286b70787ed9b42e5c2519fe5",
-    "at": "2026-12-01",
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "dailyBingoMonitor": {
@@ -338,8 +339,8 @@
     "region": "us-central1"
   },
   "markOrderShipped": {
-    "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
-    "at": "2026-11-19",
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "messageHoldsDailyDigest": {
@@ -397,8 +398,9 @@
     "sha": null
   },
   "notifyOnNewMessage": {
-    "at": "2026-09-11",
-    "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
+    "region": "us-central1"
   },
   "notifyOnOfferCreated": {
     "at": "2026-05-29",
@@ -441,9 +443,14 @@
     "region": "us-central1"
   },
   "onDisputeOpenedEmail": {
-    "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
-    "at": "2026-11-19",
-    "region": "us-central1"
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "onListingLive": {
     "sha": "3a07701f5e7732223ea612ea0780bf8b59e288ff",
@@ -461,23 +468,39 @@
     "region": "us-central1"
   },
   "onOrderCreatedEmail": {
-    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
     "at": "2026-12-08",
     "region": "us-central1"
   },
   "onOrderLabelEmail": {
-    "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
-    "at": "2026-11-19",
-    "region": "us-central1"
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "onOrderShippingStatusEmail": {
-    "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
-    "at": "2026-11-19",
-    "region": "us-central1"
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "onPayoutReleasedEmail": {
-    "at": "2026-09-11",
-    "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "onPriceDropEventEmail": {
     "sha": "e9e470c3f62eda298bb22de06a3d6cf5812c06bc",
@@ -485,9 +508,14 @@
     "region": "us-central1"
   },
   "onRefundEmail": {
-    "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
-    "at": "2026-11-19",
-    "region": "us-central1"
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "onReportCreate": {
     "at": "2026-05-15",
@@ -696,8 +724,8 @@
     "region": "us-central1"
   },
   "resendWebhook": {
-    "sha": "bdadefec7795555286b70787ed9b42e5c2519fe5",
-    "at": "2026-12-01",
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "reviewBulkUpload": {
@@ -763,8 +791,8 @@
     "sha": null
   },
   "setAccountEmail": {
-    "sha": "f9b42aa197603968b6e5f9bc1d52f362105723c6",
-    "at": "2026-11-13",
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "setMarketingPause": {
@@ -779,9 +807,14 @@
     "sha": "abdeaf622eae4f5b34602997bc61d87b48a124fd"
   },
   "shipByReminders": {
-    "sha": "2618409c653b4f431c0e80249f8eae617e10fb54",
-    "at": "2026-11-24",
-    "region": "us-central1"
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "shippingAdjustmentsDigest": {
     "sha": "2618409c653b4f431c0e80249f8eae617e10fb54",
@@ -789,8 +822,8 @@
     "region": "us-central1"
   },
   "shippoTrackingWebhook": {
-    "sha": "2618409c653b4f431c0e80249f8eae617e10fb54",
-    "at": "2026-11-24",
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "smokeProUpgrade": {
@@ -896,8 +929,8 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "welcomeOnFirstProfileWrite": {
-    "sha": "2901fe104dbfce22f689ec84f44bfe70d5b33d7e",
-    "at": "2026-12-03",
+    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "winBackScheduler": {
