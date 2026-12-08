@@ -878,6 +878,10 @@ window.tbEvent = function (name, surface) {
   #stripeConnectingOverlay { position: fixed; inset: 0; z-index: 1200; background: var(--white); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; font-weight: 700; font-size: 15px; color: var(--gray-800); text-align: center; padding: 24px; }
   #stripeConnectingOverlay.open { display: flex; }
   #stripeConnectingCancel[hidden] { display: none; }
+  #stripeConnectingOverlay .sc-error { display: none; }
+  #stripeConnectingOverlay.is-error .sc-error { display: block; }
+  #stripeConnectingOverlay.is-error .sc-error-actions { display: flex; gap: 10px; width: 100%; max-width: 320px; }
+  #stripeConnectingOverlay.is-error .sc-busy, #stripeConnectingOverlay.is-error .tb-spin { display: none !important; }
   /* r422: "Almost live" banner (My Shop + own storefront): stack the button
      under the copy on phones so the text isn't squeezed into a thin column. */
   @media (max-width: 560px) {
@@ -9119,9 +9123,15 @@ window.tbEvent = function (name, surface) {
      toast-only feedback read as a dead tap). -->
 <div id="stripeConnectingOverlay" role="status" aria-live="polite" aria-hidden="true">
   <div class="tb-spin" aria-hidden="true"></div>
-  <div>Connecting to Stripe…</div>
-  <div id="stripeConnectingSlow" style="font-weight:500;font-size:12.5px;color:var(--gray-500);">Secure payout setup · about 3 minutes</div>
-  <button type="button" id="stripeConnectingCancel" class="btn-full ghost" style="max-width:200px;margin-top:4px" hidden>Cancel</button>
+  <div class="sc-busy">Connecting to Stripe…</div>
+  <div id="stripeConnectingSlow" class="sc-busy" style="font-weight:500;font-size:12.5px;color:var(--gray-500);">Secure payout setup · about 3 minutes</div>
+  <button type="button" id="stripeConnectingCancel" class="btn-full ghost sc-busy" style="max-width:200px;margin-top:4px" hidden>Cancel</button>
+  <!-- 2026-12-07: shown when the Stripe link call fails (js/app-auth.js tbStripeConnectFailed). Never fail silently. -->
+  <div id="stripeConnectError" class="sc-error" role="alert">Couldn’t open Stripe. Try again.</div>
+  <div class="sc-error sc-error-actions">
+    <button type="button" id="stripeConnectClose" class="btn-full ghost">Close</button>
+    <button type="button" id="stripeConnectRetry" class="btn-full green">Try again</button>
+  </div>
 </div>
 
 <!-- SEARCH -->

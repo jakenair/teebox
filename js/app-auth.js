@@ -1602,6 +1602,24 @@
     window.handleSellClick();
   });
 
+  // 2026-12-07 (Jake): if the Stripe link call fails, the seller sees a clear
+  // error with a retry instead of a 3-second toast. Called from the
+  // stripe-connect action's catch; every way out clears the error state.
+  window.tbStripeConnectFailed = function() {
+    const ov = document.getElementById('stripeConnectingOverlay');
+    if (!ov) return;
+    ov.classList.add('open', 'is-error'); ov.setAttribute('aria-hidden', 'false');
+    window.tbEvent && window.tbEvent('payout_setup_failed', 'stripe_link');
+    const retry = document.getElementById('stripeConnectRetry'); if (retry) retry.focus();
+  };
+  document.addEventListener('click', (e) => {
+    const t = e.target && e.target.closest && e.target.closest('#stripeConnectRetry, #stripeConnectClose');
+    if (!t) return;
+    const ov = document.getElementById('stripeConnectingOverlay');
+    if (ov) { ov.classList.remove('is-error', 'open'); ov.setAttribute('aria-hidden', 'true'); }
+    if (t.id === 'stripeConnectRetry' && window.__actions && window.__actions['stripe-connect']) window.__actions['stripe-connect'](null, null, {});
+  });
+
   window.handleSellClick = async function() {
     // Guest? Show the friendly "Sign in to start selling" prompt and
     // remember the intent so we resume the seller-verification flow
