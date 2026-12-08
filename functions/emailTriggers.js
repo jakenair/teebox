@@ -38,6 +38,7 @@ const {
   CATEGORIES,
   RESEND_API_KEY,
   UNSUBSCRIBE_SECRET,
+  UNREACHABLE_REASONS,
 } = require("./lib/email");
 const {resolveUserEmail} = require("./lib/emailRecipient");
 
@@ -192,31 +193,21 @@ exports.resendWebhook = onRequest(
       const evt = req.body || {};
       const type = evt.type || "";
       const data = evt.data || {};
-      const email = (data.to && data.to[0]) || data.email || null;
-      const bounceType = (data.bounce && data.bounce.type) || data.bounce_type || null;
 
       const db = admin.firestore();
 
       try {
-        // Resolve uid from emailSends if we have one.
-        let uid = null;
-        if (email) {
-          const sends = await db
-              .collection("emailSends")
-              .where("to", "==", email)
-              .orderBy("sentAt", "desc")
-              .limit(1)
-              .get();
-          if (!sends.empty) uid = sends.docs[0].data().uid || null;
-        }
-
         switch (type) {
           // 2026-11-30: bounces and complaints go through lib/bounceHandling
           // (Resend's "Permanent" was never recognised as a hard bounce here).
+          // 2026-12-07: email.suppressed too, and a Transient bounce to a
+          // domain that cannot receive mail suppresses at once.
           case "email.bounced":
-          case "email.complained": {
+          case "email.complained":
+          case "email.suppressed": {
             const out = await require("./lib/bounceHandling").handleDeliveryFailure(
-                db, admin.firestore.FieldValue.serverTimestamp(), {type, data});
+                db, admin.firestore.FieldValue.serverTimestamp(), {type, data}, Date.now(),
+                {checkDomain: require("./lib/emailDomain").checkEmailDomain});
             logger.info("resendWebhook: delivery failure", {type, action: out.action, kind: out.kind || null,
               softCount: out.softCount == null ? null : out.softCount, hasUid: !!out.uid});
             break;
@@ -225,7 +216,9 @@ exports.resendWebhook = onRequest(
           case "email.opened":
           case "email.clicked":
           case "email.sent": {
-            // Update emailSends/{id} if Resend includes our internal id.
+            // Update emailSends by Resend id. 2026-12-07: never overwrite a
+            // bounced/complained/suppressed status, never move backwards
+            // (Resend events arrive out of order).
             const status = type.replace("email.", "");
             const resendId = data.email_id || data.id || null;
             if (resendId) {
@@ -235,7 +228,9 @@ exports.resendWebhook = onRequest(
                   .limit(1)
                   .get();
               if (!matches.empty) {
-                await matches.docs[0].ref.set({status}, {merge: true});
+                const doc = matches.docs[0];
+                const next = require("./lib/bounceHandling").nextStatus((doc.data() || {}).status, status);
+                if (next) await doc.ref.set({status: next}, {merge: true});
               }
             }
             break;
@@ -300,6 +295,67 @@ async function recordEmailMiss({uid, template, orderId, reason}) {
   } catch (e) {
     logger.error("recordEmailMiss: emailSends write failed", e.message || e);
   }
+}
+
+/**
+ * 2026-12-07 (bounce fix): an order email was skipped because the address is
+ * on the bounce/complaint suppression list or its domain can't receive mail.
+ * Logs it (address masked) and sends ONE ops alert per order + role, so the
+ * team can reach that buyer/seller another way. The claim lives on
+ * orderEmailState/{orderId}.unreachableAlerted.{role}, shared by every order
+ * email, so the shipped/refund/... emails for the same person don't alert
+ * again. Never throws.
+ * @param {{orderId: (string|null), role: string, uid: (string|null), template: string, reason: string, to: string}} p
+ * @return {Promise<{alerted: boolean}>}
+ */
+async function noteUnreachableOrderRecipient({orderId, role, uid, template, reason, to}) {
+  const {maskEmail} = require("./lib/emailDomain");
+  const address = maskEmail(to);
+  logger.warn("order email not sent: recipient unreachable",
+      {orderId: orderId || null, role, uid: uid || null, template, reason, address});
+  if (!orderId) return {alerted: false};
+  const db = admin.firestore();
+  const ref = db.collection("orderEmailState").doc(String(orderId));
+  let claimed;
+  try {
+    claimed = await db.runTransaction(async (tx) => {
+      const s = await tx.get(ref);
+      const st = s.exists ? (s.data() || {}) : {};
+      const prev = st.unreachableAlerted || {};
+      if (prev[role]) return false;
+      tx.set(ref, {orderId: String(orderId),
+        unreachableAlerted: {...prev, [role]: true},
+        unreachable: {...(st.unreachable || {}), [role]: reason}}, {merge: true});
+      return true;
+    });
+  } catch (e) {
+    // Can't tell whether it was alerted already: alerting twice beats never.
+    logger.error("noteUnreachableOrderRecipient: claim failed", {orderId, role, error: String(e && e.message || e)});
+    claimed = true;
+  }
+  if (!claimed) return {alerted: false};
+  await opsAlert("warn", `Order email not sent: ${role} can't be emailed`, {
+    orderId: String(orderId), role, uid: uid || null, template,
+    reason: reason === "suppressed" ? "address on bounce/complaint suppression list" : "email domain can't receive mail",
+    address, action: `reach the ${role} another way (in-app message, phone on the order)`,
+  });
+  return {alerted: true};
+}
+
+/**
+ * sendTemplated for an order email, plus the unreachable-recipient alert.
+ * Returns sendTemplated's result unchanged.
+ * @param {{orderId: (string|null), role: string}} meta
+ * @param {object} args sendTemplated arguments
+ * @return {Promise<object>}
+ */
+async function sendOrderEmail(meta, args) {
+  const res = await sendTemplated(args);
+  if (res && res.skipped && UNREACHABLE_REASONS.has(res.reason)) {
+    await noteUnreachableOrderRecipient({orderId: meta.orderId, role: meta.role, uid: args.uid,
+      template: args.templateName, reason: res.reason, to: args.to});
+  }
+  return res;
 }
 
 // Resolve a party's deliverable address: Firebase Auth is canonical, the
@@ -417,7 +473,10 @@ exports.onOrderCreatedEmail = onDocumentCreated(
             });
             return {role: r.role, ok: true};
           }
-          const res = await sendTemplated({
+          // Suppressed / undeliverable-domain skips come back settled
+          // (skipped), so they never retry or reach the "failed twice"
+          // alert; sendOrderEmail sends one ops alert per order + role.
+          const res = await sendOrderEmail({orderId: order.id, role: r.role}, {
             category: CATEGORIES.TRANSACTIONAL,
             templateCategory: "transactional",
             templateName: r.template,
@@ -458,7 +517,7 @@ exports.onOrderCreatedEmail = onDocumentCreated(
 
 // 2. Label created → buyer
 exports.onOrderLabelEmail = onDocumentUpdated(
-    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const before = event.data && event.data.before && event.data.before.data();
       const after = event.data && event.data.after && event.data.after.data();
@@ -473,7 +532,7 @@ exports.onOrderLabelEmail = onDocumentUpdated(
           orderId: order.id, reason: "no buyer email (auth + doc both empty)"});
         return;
       }
-      await sendTemplated({
+      await sendOrderEmail({orderId: order.id, role: "buyer"}, {
         category: CATEGORIES.TRANSACTIONAL,
         templateCategory: "transactional",
         templateName: "LabelCreated",
@@ -488,7 +547,7 @@ exports.onOrderLabelEmail = onDocumentUpdated(
 // 4. Out for delivery
 // 5. Delivered (buyer + seller)
 exports.onOrderShippingStatusEmail = onDocumentUpdated(
-    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "orders/{orderId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const before = event.data && event.data.before && event.data.before.data();
       const after = event.data && event.data.after && event.data.after.data();
@@ -531,7 +590,7 @@ exports.onOrderShippingStatusEmail = onDocumentUpdated(
           const {uid: buyerUid, email: buyerEmail} =
             await resolvePartyEmail(buyer, order.buyerId);
           if (buyerEmail) {
-            await sendTemplated({
+            await sendOrderEmail({orderId: order.id, role: "buyer"}, {
               category: CATEGORIES.TRANSACTIONAL,
               templateCategory: "transactional",
               templateName: "OrderOutForDelivery",
@@ -575,7 +634,7 @@ exports.onOrderShippingStatusEmail = onDocumentUpdated(
 
 // 6. Funds released → seller
 exports.onPayoutReleasedEmail = onDocumentCreated(
-    {document: "payouts/{payoutId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "payouts/{payoutId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const payout = {id: event.params.payoutId, ...(event.data && event.data.data())};
       if (!payout || !payout.sellerId) return;
@@ -596,7 +655,7 @@ exports.onPayoutReleasedEmail = onDocumentCreated(
       const order = orderSnap && orderSnap.exists ?
         {id: orderSnap.id, ...orderSnap.data()} :
         {};
-      await sendTemplated({
+      await sendOrderEmail({orderId: payout.orderId || null, role: "seller"}, {
         category: CATEGORIES.TRANSACTIONAL,
         templateCategory: "transactional",
         templateName: "FundsReleased",
@@ -609,7 +668,7 @@ exports.onPayoutReleasedEmail = onDocumentCreated(
 
 // 7. Refund issued → buyer
 exports.onRefundEmail = onDocumentCreated(
-    {document: "refunds/{refundId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "refunds/{refundId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const refund = {id: event.params.refundId, ...(event.data && event.data.data())};
       if (!refund || !refund.orderId) return;
@@ -625,7 +684,7 @@ exports.onRefundEmail = onDocumentCreated(
           orderId: order.id, reason: "no buyer email (auth + doc both empty)"});
         return;
       }
-      await sendTemplated({
+      await sendOrderEmail({orderId: order.id, role: "buyer"}, {
         category: CATEGORIES.TRANSACTIONAL,
         templateCategory: "transactional",
         templateName: "RefundIssued",
@@ -638,7 +697,7 @@ exports.onRefundEmail = onDocumentCreated(
 
 // 8. Dispute opened → buyer + seller
 exports.onDisputeOpenedEmail = onDocumentCreated(
-    {document: "disputes/{disputeId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET], ...EMAIL_FN},
+    {document: "disputes/{disputeId}", secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK], ...EMAIL_FN},
     async (event) => {
       const dispute = {id: event.params.disputeId, ...(event.data && event.data.data())};
       if (!dispute || !dispute.orderId) return;
@@ -653,7 +712,7 @@ exports.onDisputeOpenedEmail = onDocumentCreated(
         resolvePartyEmail(seller, order.sellerId),
       ]);
       await Promise.allSettled([
-        b.email ? sendTemplated({
+        b.email ? sendOrderEmail({orderId: order.id, role: "buyer"}, {
           category: CATEGORIES.TRANSACTIONAL,
           templateCategory: "transactional",
           templateName: "DisputeOpenedBuyer",
@@ -662,7 +721,7 @@ exports.onDisputeOpenedEmail = onDocumentCreated(
           ctx,
         }) : recordEmailMiss({uid: b.uid, template: "DisputeOpenedBuyer",
           orderId: order.id, reason: "no buyer email (auth + doc both empty)"}),
-        s.email ? sendTemplated({
+        s.email ? sendOrderEmail({orderId: order.id, role: "seller"}, {
           category: CATEGORIES.TRANSACTIONAL,
           templateCategory: "transactional",
           templateName: "DisputeOpenedSeller",
@@ -919,11 +978,17 @@ exports.weeklyDigestScheduler = onSchedule(
           .get()
           .catch(() => null);
       if (!snap) return;
+      // 2026-12-07: only email-verified, active accounts (lib/digestRecipients).
+      // The Auth record is the address source; no users-doc fallback here.
+      const {digestEligible, tally} = require("./lib/digestRecipients");
+      const seen = [];
       for (const u of snap.docs) {
         const user = {uid: u.id, ...u.data()};
-        // 2026-11-16: users docs carry no email — resolve from Auth (doc fallback).
-        user.email = (await resolveUserEmail(user.uid, user.email, authEmailGetter)).email;
-        if (!user.email) continue;
+        const authUser = await admin.auth().getUser(user.uid).catch(() => null);
+        const ok = digestEligible(authUser, user, Date.now());
+        seen.push(ok);
+        if (!ok.ok) continue;
+        user.email = authUser.email;
         await sendTemplated({
           category: CATEGORIES.WEEKLY_DIGEST,
           templateCategory: "lifecycle",
@@ -933,6 +998,7 @@ exports.weeklyDigestScheduler = onSchedule(
           ctx: {user, items: []},
         });
       }
+      logger.info("weeklyDigestScheduler: recipients", tally(seen));
     },
 );
 
@@ -1315,7 +1381,7 @@ exports.markOrderShipped = onCall(
         const {uid: buyerUid, email: buyerEmail} =
           await resolvePartyEmail(buyer, order.buyerId);
         if (buyerEmail) {
-          await sendTemplated({
+          await sendOrderEmail({orderId: String(orderId), role: "buyer"}, {
             category: CATEGORIES.TRANSACTIONAL,
             templateCategory: "transactional",
             templateName: "OrderShipped",
@@ -1418,7 +1484,7 @@ exports.confirmOrderDelivered = onCall(
         const {uid: sellerUid, email: sellerEmail} =
           await resolvePartyEmail(seller, order.sellerId);
         if (sellerEmail) {
-          await sendTemplated({
+          await sendOrderEmail({orderId: String(orderId), role: "seller"}, {
             category: CATEGORIES.TRANSACTIONAL,
             templateCategory: "transactional",
             templateName: "DeliveredSeller",
@@ -1447,4 +1513,4 @@ exports.confirmOrderDelivered = onCall(
 // ═══════════════════════════════════════════════════════════════════════
 module.exports.__emailTriggersLoaded = true;
 // For shippingInfo.js (carrier tracking + ship-by reminders).
-module.exports._shared = {sendTemplated, loadOrderParties, resolvePartyEmail, recordEmailMiss};
+module.exports._shared = {sendTemplated, sendOrderEmail, noteUnreachableOrderRecipient, loadOrderParties, resolvePartyEmail, recordEmailMiss};

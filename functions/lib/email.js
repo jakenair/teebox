@@ -78,6 +78,34 @@ const CATEGORIES = Object.freeze({
 const TRANSACTIONAL_CATEGORIES = new Set([CATEGORIES.TRANSACTIONAL]);
 
 /**
+ * 2026-12-07 (bounce fix): transactional templates that DO honour the
+ * bounce/complaint suppression list. In December 59 of 90 bounces were
+ * repeats to addresses already on the list, because transactional mail
+ * skipped it. Only the list is applied (emailSuppressions by address key, and
+ * by uid when that doc was written for this same address); preferences and
+ * consent still never gate transactional mail. Security mail (password
+ * reset, verification, sign-in alerts) is deliberately NOT in this set.
+ */
+const SUPPRESSION_ENFORCED_TEMPLATES = new Set([
+  // order lifecycle
+  "OrderPlacedBuyer", "OrderPlacedSeller", "LabelCreated", "OrderShipped",
+  "OrderOutForDelivery", "DeliveredBuyer", "DeliveredSeller", "RefundIssued",
+  "DisputeOpenedBuyer", "DisputeOpenedSeller", "ShipReminder",
+  // welcome
+  "SignupWelcome",
+  // payouts (PayoutSetupReminder is category payoutReminders: already gated)
+  "FundsReleased", "PayoutFailed",
+  // digests
+  "DailyDigest", "WeeklyDigest",
+  // new-message notification (notifyOnNewMessage), 2026-12-07. List only:
+  // no verification gate, unverified buyers keep getting it.
+  "NewMessageDigest",
+]);
+
+/** Skip reasons meaning "this address can't be reached by email"; callers may alert. */
+const UNREACHABLE_REASONS = new Set(["suppressed", "undeliverable_domain"]);
+
+/**
  * Marketing categories — gated on GDPR-compliant affirmative consent
  * (users/{uid}.marketingConsent.granted === true). Adding a category here
  * makes it require opt-in; removing makes it transactional-equivalent
@@ -193,6 +221,32 @@ function allTestRecipients(to) {
 }
 
 /**
+ * Is this address on the bounce/complaint suppression list? Checks the
+ * address-key doc, then the uid doc — the uid doc only counts when it was
+ * written for this same address (or records no address), so a user who
+ * bounced and then changed their email is not cut off. Fails open.
+ * @param {{uid: (string|undefined), to: (string|string[])}} p
+ * @return {Promise<boolean>}
+ */
+async function onSuppressionList({uid, to}) {
+  if (typeof to !== "string") return false;
+  const db = admin.firestore();
+  try {
+    const key = require("./bounceHandling").addrKey(to);
+    if (key && (await db.collection("emailSuppressions").doc(key).get()).exists) return true;
+  } catch (_e) { /* fail open */ }
+  if (!uid) return false;
+  try {
+    const s = await db.collection("emailSuppressions").doc(uid).get();
+    if (!s.exists) return false;
+    const recorded = String((s.data() || {}).email || "").trim().toLowerCase();
+    return !recorded || recorded === to.trim().toLowerCase();
+  } catch (_e) {
+    return false;
+  }
+}
+
+/**
  * Check Firestore suppression + preference center + GDPR marketing consent.
  *
  * Order of checks:
@@ -208,13 +262,15 @@ function allTestRecipients(to) {
  *
  * Returns { allowed: boolean, reason?: string }.
  */
-async function preflightAllowed({uid, to, category}) {
-  // Transactional bypasses prefs + consent. A hard-bounce-suppressed
-  // address still gets transactional attempts; Resend's suppression
-  // list catches them at the send layer if the bounce was theirs.
-  // (Matches original behavior — change here would affect order
-  // confirmation deliverability and isn't in scope for this commit.)
-  if (isTransactional(category)) return {allowed: true};
+async function preflightAllowed({uid, to, category, enforceSuppression}) {
+  // Transactional bypasses prefs + consent. Most transactional mail also
+  // bypasses the suppression list; the templates in
+  // SUPPRESSION_ENFORCED_TEMPLATES (caller passes enforceSuppression) check
+  // the bounce/complaint list only (2026-12-07).
+  if (isTransactional(category)) {
+    if (!enforceSuppression) return {allowed: true};
+    return (await onSuppressionList({uid, to})) ? {allowed: false, reason: "suppressed"} : {allowed: true};
+  }
   const db = admin.firestore();
   // 2026-11-30: an address that bounced or complained is suppressed under a
   // key made from the address, with or without an account.
@@ -322,6 +378,19 @@ const RATE_LIMIT_BASE_MS = 500;
 const RATE_LIMIT_MAX_MS = 8000;
 let _sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Domain check (lib/emailDomain). Off inside `node --test` runs, which set
+// NODE_TEST_CONTEXT, so unit tests never make real DNS lookups; tests that
+// cover it install a fake with __setDomainCheckForTests. Cloud Functions
+// never set that variable.
+let _domainCheck = process.env.NODE_TEST_CONTEXT ? null :
+  (addr) => require("./emailDomain").checkEmailDomain(addr);
+
+/** Masked address(es) for logs; pure. */
+function maskTo(to) {
+  const {maskEmail} = require("./emailDomain");
+  return Array.isArray(to) ? to.map(maskEmail) : maskEmail(to);
+}
+
 /** Is this Resend error (returned or thrown) a per-second rate limit? Pure. */
 function isRateLimitError(err) {
   if (!err || typeof err !== "object") return false;
@@ -392,7 +461,10 @@ async function sendEmail(opts) {
     replyTo,
     from: fromOverride,
     idempotencyKey: explicitIdempotencyKey,
+    enforceSuppression: enforceOverride,
   } = opts || {};
+  const enforceSuppression = enforceOverride === undefined ?
+    SUPPRESSION_ENFORCED_TEMPLATES.has(template) : !!enforceOverride;
 
   if (!to || !subject) {
     logger.warn("sendEmail: missing to/subject", {to, subject});
@@ -418,9 +490,10 @@ async function sendEmail(opts) {
   }
 
   // Preference + suppression check.
-  const gate = await preflightAllowed({uid, to, category});
+  const gate = await preflightAllowed({uid, to, category, enforceSuppression});
   if (!gate.allowed) {
-    logger.info(`sendEmail skipped (${gate.reason})`, {to, category, template});
+    // 2026-12-07: the address is masked in logs (it stays in emailSends).
+    logger.info(`sendEmail skipped (${gate.reason})`, {to: maskTo(to), uid: uid || null, category, template});
     await recordSend({to, uid, category, template, status: `skipped-${gate.reason}`});
     return {skipped: true, reason: gate.reason};
   }
@@ -442,10 +515,29 @@ async function sendEmail(opts) {
   const resend = getResend();
   if (!resend) {
     logger.info(
-        `[email skipped] RESEND_API_KEY not set — would send "${subject}" to ${to}`,
+        `[email skipped] RESEND_API_KEY not set — would send "${subject}" to ${maskTo(to)}`,
     );
     await recordSend({to, uid, category, template, status: "skipped-no-key"});
     return {skipped: true, reason: "no-key"};
+  }
+
+  // 2026-12-07: a domain that can't receive mail (typo, dead domain) is not
+  // sent to. Only a definite DNS answer skips; a timeout or SERVFAIL is
+  // "unknown" and sends as before. Every recipient must be undeliverable.
+  if (_domainCheck) {
+    const list = (Array.isArray(to) ? to : [to]).filter(Boolean);
+    let bad = 0; let why = "";
+    for (const addr of list) {
+      try {
+        const r = await _domainCheck(addr);
+        if (r && r.status === "undeliverable") { bad++; why = why || r.why; }
+      } catch (_e) { /* unknown: allow */ }
+    }
+    if (list.length && bad === list.length) {
+      logger.warn("sendEmail skipped (undeliverable_domain)", {to: maskTo(to), uid: uid || null, category, template, why});
+      await recordSend({to, uid, category, template, status: "skipped-undeliverable_domain", error: why});
+      return {skipped: true, reason: "undeliverable_domain"};
+    }
   }
 
   // RFC 8058 one-click + List-Unsubscribe headers for non-transactional.
@@ -497,7 +589,7 @@ async function sendEmail(opts) {
           (typeof result.error === "string" ? result.error :
             JSON.stringify(result.error)))) ||
         "unknown Resend API error";
-      logger.error("sendEmail Resend API error", {err: errMsg, template, to});
+      logger.error("sendEmail Resend API error", {err: errMsg, template, to: maskTo(to)});
       await recordSend({
         to, uid, category, template,
         status: "send-error",
@@ -512,7 +604,7 @@ async function sendEmail(opts) {
     logger.error("sendEmail Resend error", {
       err: e.message || String(e),
       template,
-      to,
+      to: maskTo(to),
     });
     await recordSend({
       to,
@@ -532,7 +624,12 @@ module.exports = {
   isRateLimitError, // pure; exported for tests
   rateLimitDelayMs, // pure; exported for tests
   __setSleepForTests: (fn) => { _sleep = fn; },
+  __setDomainCheckForTests: (fn) => { _domainCheck = fn; },
   preflightAllowed, // read-only marketing gate (stillAvailableRecheck reuses it)
+  onSuppressionList,
+  maskTo,
+  SUPPRESSION_ENFORCED_TEMPLATES,
+  UNREACHABLE_REASONS,
   makeUnsubscribeUrl,
   verifyUnsubscribeToken,
   isTransactional,

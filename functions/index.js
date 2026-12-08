@@ -5480,6 +5480,22 @@ exports.welcomeOnFirstProfileWrite = onDocumentCreated(
       }
       const u = await lookupUser(uid);
       if (!u || !u.email) return;
+      // 2026-12-07: soft flag when the address's domain can't receive mail
+      // (typo or dead domain). Never blocks sign-up; only a definite DNS
+      // answer of "undeliverable" writes, so a normal signup costs no write.
+      // sendEmail below skips such an address on its own (undeliverable_domain).
+      try {
+        const ED = require("./lib/emailDomain");
+        const r = await ED.checkEmailDomain(u.email);
+        if (r.status === ED.UNDELIVERABLE) {
+          await admin.firestore().collection("users").doc(uid)
+              .update(ED.profileFlag(r, admin.firestore.FieldValue.serverTimestamp()));
+          logger.warn("welcomeOnFirstProfileWrite: email domain can't receive mail",
+              {uid, address: ED.maskEmail(u.email), why: r.why});
+        }
+      } catch (e) {
+        logger.warn("welcomeOnFirstProfileWrite: domain check failed", e && e.message);
+      }
       // Render via canonical <Base/> layout (SignupWelcome.jsx). Replaces
       // the legacy `emailShell` body which lacked the compliant footer
       // (CAN-SPAM exposure on every new signup).

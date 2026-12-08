@@ -123,7 +123,8 @@ async function notifyTracking(db, r) {
   const mail = async (templateName, party, fallbackUid, key) => {
     const {uid, email} = await E.resolvePartyEmail(party, fallbackUid);
     if (!email) return E.recordEmailMiss({uid, template: templateName, orderId: o.id, reason: "no email (auth + doc both empty)"});
-    return E.sendTemplated({category: CATEGORIES.TRANSACTIONAL, templateCategory: "transactional", templateName, to: email, uid,
+    const role = fallbackUid === o.sellerId ? "seller" : "buyer";
+    return E.sendOrderEmail({orderId: o.id, role}, {category: CATEGORIES.TRANSACTIONAL, templateCategory: "transactional", templateName, to: email, uid,
       ctx: {order: o, buyer, seller, listing, tracking}, idempotencyKey: `${key}-${o.id}`});
   };
   const push = (uid, title, body, kind) => sendPush(uid, {title, body, kind, deepLink: `teebox://order/${o.id}`, orderId: o.id}, "orders")
@@ -221,13 +222,13 @@ async function sendReminder(o, day) {
     kind: "ship-reminder", deepLink: `teebox://order/${o.id}`, orderId: o.id}, "orders").catch((e) => logger.error("ship reminder push failed", {orderId: o.id, error: String(e && e.message || e)}));
   const {uid, email} = await E.resolvePartyEmail(seller, o.sellerId);
   if (!email) return E.recordEmailMiss({uid, template: "ShipReminder", orderId: o.id, reason: "no seller email (auth + doc both empty)"});
-  return E.sendTemplated({category: CATEGORIES.TRANSACTIONAL, templateCategory: "transactional", templateName: "ShipReminder", to: email, uid,
+  return E.sendOrderEmail({orderId: o.id, role: "seller"}, {category: CATEGORIES.TRANSACTIONAL, templateCategory: "transactional", templateName: "ShipReminder", to: email, uid,
     ctx: {order: o, seller, listing, day, shipByDate: date}, idempotencyKey: `ship-reminder-${day}-${o.id}`});
 }
 
 exports.shipByReminders = onSchedule(
     {schedule: "0 9 * * *", timeZone: "America/Chicago", region: "us-central1", memory: "512MiB", timeoutSeconds: 120, maxInstances: 1,
-      secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET]},
+      secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK]},
     async () => { logger.info("shipByReminders", await runReminders(admin.firestore(), Date.now(), sendReminder)); },
 );
 
