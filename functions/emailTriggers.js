@@ -193,31 +193,21 @@ exports.resendWebhook = onRequest(
       const evt = req.body || {};
       const type = evt.type || "";
       const data = evt.data || {};
-      const email = (data.to && data.to[0]) || data.email || null;
-      const bounceType = (data.bounce && data.bounce.type) || data.bounce_type || null;
 
       const db = admin.firestore();
 
       try {
-        // Resolve uid from emailSends if we have one.
-        let uid = null;
-        if (email) {
-          const sends = await db
-              .collection("emailSends")
-              .where("to", "==", email)
-              .orderBy("sentAt", "desc")
-              .limit(1)
-              .get();
-          if (!sends.empty) uid = sends.docs[0].data().uid || null;
-        }
-
         switch (type) {
           // 2026-11-30: bounces and complaints go through lib/bounceHandling
           // (Resend's "Permanent" was never recognised as a hard bounce here).
+          // 2026-12-07: email.suppressed too, and a Transient bounce to a
+          // domain that cannot receive mail suppresses at once.
           case "email.bounced":
-          case "email.complained": {
+          case "email.complained":
+          case "email.suppressed": {
             const out = await require("./lib/bounceHandling").handleDeliveryFailure(
-                db, admin.firestore.FieldValue.serverTimestamp(), {type, data});
+                db, admin.firestore.FieldValue.serverTimestamp(), {type, data}, Date.now(),
+                {checkDomain: require("./lib/emailDomain").checkEmailDomain});
             logger.info("resendWebhook: delivery failure", {type, action: out.action, kind: out.kind || null,
               softCount: out.softCount == null ? null : out.softCount, hasUid: !!out.uid});
             break;
@@ -226,7 +216,9 @@ exports.resendWebhook = onRequest(
           case "email.opened":
           case "email.clicked":
           case "email.sent": {
-            // Update emailSends/{id} if Resend includes our internal id.
+            // Update emailSends by Resend id. 2026-12-07: never overwrite a
+            // bounced/complained/suppressed status, never move backwards
+            // (Resend events arrive out of order).
             const status = type.replace("email.", "");
             const resendId = data.email_id || data.id || null;
             if (resendId) {
@@ -236,7 +228,9 @@ exports.resendWebhook = onRequest(
                   .limit(1)
                   .get();
               if (!matches.empty) {
-                await matches.docs[0].ref.set({status}, {merge: true});
+                const doc = matches.docs[0];
+                const next = require("./lib/bounceHandling").nextStatus((doc.data() || {}).status, status);
+                if (next) await doc.ref.set({status: next}, {merge: true});
               }
             }
             break;
