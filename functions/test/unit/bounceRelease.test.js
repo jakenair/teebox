@@ -97,6 +97,23 @@ test("(a) the same templates still send to an address that is not suppressed", a
   assert.equal(calls.length, 5);
 });
 
+test("(c) new-message notification: suppressed address skipped via the notify seam; unverified recipient still gets it", async () => {
+  const notify = require(path.join(FN, "lib/notify")).notify;
+  const bounced = addr("msg-bounced");
+  const f = fakeFirestore({...suppressAddr(bounced), "users/u2": {emailVerified: false}});
+  useFake(f);
+  authUsers = {u2: {email: addr("msg-unverified"), emailVerified: false}};
+  const msg = (to, uid) => ({recipientUid: uid, email: {to, subject: "New message from S", html: "<p>x</p>",
+    category: "transactional", uid, template: "NewMessageDigest"}});
+  const a = await notify(msg(bounced, "u1"));
+  assert.equal(a.email.reason, "suppressed");
+  assert.equal(calls.length, 0);
+  const b = await notify(msg(addr("msg-unverified"), "u2"));
+  assert.equal(b.email.sent, true, "no verification gate");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(sends(f).map((x) => x.status).sort(), ["sent", "skipped-suppressed"]);
+});
+
 test("(a) security mail (not in the set) still bypasses the list", async () => {
   const to = addr("bounced");
   useFake(fakeFirestore(suppressAddr(to)));

@@ -97,6 +97,9 @@ const SUPPRESSION_ENFORCED_TEMPLATES = new Set([
   "FundsReleased", "PayoutFailed",
   // digests
   "DailyDigest", "WeeklyDigest",
+  // new-message notification (notifyOnNewMessage), 2026-12-07. List only:
+  // no verification gate, unverified buyers keep getting it.
+  "NewMessageDigest",
 ]);
 
 /** Skip reasons meaning "this address can't be reached by email"; callers may alert. */
