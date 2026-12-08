@@ -200,5 +200,5 @@ async function handleDeliveryFailure(db, stamp, evt, nowMs = Date.now(), opts = 
   return {action: "counted", uid, kind, softCount};
 }
 
-module.exports = {addrKey, normEmail, bounceKind, softTimes, nextStatus, suppressionDoc, handleDeliveryFailure,
+module.exports = {addrKey, normEmail, bounceKind, softTimes, nextStatus, suppressionDoc, suppress, handleDeliveryFailure,
   SOFT_LIMIT, SOFT_WINDOW_MS};
