@@ -63,13 +63,13 @@
     "note": "raw gcloud, topic teebox-budget-guard, env FUNCTION_SIGNATURE_TYPE=cloudevent GUARD_BUDGET_ID GUARD_EMAIL, RESEND_API_KEY"
   },
   "bulkCreateListings": {
-    "sha": "ea58bf3d4110173bbd7abfbe7cce2d5d8bbff2b3",
-    "at": "2026-12-06",
+    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "bulkPhotoSweep": {
-    "sha": "ea58bf3d4110173bbd7abfbe7cce2d5d8bbff2b3",
-    "at": "2026-12-06",
+    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "capiPurchaseOnOrderCreated": {
@@ -107,8 +107,8 @@
     "sha": "59ad7e8b71c017f3f51140790f1d4b6fea8e185d"
   },
   "countListingCreate": {
-    "sha": "ea58bf3d4110173bbd7abfbe7cce2d5d8bbff2b3",
-    "at": "2026-12-06",
+    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "createApiConnection": {
@@ -231,8 +231,8 @@
     "sha": null
   },
   "finishBulkListings": {
-    "sha": "ea58bf3d4110173bbd7abfbe7cce2d5d8bbff2b3",
-    "at": "2026-12-06",
+    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "freezeAccount": {
@@ -461,8 +461,8 @@
     "region": "us-central1"
   },
   "onOrderCreatedEmail": {
-    "sha": "2618409c653b4f431c0e80249f8eae617e10fb54",
-    "at": "2026-11-24",
+    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "onOrderLabelEmail": {
@@ -735,8 +735,8 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "sellerApi": {
-    "sha": "ea58bf3d4110173bbd7abfbe7cce2d5d8bbff2b3",
-    "at": "2026-12-06",
+    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
+    "at": "2026-12-08",
     "region": "us-central1"
   },
   "sendBrandedPasswordReset": {
