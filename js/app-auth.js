@@ -189,8 +189,10 @@
     /^(mg_|qa_)/.test(String(p.id || '')) || /^(mg_|qa_|pwbuyer_)/.test(String(p.sellerId || '')));
 
   try {
+    // 2026-12-08 P0: status filtered in the query (see loadListings).
     window.__listingsPrefetch = getDocs(query(
       collection(db, 'listings'),
+      where('status', 'in', ['active', 'pending']),
       orderBy('createdAt', 'desc'),
       limit(200)
     )).catch(() => null);
@@ -3621,8 +3623,13 @@
       // dropped to the newest 60). For You ranks the whole active catalog, so
       // every load needs all of it — ~85 docs today.
       const LISTINGS_FETCH_CAP = 200;
+      // 2026-12-08 P0: filter status IN THE QUERY. Newest-N then dropping hidden
+      // in JS let 846 staged hidden listings fill the whole page (empty feed).
+      // Uses the deployed status ASC + createdAt DESC index. 'pending' kept for
+      // parity with the JS filter below.
       const q = query(
         collection(db, 'listings'),
+        where('status', 'in', ['active', 'pending']),
         orderBy('createdAt', 'desc'),
         limit(LISTINGS_FETCH_CAP)
       );
@@ -3690,10 +3697,11 @@
     window.fetchMoreListings = async function fetchMoreListings() {
       if (!window.__feedCursor || window.__feedHasMore === false) return 0;
       try {
-        const { getFirestore, collection, query, orderBy, startAfter, limit, getDocs } =
+        const { getFirestore, collection, query, where, orderBy, startAfter, limit, getDocs } =
           await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
         const PAGE = 60;
-        const snap = await getDocs(query(collection(getFirestore(), 'listings'), orderBy('createdAt', 'desc'), startAfter(window.__feedCursor), limit(PAGE)));
+        // 2026-12-08 P0: same server-side status filter as the first page.
+        const snap = await getDocs(query(collection(getFirestore(), 'listings'), where('status', 'in', ['active', 'pending']), orderBy('createdAt', 'desc'), startAfter(window.__feedCursor), limit(PAGE)));
         window.__feedCursor = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
         window.__feedHasMore = snap.docs.length >= PAGE;
         const have = new Set((window.PRODUCTS || []).map(p => String(p.id)));
