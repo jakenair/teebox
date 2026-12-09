@@ -1674,8 +1674,12 @@ window.tbEvent = function (name, surface) {
   /* Card hover micro-tilt. Stays subtle — no parallax, just a small
      elevation cue when the user is about to click a product card. */
   .product-card { perspective: 1000px; }
-  .product-card:hover .product-img-wrap img { transform: scale(1.06); }
-  .product-card:hover .product-name { color: var(--green-700); }
+  /* 2.6.8: hover-only devices; on a phone a scroll moved the "hover" from
+     card to card and restyled the grid every frame. */
+  @media (hover: hover) {
+    .product-card:hover .product-img-wrap img { transform: scale(1.06); }
+    .product-card:hover .product-name { color: var(--green-700); }
+  }
 
   /* Skeleton shimmer for product cards while listings load. */
   @keyframes shimmerSweep { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
@@ -4162,6 +4166,17 @@ window.tbEvent = function (name, surface) {
   .profile-listing-price { order: 1; }
   .profile-listing-name { order: 2; margin: 2px 0 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; color: var(--gray-600); }
   .profile-listing > div:last-child:not(.profile-listing-name):not(.profile-listing-price):not(.profile-listing-img) { order: 3; }
+  /* Scroll smoothness (2.6.8): js/grid-window.js already keeps only the rows
+     near the screen in the DOM, so cards in these grids skip
+     content-visibility:auto. Its placeholder height (210/360px) never matched
+     the real card, so each row resized as it first rendered and the whole
+     grid re-laid out mid-scroll. Containment keeps a card's own changes
+     (image load, sold badge) from re-laying out its neighbours. */
+  .product-grid > .product-card { content-visibility: visible; contain: layout paint style; }
+  /* The "loading more" skeleton cards under the grid shimmer forever (a
+     background-position animation: a main-thread restyle + repaint every
+     frame, even off screen). Skipped while off screen; unchanged on screen. */
+  .feed-sentinel > .sk-card { content-visibility: auto; contain-intrinsic-size: auto 200px; }
   /* js/grid-window.js: a card far off screen is emptied to its outer box. */
 
   /* BROWSE page (2026-12-08, js/browse.js). Sits under the app header and

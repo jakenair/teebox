@@ -138,23 +138,37 @@
   }
 
   // Median ask of same brand+category peers, excluding the listing itself.
+  // 2.6.8 (scroll smoothness): each group's asks are sorted ONCE; a
+  // listing's "others" median is read by index instead of re-filtering and
+  // re-sorting the group for every listing (that was O(n·k log k) per rank,
+  // and the feed re-ranks on every page it fetches). Same numbers out.
   function peerIndex(items) {
     const g = new Map();
     for (const p of items) {
       const a = askOf(p); if (!a || !lc(p.brand)) continue;
       const k = lc(p.brand) + '|' + catKey(p);
-      if (!g.has(k)) g.set(k, []);
-      g.get(k).push({id: String(p.id), a});
+      if (!g.has(k)) g.set(k, {asks: [], own: new Map()});
+      const e = g.get(k); e.asks.push(a);
+      const id = String(p.id); e.own.set(id, (e.own.get(id) || []).concat(a));
     }
+    g.forEach((e) => e.asks.sort((x, y) => x - y));
     return g;
   }
   function peerMedian(p, idx, minPeers) {
-    const arr = idx.get(lc(p.brand) + '|' + catKey(p));
-    if (!arr) return 0;
-    const others = arr.filter((x) => x.id !== String(p.id)).map((x) => x.a).sort((a, b) => a - b);
-    if (others.length < minPeers) return 0;
-    const m = others.length >> 1;
-    return others.length % 2 ? others[m] : (others[m - 1] + others[m]) / 2;
+    const e = idx.get(lc(p.brand) + '|' + catKey(p));
+    if (!e) return 0;
+    // "Others" = the group minus every entry carrying this listing's id.
+    const mine = e.own.get(String(p.id)) || [];
+    const n = e.asks.length - mine.length;
+    if (n < minPeers) return 0;
+    if (!mine.length) {
+      const m = n >> 1;
+      return n % 2 ? e.asks[m] : (e.asks[m - 1] + e.asks[m]) / 2;
+    }
+    // Rare (a listing in its own group): drop its entries, then take the median.
+    const others = e.asks.slice(); mine.forEach((a) => others.splice(others.indexOf(a), 1));
+    const m = n >> 1;
+    return n % 2 ? others[m] : (others[m - 1] + others[m]) / 2;
   }
 
   function qualityPenalty(p, ctx) {
@@ -203,15 +217,37 @@
   function diversify(sorted, cfg) {
     const D = cfg.diversity || {};
     const W = Math.max(2, D.window || 6), mS = D.maxPerSeller || 2, mC = D.maxPerCategory || 3;
-    const pool = sorted.slice(), out = [];
-    const count = (arr, f, v) => arr.reduce((n, x) => n + (f(x) === v ? 1 : 0), 0);
+    // 2.6.8 (scroll smoothness): same greedy walk, without rescanning the
+    // whole pool at every step (O(n²); ~1 s per re-rank of 1,000 listings on
+    // a throttled phone, and the feed re-ranks on every page it fetches).
+    // All listings sharing a (seller, category) pair are equally allowed or
+    // blocked at any step, so "the first allowed listing in the pool" is
+    // always the front of one pair's queue: compare those fronts only.
     const sel = (p) => String(p.sellerId || ''), cat = (p) => lc(p.cat);
-    while (pool.length) {
-      const win = out.slice(-(W - 1));
-      let i = pool.findIndex((p) => count(win, sel, sel(p)) < mS && count(win, cat, cat(p)) < mC);
-      if (i < 0) i = pool.findIndex((p) => count(win, sel, sel(p)) < mS);
-      if (i < 0) i = 0;
-      out.push(pool.splice(i, 1)[0]);
+    const pairs = new Map(); // "seller\u0000cat" -> {s, c, q: [index...], h: head}
+    sorted.forEach((p, idx) => {
+      const s = sel(p), c = cat(p), k = s + '\u0000' + c;
+      let e = pairs.get(k); if (!e) { e = {s, c, q: [], h: 0}; pairs.set(k, e); }
+      e.q.push(idx);
+    });
+    const live = Array.from(pairs.values());
+    const out = [], keys = []; // keys[i] = [seller, cat] of out[i]
+    for (let left = sorted.length; left > 0; left--) {
+      const win = keys.slice(-(W - 1));
+      const nS = new Map(), nC = new Map();
+      win.forEach(([s, c]) => { nS.set(s, (nS.get(s) || 0) + 1); nC.set(c, (nC.get(c) || 0) + 1); });
+      let best = null, bestSel = null, bestAny = null;
+      for (const e of live) {
+        if (e.h >= e.q.length) continue;
+        const at = e.q[e.h];
+        if (!bestAny || at < bestAny.q[bestAny.h]) bestAny = e;
+        if ((nS.get(e.s) || 0) >= mS) continue;
+        if (!bestSel || at < bestSel.q[bestSel.h]) bestSel = e;
+        if ((nC.get(e.c) || 0) >= mC) continue;
+        if (!best || at < best.q[best.h]) best = e;
+      }
+      const e = best || bestSel || bestAny;
+      out.push(sorted[e.q[e.h++]]); keys.push([e.s, e.c]);
     }
     return out;
   }
@@ -226,11 +262,12 @@
     if (!slots.length || list.length <= from) return list;
     const out = list.slice();
     const S = (ctx.cfg.diversity || {}).maxPerSeller || 2, W = (ctx.cfg.diversity || {}).window || 6;
+    const dh = new Map(); const hd = (p) => { let v = dh.get(p); if (v === undefined) { v = hash01(ctx.seed + '#d' + p.id); dh.set(p, v); } return v; };
     for (const slot of slots) {
       const tail = out.slice(Math.max(from, slot + 1));
       if (!tail.length) break;
       tail.sort((a, b) => (((ctx.seen[String(a.id)] || 0) - (ctx.seen[String(b.id)] || 0)) ||
-        (hash01(ctx.seed + '#d' + a.id) - hash01(ctx.seed + '#d' + b.id))));
+        (hd(a) - hd(b))));
       const near = out.slice(Math.max(0, slot - W + 1), slot);
       const pick = tail.find((p) => near.filter((x) => String(x.sellerId) === String(p.sellerId)).length < S) || tail[0];
       out.splice(out.indexOf(pick), 1);
@@ -257,7 +294,8 @@
     const scored = elig.map((p) => ({p, s: score(p, ctx)}));
     // Ties (identical scores are rare) break on the seeded hash, never on
     // array order, so the result doesn't depend on how the data arrived.
-    scored.sort((a, b) => (b.s.score - a.s.score) || (hash01(ctx.seed + String(a.p.id)) - hash01(ctx.seed + String(b.p.id))));
+    scored.forEach((x) => { x.t = hash01(ctx.seed + String(x.p.id)); });
+    scored.sort((a, b) => (b.s.score - a.s.score) || (a.t - b.t));
     const list = discovery(diversify(scored.map((x) => x.p), cfg), ctx);
     const byId = new Map(scored.map((x) => [String(x.p.id), x.s]));
     const meta = new Map();

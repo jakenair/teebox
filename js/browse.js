@@ -196,6 +196,9 @@
       const tmp = document.createElement('div');
       tmp.innerHTML = list.slice(shown, to).map((p, i) => window.renderProductCardHtml(p, shown + i)).join('');
       const added = Array.from(tmp.children);
+      // Only the first page fades in; later pages land below the screen, where
+      // the animation only costs restyles mid-scroll (same as the home feed).
+      if (shown > 0) added.forEach((c) => { c.style.animation = 'none'; });
       added.forEach((c) => grid.appendChild(c));
       shown = to;
       hydrate(added);
