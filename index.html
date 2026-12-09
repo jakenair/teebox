@@ -2463,6 +2463,11 @@ window.tbEvent = function (name, surface) {
      No layout math needed — syncBarHeight() reads wrap.offsetHeight, which is
      now 0, so --cat-bar-h zeroes itself and main's top offset follows. */
   body:not(.is-native) .cat-bar-wrap { display: none; }
+  /* 2.6.8: phone web gets the app's search row back in the header (Home is
+     header + search, strip, grid). Only the search shows; the pills stay
+     hidden on web. syncBarHeight() re-measures, so main's offset follows. */
+  body.web-searchfirst:not(.is-native) .cat-bar-wrap { display: block; }
+  body.web-searchfirst:not(.is-native) .cat-bar .cat-pill { display: none !important; }
 
   /* r271 — hero 2x2 quick-action panel. .hero-featured is already a two-column
      grid, so four tiles fall into 2x2 with no new layout. Stays 2x2 on phones
@@ -2568,6 +2573,16 @@ window.tbEvent = function (name, surface) {
   /* r411 — Play sits next to Sign In at the right of the ribbon, so its menu
      hangs off the RIGHT edge (a left-anchored one ran off-screen at 1000px). */
   .play-menu { left: auto; right: 0; }
+  /* 2.6.8 Discover items in the Play menu: icon + name + one-liner. */
+  .play-menu { min-width: 268px; }
+  .play-menu .play-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; }
+  .play-item-ico { display: inline-flex; width: 18px; height: 18px; flex-shrink: 0; margin-top: 1px; color: var(--green-700); }
+  .play-item-ico .ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .play-item-pin .ico { fill: currentColor; stroke: none; }
+  .play-item-text { display: block; min-width: 0; font-weight: 600; color: var(--gray-900); }
+  .play-item-sub { display: block; margin-top: 1px; font-size: 12px; font-weight: 500; color: var(--gray-500); white-space: nowrap; }
+  .play-item-sub .app-teaser-flame { color: var(--gold-600); display: inline-block; vertical-align: -0.12em; }
+  .play-item-sub .app-teaser-flame .ico { width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 1.8; }
 
   .user-menu-wrap { position: relative; }
   .user-menu { position: absolute; top: calc(100% + 8px); right: 0; min-width: 200px; background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius-md); box-shadow: var(--shadow-card); padding: 6px; display: none; z-index: 120; }
@@ -4101,6 +4116,52 @@ window.tbEvent = function (name, surface) {
     }
     .product-grid > .product-card .sold-badge { top: 6px; right: 6px; font-size: 10px; padding: 3px 6px; }
   }
+  /* 2.6.8 (2026-12-08): ONE card at every width, on every listing grid (home,
+     Browse results, seller page): photo, price, a one-line title. Columns:
+     4 across at 1024px+ (desktop), 3 on tablets (601-1023px, our pick) and
+     phones (360-600px, as before), 2 under 360px. Thumbnails: the card's
+     sizes attribute matches these widths (renderProductCardHtml). */
+  .product-grid > .product-card .card-tags,
+  .product-grid > .product-card .card-signal,
+  .product-grid > .product-card .card-fav,
+  .product-grid > .product-card .photo-count-badge,
+  .product-grid > .product-card .product-badge,
+  .product-grid > .product-card .cond-pill,
+  .product-grid > .product-card .product-brand,
+  .product-grid > .product-card .product-spec,
+  .product-grid > .product-card .product-rating,
+  .product-grid > .product-card .card-meta-app,
+  .product-grid > .product-card .card-seller,
+  .product-grid > .product-card .product-btns { display: none; }
+  .product-grid > .product-card .product-body { padding: 9px 11px 11px; display: flex; flex-direction: column; }
+  .product-grid > .product-card .product-price { order: 1; border-top: 0; padding: 0; margin: 0; }
+  .product-grid > .product-card .product-price-val { font-family: var(--font-body); font-size: 15px; font-weight: 800; }
+  .product-grid > .product-card .product-name {
+    order: 2; position: static; width: auto; height: auto; clip: auto; margin: 2px 0 0; min-height: 0;
+    display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    font-size: 13px; font-weight: 500; line-height: 1.35; color: var(--gray-600);
+  }
+  .product-grid > .product-card .product-name a { color: inherit; }
+  .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  @media (min-width: 1024px) { .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; } }
+  @media (max-width: 600px) {
+    .product-grid { gap: 8px; }
+    .product-grid > .product-card .product-body { padding: 6px 7px 8px; }
+    .product-grid > .product-card .product-price-val { font-size: 13.5px; }
+    .product-grid > .product-card .product-name { font-size: 11.5px; margin-top: 1px; line-height: 1.3; }
+  }
+  @media (max-width: 359px) { .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* Seller page cards: same photo / price / one-line title. Owner-only
+     status badges and the Pin button stay (they are the owner's tools). */
+  .profile-listings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (min-width: 1024px) { .profile-listings { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 359px) { .profile-listings { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .profile-listing { display: flex; flex-direction: column; min-width: 0; }
+  .profile-listing .card-fav { display: none; }
+  .profile-listing-img { aspect-ratio: 4/5; }
+  .profile-listing-price { order: 1; }
+  .profile-listing-name { order: 2; margin: 2px 0 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; color: var(--gray-600); }
+  .profile-listing > div:last-child:not(.profile-listing-name):not(.profile-listing-price):not(.profile-listing-img) { order: 3; }
   /* js/grid-window.js: a card far off screen is emptied to its outer box. */
 
   /* BROWSE page (2026-12-08, js/browse.js). Sits under the app header and
@@ -5573,6 +5634,19 @@ window.tbEvent = function (name, surface) {
      brand pill-row / rating / on-card Buy Now hidden in-app.
      ══════════════════════════════════════════════════════════════════ */
   .app-filter-toolbar, .app-filter-chips, .card-meta-app { display: none; }
+  /* 2.6.8 phone web: filter bar folded behind a Filters pill. */
+  .web-filter-toggle { display: none; }
+  @media (max-width: 600px) {
+    body:not(.is-native) .web-filter-toggle { display: flex; margin: 0 0 10px; }
+    body:not(.is-native) .web-filter-toggle .app-filter-btn {
+      display: inline-flex; align-items: center; gap: 6px; position: relative;
+      background: var(--white); border: 1px solid var(--gray-200); border-radius: 999px;
+      padding: 8px 14px; font-family: var(--font-body); font-size: 13px; font-weight: 600;
+      color: var(--green-900); cursor: pointer;
+    }
+    body:not(.is-native) .web-filter-toggle .app-filter-btn .ico { width: 15px; height: 15px; }
+    body:not(.is-native) #homeLatest:not(.web-filters-open) #filterBar { display: none; }
+  }
   #filterSheetBackdrop { display: none; }
   @media (max-width: 900px) {
     /* Toolbar + chips */
@@ -6084,13 +6158,16 @@ window.tbEvent = function (name, surface) {
     <span data-ico="home" aria-hidden="true"></span>Home
   </button>
   <button class="bottom-nav-item" data-tab="search" data-action="open-browse" type="button">
-    <span data-ico="grid" aria-hidden="true"></span>Browse
+    <span data-ico="search" aria-hidden="true"></span>Browse
   </button>
   <button class="bottom-nav-item sell" data-tab="sell" data-action="handle-sell" type="button">
     <span data-ico="plus" aria-hidden="true"></span>Sell
   </button>
-  <button class="bottom-nav-item" data-tab="inbox" data-action="open-inbox" type="button">
-    <span data-ico="message" class="bn-icon" aria-hidden="true"><span class="unread-badge" aria-hidden="true"></span></span>Inbox
+  <!-- 2.6.8: web matches the app's tabs: Home, Browse, Sell, Activity, Profile
+       (applyAppShell relabels this same button in-app; data-tab stays "inbox"
+       so it can find it). -->
+  <button class="bottom-nav-item" data-tab="inbox" data-action="open-activity" type="button">
+    <span data-ico="activity" class="bn-icon" aria-hidden="true"><span class="unread-badge" aria-hidden="true"></span></span>Activity
   </button>
   <button class="bottom-nav-item" data-tab="account" data-action="open-profile-self" type="button">
     <span data-ico="user" aria-hidden="true"></span>Profile
@@ -7989,10 +8066,8 @@ window.tbEvent = function (name, surface) {
         <span class="mobile-nav-link-label">Browse</span>
         <span class="mobile-nav-link-chev">›</span>
       </a>
-      <a href="#trending" class="mobile-nav-link" data-action="close-mobile-nav-and-go" data-anchor="trending">
-        <span class="mobile-nav-link-label">Trending</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
+      <!-- 2.6.8: "Trending" link removed with the Trending section (it pointed
+           at #trending, which no longer exists). -->
 <!-- QA #4: "Drops" nav removed — DROPS=[] (feature retired v1.1); buildDrops()
      hides the #drops section, so this link scrolled to a hidden anchor ("leads
      nowhere"). Restore this link if/when curated Drops return. -->
@@ -8101,9 +8176,9 @@ window.tbEvent = function (name, surface) {
          The pill markup itself is NOT deleted (native depends on .cat-bar
          existing); the 8 category pills are CSS-hidden on web only. -->
     <div class="ribbon-item shop-menu-wrap" id="shopMenuWrap">
-      <button id="shopMenuBtn" class="ribbon-trigger" data-action="toggle-shop-menu" type="button"
-              title="Shop by category" aria-label="Shop by category"
-              aria-haspopup="menu" aria-expanded="false" aria-controls="shopMenu">
+      <!-- 2.6.8: Shop opens the Browse page (search + 12 category tiles). -->
+      <button id="shopMenuBtn" class="ribbon-trigger" data-action="open-browse" type="button"
+              title="Browse all categories" aria-label="Browse all categories">
         <span class="ribbon-icon" data-ico="sliders" aria-hidden="true"></span>
         <span class="ribbon-label">Shop</span>
       </button>
@@ -8133,9 +8208,11 @@ window.tbEvent = function (name, surface) {
         <span class="ribbon-label">Play</span>
       </button>
       <div class="user-menu shop-menu play-menu" id="playMenu" role="menu" aria-label="Play TeeBox games">
-        <a href="/?play=bingo" role="menuitem" class="user-menu-item" data-action="play-pick" data-play="open-bingo">Logo Bingo</a>
-        <a href="/?play=sunday-nine" role="menuitem" class="user-menu-item" data-action="play-pick" data-play="open-sunday-nine">Sunday Nine</a>
-        <a href="/?view=passport" role="menuitem" class="user-menu-item" data-action="play-pick" data-play="open-passport-feed">Passport</a>
+        <!-- 2.6.8 Discover: same three games as the menu's Discover rows, each
+             with its icon and one-liner; Bingo's line carries the streak. -->
+        <a href="/?play=bingo" role="menuitem" class="user-menu-item play-item" data-action="play-pick" data-play="open-bingo"><span class="play-item-ico" data-ico="flame" aria-hidden="true"></span><span class="play-item-text">Logo Bingo<span class="play-item-sub" id="playBingoSub">Guess today&rsquo;s nine courses</span></span></a>
+        <a href="/?play=sunday-nine" role="menuitem" class="user-menu-item play-item" data-action="play-pick" data-play="open-sunday-nine"><span class="play-item-ico" data-ico="golfball" aria-hidden="true"></span><span class="play-item-text">Sunday Nine<span class="play-item-sub">Today&rsquo;s nine-square golf grid</span></span></a>
+        <a href="/?view=passport" role="menuitem" class="user-menu-item play-item" data-action="play-pick" data-play="open-passport-feed"><span class="play-item-ico play-item-pin" data-ico="pin" aria-hidden="true"></span><span class="play-item-text">Passport<span class="play-item-sub">Stamp the courses you&rsquo;ve played</span></span></a>
       </div>
     </div>
     <!-- SIGNED-IN cluster -->
@@ -8301,55 +8378,10 @@ window.tbEvent = function (name, surface) {
   <!-- r397 thanks_nov: one-time founder thank-you banner (renderThanksNov),
        above the hero so it is on screen at open. -->
   <div class="seller-invite" id="thanksNovHost" style="display:none;padding-top:1rem;padding-bottom:1rem;"></div>
-  <section class="hero">
-    <div class="hero-inner">
-      <div>
-        <!-- r270 (homepage restructure, bump 1): "pro shop" is two words,
-             lowercase, in the gold serif <em>. H1 ONLY per the ruling — the
-             SEO title, meta description and JSON-LD are deliberately
-             untouched. -->
-        <h1 class="hero-title">Run your own<br/><em>pro shop</em></h1>
-        <p class="hero-sub">The golfer-to-golfer marketplace for clubs, apparel, and accessories. Secured payments and a flat 8.5% seller fee.</p>
-        <div class="hero-ctas">
-          <!-- r177: one dominant CTA. The old symmetric filled/ghost pill
-               pair with generic verbs read as templated; selling demotes to
-               an underlined text link (the nav gold "Sell" pill remains the
-               primary sell entry). -->
-          <button class="btn-primary" data-action="open-modal-buy">Shop clubs &amp; gear</button>
-          <button class="hero-sell-link" data-action="handle-sell" type="button">Sell your gear &rarr;</button>
-        </div>
-        <p class="hero-fee-proof">Keep more of your sale: flat 8.5% fee. eBay takes ~13%.</p>
-      </div>
-      <!-- r271 (homepage restructure, bump 2): the hero's right panel is now a
-           2x2 quick-action grid — the three things TeeBox does beyond buying,
-           plus Sell. This REPLACES the Most Viewed / "Brand New Marketplace"
-           widget; renderMostViewedWidget() no-ops safely because #heroMostViewed
-           is gone and it guards on the element.
-           Sell lives here now, which is what let the top-right nav Sell button
-           go. The whole .hero is already display:none under body.is-native, so
-           this panel is web-only for free. -->
-      <div class="hero-featured hero-quad" id="heroFeatured">
-        <!-- 2026-12-08 Home redesign: the Logo Bingo and Passport tiles moved
-             to the menu's Discover section (drawer) and the desktop Play menu.
-             Sell Now and Sunday Nine stay. -->
-        <button class="hq-tile hq-sell" data-action="handle-sell" type="button">
-          <span class="hq-ico" data-ico="plus" aria-hidden="true"></span>
-          <span class="hq-name">Sell Now</span>
-          <span class="hq-sub">List a club in a couple of minutes</span>
-        </button>
-        <!-- r410 — Sunday Nine takes slot 4 (founder, 2026-11-12). The Journal
-             moved to the site footer ("Journal · <latest article>") on every
-             page. Same tile shape as Logo Bingo: a button on the shared
-             open-sunday-nine action, which also writes /?play=sunday-nine. -->
-        <button class="hq-tile hq-s9" data-action="open-sunday-nine" type="button">
-          <span class="hq-ico" data-ico="golfball" aria-hidden="true"></span>
-          <span class="hq-name">Sunday Nine</span>
-          <span class="hq-sub">Today's nine-square golf grid</span>
-        </button>
-      </div>
-    </div>
-  </section>
-
+  <!-- 2.6.8 (2026-12-08): the hero ("Run your own pro shop", Sunday Nine and
+       Sell Now tiles) is gone. Home is header + search, the Featured Shops
+       strip, then the grid. Sunday Nine lives in Discover (menu + Play);
+       selling stays on the Sell tab and in the header/menu. -->
 
   <!-- Featured Shops on TeeBox: opt-in shops an admin has approved
        (featuredShops collection, /admin/featured-shops). Filled and unhidden
@@ -8397,18 +8429,10 @@ window.tbEvent = function (name, surface) {
        old header pills did. WEB-ONLY: #trending also renders in the native
        app, so the panel is hidden under body.is-native per the standing
        "every new section is web-only" ruling. -->
-  <!-- r345: "list 5, get featured" invite — signed-in visitors who have
-       nothing on the feed, rendered by renderSellerInvite(); Not now = 14 days.
-       Sellers under the bar get their progress in My Shop instead. -->
-  <div class="seller-invite" id="sellerInvite" style="display:none"></div>
-  <!-- r345: Featured Sellers — every seller with FEATURED_MIN_LISTINGS or more
-       active listings, derived from window.PRODUCTS by buildFeaturedSellers().
-       No .reveal: the section toggles display, and a hidden .reveal never gets
-       its .in class. Hidden until someone qualifies. -->
-  <div class="section" id="featuredSellers" style="display:none">
-    <div class="section-header"><h2 class="section-title">Featured Sellers</h2><span class="section-link" id="featuredSellersSub"></span></div>
-    <div class="fs-rail" id="featuredSellersRail"></div>
-  </div>
+  <!-- 2.6.8: the seller invite (#sellerInvite, which also hosted the one-time
+       thanks_nov banner) and the retired Featured Sellers rail are gone, so
+       nothing sits between the strip and the grid. Their JS guards on the
+       missing elements. -->
   <!-- 2026-12-08 Home redesign: the "Trending Now" ranked list is gone;
        Home goes straight from Featured Shops to the listings grid.
        buildTrending() no-ops when #trendingTable is absent. -->
@@ -8450,6 +8474,14 @@ window.tbEvent = function (name, surface) {
         <span class="app-sort-slot" id="appSortSlot"></span>
       </div>
       <div class="app-filter-chips" id="appFilterChips" hidden></div>
+      <!-- 2.6.8: phone WEB folds the filter bar behind one "Filters" pill (the
+           app already does this with its sheet), so listings start near the
+           top of the first screen. Desktop web keeps the open bar. -->
+      <div class="web-filter-toggle" id="webFilterToggle">
+        <button class="app-filter-btn" data-action="toggle-web-filters" type="button" aria-expanded="false" aria-controls="filterBar">
+          <span data-ico="sliders" aria-hidden="true"></span>Filters
+        </button>
+      </div>
 
       <div class="filter-bar" id="filterBar">
         <div class="filter-group filter-group-sort">
@@ -8503,6 +8535,12 @@ window.tbEvent = function (name, surface) {
       <script async src="/js/feed-rank-config.js?v=r462"></script>
       <script async src="/js/feed-rank.js?v=r462"></script>
       <script>
+      // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
+      (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
+        var sec = document.getElementById('homeLatest'); if (!sec) return;
+        var open = sec.classList.toggle('web-filters-open');
+        if (el && el.setAttribute) el.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
       (function bootPaintFeed() {
         try {
           if (window.__listingsLoaded) return;
@@ -8576,7 +8614,7 @@ window.tbEvent = function (name, surface) {
                 var thumb = w4 || safeUrl(photos[0] || '');
                 if (!thumb) { stopped = true; return; }
                 var srcset = (w4 && w8) ? (esc(w4) + ' 400w, ' + esc(w8) + ' 800w') : '';
-                var sizes = '(max-width: 359px) 46vw, (max-width: 600px) 31vw, 220px';
+                var sizes = '(max-width: 359px) 46vw, (max-width: 1023px) 31vw, 290px'; // 2.6.8: matches renderProductCardHtml
                 var ask = f.ask ? Number(f.ask.integerValue != null ? f.ask.integerValue : f.ask.doubleValue) : 0;
                 var eager = n < 4;
                 html.push('<div class="product-card" data-action="open-detail" data-product-id="' + esc(id) + '" data-boot="1">' +
