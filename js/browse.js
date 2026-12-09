@@ -75,6 +75,34 @@
   function setNavActive() {
     document.querySelectorAll('.bottom-nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'search'));
   }
+  // ── URL / history ────────────────────────────────────────────────────
+  // Browse owns ?view=browse (plus &cat=<tile> or &q=<search> for results),
+  // so Back from Browse returns to Home and the URL can be opened directly.
+  // One history entry per visit: opening pushes, moving inside replaces,
+  // closing from inside the app strips the params in place.
+  const BROWSE_STATE = 'tbBrowse';
+  const inBrowseEntry = () => !!(history.state && history.state[BROWSE_STATE]);
+  function browseUrl() {
+    const u = new URLSearchParams();
+    u.set('view', 'browse');
+    if (!$('browseResults').hidden) {
+      if (bf.q) u.set('q', bf.q); else if (bf.cat && bf.cat !== 'all') u.set('cat', bf.cat);
+    }
+    return location.pathname + '?' + u.toString() + location.hash;
+  }
+  function syncUrl() {
+    if (!isOpen()) return;
+    try {
+      const st = Object.assign({}, history.state || {}, { [BROWSE_STATE]: 1 });
+      if (inBrowseEntry()) history.replaceState(st, '', browseUrl());
+      else history.pushState(st, '', browseUrl());
+    } catch (_e) {}
+  }
+  function clearUrl() {
+    if (!inBrowseEntry()) return;
+    try { history.replaceState(null, '', location.pathname + location.hash); } catch (_e) {}
+  }
+
   function openBrowse() {
     const p = page(); if (!p) return;
     try { window.__closeShopMenu && window.__closeShopMenu(); } catch (_e) {}
@@ -86,13 +114,18 @@
     }
     showTiles();
     setNavActive();
+    syncUrl();
   }
-  function closeBrowse() {
+  function closeBrowse(fromHistory) {
     const p = page(); if (!p || !isOpen()) return;
+    if (fromHistory !== true) clearUrl();
     closeFilters();
     p.classList.remove('open');
     p.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('browse-open');
+    // Home is what shows under Browse. An action that closed Browse on its
+    // way to another surface sets its own tab right after this.
+    document.querySelectorAll('.bottom-nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'home'));
   }
   window.openBrowse = openBrowse;
   window.closeBrowse = closeBrowse;
@@ -123,6 +156,7 @@
     $('browseScroll').scrollTop = 0;
     renderFilterPanel();
     renderResults();
+    syncUrl();
   }
 
   // Base list for the brand menu: this category / search, no other filters.
@@ -230,6 +264,7 @@
     if (shown < list.length) { append(PAGE); return; }
     if (!moreRemote() || budget <= 0) { updateSentinel(); if (!list.length) showEmpty(); return; }
     fetching = true;
+    let reorder = false;
     const s = $('browseSentinel'); s.classList.add('loading');
     try {
       // A narrow category can find nothing in one page; fetch a few before
@@ -239,6 +274,17 @@
         const added = await window.fetchMoreListings();
         if (!(added > 0)) continue;
         const fresh = window.applyFilters(window.PRODUCTS || [], bf);
+        if (priceSort()) {
+          // A price sort has no "later" end: a cheaper match from the next
+          // page belongs above cards already shown. Take the full re-sorted
+          // list; if the shown part changed, re-render it below.
+          const had = new Set(list.map((p) => String(p.id)));
+          const gained = fresh.some((p) => !had.has(String(p.id)));
+          if (!reorder) reorder = fresh.slice(0, shown).some((p, i) => String(p.id) !== String(list[i] && list[i].id));
+          list = fresh;
+          if (gained) break;
+          continue;
+        }
         const seen = new Set(list.slice(0, shown).map((p) => String(p.id)));
         const extra = fresh.filter((p) => !seen.has(String(p.id)));
         list = list.slice(0, shown).concat(extra);
@@ -247,8 +293,22 @@
     } catch (_e) { /* the sentinel hides below */ }
     finally { fetching = false; s.classList.remove('loading'); }
     if (list.length) $('browseEmpty').hidden = true;
+    if (reorder) { reshow(shown + PAGE); return; }
     append(PAGE);
     if (!list.length && !(moreRemote() && budget > 0)) showEmpty();
+  }
+
+  const priceSort = () => bf.sort === 'price-asc' || bf.sort === 'price-desc';
+  // Re-render the first n of the (re-sorted) list in place, keeping the
+  // scroll offset, so the reader stays where they were in the price order.
+  function reshow(n) {
+    const sc = $('browseScroll'); const top = sc.scrollTop;
+    $('browseGrid').innerHTML = '';
+    shown = 0;
+    append(n);
+    $('browseGrid').querySelectorAll('.product-card').forEach((c) => { c.style.animation = 'none'; });
+    sc.scrollTop = top;
+    try { window.TBGridWindow && window.TBGridWindow.refillAll && window.TBGridWindow.refillAll(); } catch (_e) {}
   }
 
   function filtersActive() { return activeChips().length > 0; }
@@ -295,7 +355,7 @@
 
   A['open-browse'] = () => openBrowse();
   A['browse-open-cat'] = (el) => openCat(el.dataset.bcat);
-  A['browse-back'] = () => { closeFilters(); showTiles(); };
+  A['browse-back'] = () => { closeFilters(); showTiles(); syncUrl(); };
   A['browse-more'] = () => { budget = BUDGET; $('browseMore').hidden = true; $('browseEmpty').hidden = true; grow(); };
   A['browse-open-filters'] = () => openFilters();
   A['browse-close-filters'] = () => closeFilters();
@@ -332,6 +392,12 @@
     wrapClose('bn-home');
     wrapClose('filter-cat');
     wrapClose('shop-pick');
+    // Activity, Profile and Sell open over the app and, when closed, hand the
+    // tab bar back to Home. Close Browse first so what is on screen after
+    // they close matches the highlighted tab.
+    wrapClose('open-activity');
+    wrapClose('open-profile-self');
+    wrapClose('handle-sell');
     const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) && n >= 0 ? n : null; };
     let t = 0;
     const onPrice = () => { clearTimeout(t); t = setTimeout(() => { bf.min = num($('browseMin').value); bf.max = num($('browseMax').value); renderResults(); }, 350); };
@@ -368,9 +434,38 @@
     }
     // The listing feed re-loads (sign-in, refresh): refresh open results.
     window.addEventListener('teebox-listings-loaded', () => { if (isOpen() && !$('browseResults').hidden) rerender(); });
+    // Back / Forward across a Browse entry.
+    window.addEventListener('popstate', () => {
+      const u = new URLSearchParams(location.search);
+      if (u.get('view') !== 'browse') { if (isOpen()) closeBrowse(true); return; }
+      applyUrl(u);
+    });
+    // Opened directly at ?view=browse[&cat=…|&q=…].
+    const u0 = new URLSearchParams(location.search);
+    if (u0.get('view') === 'browse') {
+      try { history.replaceState(Object.assign({}, history.state || {}, { [BROWSE_STATE]: 1 }), '', location.href); } catch (_e) {}
+      applyUrl(u0);
+    }
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && $('browseFilters').classList.contains('open')) closeFilters();
     });
+  }
+
+  // Show what a ?view=browse URL names, without adding history.
+  function applyUrl(u) {
+    const cat = u.get('cat'); const q = (u.get('q') || '').trim();
+    const p = page(); if (!p) return;
+    if (!isOpen()) {
+      try { window.__closeShopMenu && window.__closeShopMenu(); } catch (_e) {}
+      p.classList.add('open');
+      p.setAttribute('aria-hidden', 'false');
+      document.body.classList.add('browse-open');
+      showTiles();
+    }
+    setNavActive();
+    if (q) { if (bf.q !== q || $('browseResults').hidden) openCat('all', q); }
+    else if (cat && LABEL[cat]) { if (bf.cat !== cat || bf.q || $('browseResults').hidden) openCat(cat, null); }
+    else if (!$('browseResults').hidden) { closeFilters(); showTiles(); }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);

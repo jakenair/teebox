@@ -8269,12 +8269,12 @@ window.tbEvent = function (name, surface) {
     </div>
     <!-- GUEST cluster -->
     <button id="navSignInBtn" class="nav-signin-btn ribbon-anon" data-action="show-auth" type="button" aria-label="Sign in or create account">Sign In</button>
-    <!-- r271: the top-right Sell button is GONE. Selling now lives in the
-         hero's 2x2 quick-action panel ("Sell Now"), which is what the founder
-         asked for once that panel existed. Four other entry points remain, so
-         no surface loses the ability to sell: the mobile bottom-nav Sell tab,
-         the hero "Sell your gear" link, the footer Marketplace > Sell link,
-         and the empty-state "List an Item" CTA. -->
+    <!-- 2.6.8: the header Sell button is back. r271 removed it because the
+         hero quick-action panel carried "Sell Now"; 2.6.8 removed the hero,
+         which left desktop (>900px, no bottom nav) with no visible Sell.
+         Same pre-r271 .btn-sell-nav style (its CSS never left), both auth
+         states, one plain label so it shows before auth resolves. -->
+    <button class="btn-sell-nav" data-action="handle-sell" type="button" aria-label="Sell">Sell</button>
   </div>
 </nav>
 
