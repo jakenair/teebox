@@ -1109,6 +1109,15 @@ window.tbEvent = function (name, surface) {
   .mobile-nav-link-label { flex: 1; min-width: 0; }
   .mobile-nav-link-chev { color: rgba(255,255,255,0.25); font-size: 14px; transition: color 0.2s ease, transform 0.2s ease; }
   .mobile-nav-link:hover .mobile-nav-link-chev { color: var(--gold-400); transform: translateX(2px); }
+  /* 2026-12-08 Discover rows (Logo Bingo / Sunday Nine / Passport): icon +
+     one-line description, same row otherwise. */
+  .mobile-nav-link-ico { display: inline-flex; width: 20px; height: 20px; flex-shrink: 0; margin-right: -2px; color: var(--gold-300); }
+  .mobile-nav-link-ico .ico { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .mobile-nav-link-ico[data-ico="pin"] .ico { fill: currentColor; stroke: none; }
+  .mobile-nav-link-sub { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: rgba(255,255,255,0.55);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mobile-nav-link-sub .app-teaser-flame { color: var(--gold-400); display: inline-block; vertical-align: -0.12em; }
+  .mobile-nav-link-sub .app-teaser-flame .ico { width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 1.8; }
 
   .mobile-nav-footer-pad { height: env(safe-area-inset-bottom); }
 
@@ -7987,16 +7996,23 @@ window.tbEvent = function (name, surface) {
 <!-- QA #4: "Drops" nav removed — DROPS=[] (feature retired v1.1); buildDrops()
      hides the #drops section, so this link scrolled to a hidden anchor ("leads
      nowhere"). Restore this link if/when curated Drops return. -->
-      <a href="#" class="mobile-nav-link" data-action="open-bingo">
-        <span class="mobile-nav-link-label">Logo Bingo</span>
+      <!-- 2026-12-08 Home redesign: the games' home for Logo Bingo, Sunday
+           Nine and Passport now that their Home cards are gone. Same rows,
+           same actions; each gains its card icon and card line. The Bingo
+           line shows the streak (syncDrawerBingoStreak, on drawer open). -->
+      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-bingo">
+        <span class="mobile-nav-link-ico mnl-ico-bingo" data-ico="flame" aria-hidden="true"></span>
+        <span class="mobile-nav-link-label">Logo Bingo<span class="mobile-nav-link-sub" id="drawerBingoSub">Guess today&rsquo;s nine courses</span></span>
         <span class="mobile-nav-link-chev">›</span>
       </a>
-      <a href="#" class="mobile-nav-link" data-action="open-sunday-nine">
-        <span class="mobile-nav-link-label">Sunday Nine</span>
+      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-sunday-nine">
+        <span class="mobile-nav-link-ico" data-ico="golfball" aria-hidden="true"></span>
+        <span class="mobile-nav-link-label">Sunday Nine<span class="mobile-nav-link-sub">Today&rsquo;s nine-square golf grid</span></span>
         <span class="mobile-nav-link-chev">›</span>
       </a>
-      <a href="#" class="mobile-nav-link" data-action="open-passport-feed">
-        <span class="mobile-nav-link-label">Passport</span>
+      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-passport-feed">
+        <span class="mobile-nav-link-ico" data-ico="pin" aria-hidden="true"></span>
+        <span class="mobile-nav-link-label">Passport<span class="mobile-nav-link-sub">Stamp the courses you&rsquo;ve played</span></span>
         <span class="mobile-nav-link-chev">›</span>
       </a>
       <a href="#" class="mobile-nav-link" data-action="open-journal">
@@ -8206,9 +8222,8 @@ window.tbEvent = function (name, surface) {
     <button class="cat-pill cat-journal" data-action="open-journal" type="button" aria-label="TeeBox Journal — course guides and gear reads">
       <span class="cat-journal-icon" aria-hidden="true">✦</span><span>Journal</span>
     </button>
-    <button class="cat-pill cat-passport" data-action="open-passport-feed" type="button" aria-label="Course Passport — post and browse the courses golfers have played">
-      <span class="cat-passport-icon" data-ico="pin" aria-hidden="true"></span><span>Passport</span>
-    </button>
+    <!-- 2026-12-08 Home redesign: the Passport pill moved to the menu's
+         Discover section. -->
     <button class="cat-pill cat-bingo" data-action="open-bingo" type="button" aria-label="Play Logo Bingo — daily golf course logo guessing game">
       <span class="cat-bingo-icon" aria-hidden="true">⚑</span><span>Logo Bingo</span>
     </button>
@@ -8314,24 +8329,9 @@ window.tbEvent = function (name, surface) {
            go. The whole .hero is already display:none under body.is-native, so
            this panel is web-only for free. -->
       <div class="hero-featured hero-quad" id="heroFeatured">
-        <!-- r272: mini board preview. Nine blank white cells — deliberately
-             NOT the real logos: the logos ARE the answers, so rendering them
-             here (or their filenames) would leak the day's puzzle straight
-             into the homepage DOM. Solved cells fill in from the LOCAL saved
-             game only, which the player already has, so nothing new is
-             exposed. -->
-        <button class="hq-tile hq-bingo" data-action="open-bingo" type="button">
-          <span class="hq-board" id="hqBingoBoard" aria-hidden="true">
-            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-          </span>
-          <span class="hq-name">Logo Bingo</span>
-          <span class="hq-sub" id="hqBingoSub">Guess today's nine courses</span>
-        </button>
-        <button class="hq-tile" data-action="open-passport-feed" type="button">
-          <span class="hq-ico" data-ico="pin" aria-hidden="true"></span>
-          <span class="hq-name">Passport</span>
-          <span class="hq-sub">Stamp the courses you've played</span>
-        </button>
+        <!-- 2026-12-08 Home redesign: the Logo Bingo and Passport tiles moved
+             to the menu's Discover section (drawer) and the desktop Play menu.
+             Sell Now and Sunday Nine stay. -->
         <button class="hq-tile hq-sell" data-action="handle-sell" type="button">
           <span class="hq-ico" data-ico="plus" aria-hidden="true"></span>
           <span class="hq-name">Sell Now</span>
@@ -8378,22 +8378,8 @@ window.tbEvent = function (name, surface) {
     <button class="cat-pill" data-action="filter-cat" data-cat="apparel" type="button">Apparel</button>
     <button class="cat-pill" data-action="filter-cat" data-cat="accessories" type="button">Accessories</button>
   </div>
-  <a href="#" class="app-teaser app-teaser-bingo" data-action="open-bingo" aria-label="Play Logo Bingo — today's puzzle">
-    <span class="app-teaser-ico" data-ico="flame" aria-hidden="true"></span>
-    <span class="app-teaser-text">
-      <span class="app-teaser-title">Logo Bingo</span>
-      <span class="app-teaser-sub" id="appBingoTeaserSub">Today&rsquo;s puzzle &middot; play now</span>
-    </span>
-    <span class="app-teaser-cta">Play &rarr;</span>
-  </a>
-  <a href="#" class="app-teaser app-teaser-passport" data-action="open-passport-feed" aria-label="Open the TeeBox Passport feed">
-    <span class="app-teaser-ico" data-ico="pin" aria-hidden="true"></span>
-    <span class="app-teaser-text">
-      <span class="app-teaser-title">Passport</span>
-      <span class="app-teaser-sub">Post the courses you&rsquo;ve played</span>
-    </span>
-    <span class="app-teaser-cta">Open &rarr;</span>
-  </a>
+  <!-- 2026-12-08 Home redesign: the in-app Logo Bingo and Passport cards
+       moved to the menu's Discover section (streak indicator included). -->
   <a href="#" class="app-teaser app-teaser-journal" data-action="open-journal" aria-label="Read the TeeBox Journal">
     <span class="app-teaser-ico" data-ico="star" aria-hidden="true"></span>
     <span class="app-teaser-text">
@@ -8423,10 +8409,9 @@ window.tbEvent = function (name, surface) {
     <div class="section-header"><h2 class="section-title">Featured Sellers</h2><span class="section-link" id="featuredSellersSub"></span></div>
     <div class="fs-rail" id="featuredSellersRail"></div>
   </div>
-  <div class="section reveal" id="trending">
-    <div class="section-header"><h2 class="section-title">Trending Now</h2></div>
-    <div style="overflow-x:auto;"><table class="trending-table" id="trendingTable"><thead><tr><th>#</th><th>Item</th><th>Price</th><th>Status</th></tr></thead><tbody><tr class="trend-skel-row" aria-hidden="true"><td><div class="trend-rank">1</div></td><td><div class="trend-item"><div class="trend-thumb sk"></div><div><div class="trend-info-name"><span class="sk trend-skel-bar" style="width:100%"></span><span class="sk trend-skel-bar" style="width:55%"></span></div><div class="trend-info-meta"><span class="sk trend-skel-bar" style="width:45%"></span></div></div></div></td><td><span class="trend-price"><span class="sk trend-skel-bar" style="width:44px"></span></span></td><td><span class="trend-chg"><span class="sk trend-skel-bar" style="width:50px"></span></span></td></tr><tr class="trend-skel-row" aria-hidden="true"><td><div class="trend-rank">2</div></td><td><div class="trend-item"><div class="trend-thumb sk"></div><div><div class="trend-info-name"><span class="sk trend-skel-bar" style="width:100%"></span><span class="sk trend-skel-bar" style="width:55%"></span></div><div class="trend-info-meta"><span class="sk trend-skel-bar" style="width:45%"></span></div></div></div></td><td><span class="trend-price"><span class="sk trend-skel-bar" style="width:44px"></span></span></td><td><span class="trend-chg"><span class="sk trend-skel-bar" style="width:50px"></span></span></td></tr><tr class="trend-skel-row" aria-hidden="true"><td><div class="trend-rank">3</div></td><td><div class="trend-item"><div class="trend-thumb sk"></div><div><div class="trend-info-name"><span class="sk trend-skel-bar" style="width:100%"></span><span class="sk trend-skel-bar" style="width:55%"></span></div><div class="trend-info-meta"><span class="sk trend-skel-bar" style="width:45%"></span></div></div></div></td><td><span class="trend-price"><span class="sk trend-skel-bar" style="width:44px"></span></span></td><td><span class="trend-chg"><span class="sk trend-skel-bar" style="width:50px"></span></span></td></tr><tr class="trend-skel-row" aria-hidden="true"><td><div class="trend-rank">4</div></td><td><div class="trend-item"><div class="trend-thumb sk"></div><div><div class="trend-info-name"><span class="sk trend-skel-bar" style="width:100%"></span><span class="sk trend-skel-bar" style="width:55%"></span></div><div class="trend-info-meta"><span class="sk trend-skel-bar" style="width:45%"></span></div></div></div></td><td><span class="trend-price"><span class="sk trend-skel-bar" style="width:44px"></span></span></td><td><span class="trend-chg"><span class="sk trend-skel-bar" style="width:50px"></span></span></td></tr><tr class="trend-skel-row" aria-hidden="true"><td><div class="trend-rank">5</div></td><td><div class="trend-item"><div class="trend-thumb sk"></div><div><div class="trend-info-name"><span class="sk trend-skel-bar" style="width:100%"></span><span class="sk trend-skel-bar" style="width:55%"></span></div><div class="trend-info-meta"><span class="sk trend-skel-bar" style="width:45%"></span></div></div></div></td><td><span class="trend-price"><span class="sk trend-skel-bar" style="width:44px"></span></span></td><td><span class="trend-chg"><span class="sk trend-skel-bar" style="width:50px"></span></span></td></tr><tr class="trend-skel-row" aria-hidden="true"><td><div class="trend-rank">6</div></td><td><div class="trend-item"><div class="trend-thumb sk"></div><div><div class="trend-info-name"><span class="sk trend-skel-bar" style="width:100%"></span><span class="sk trend-skel-bar" style="width:55%"></span></div><div class="trend-info-meta"><span class="sk trend-skel-bar" style="width:45%"></span></div></div></div></td><td><span class="trend-price"><span class="sk trend-skel-bar" style="width:44px"></span></span></td><td><span class="trend-chg"><span class="sk trend-skel-bar" style="width:50px"></span></span></td></tr><tr class="trend-skel-row" aria-hidden="true"><td><div class="trend-rank">7</div></td><td><div class="trend-item"><div class="trend-thumb sk"></div><div><div class="trend-info-name"><span class="sk trend-skel-bar" style="width:100%"></span><span class="sk trend-skel-bar" style="width:55%"></span></div><div class="trend-info-meta"><span class="sk trend-skel-bar" style="width:45%"></span></div></div></div></td><td><span class="trend-price"><span class="sk trend-skel-bar" style="width:44px"></span></span></td><td><span class="trend-chg"><span class="sk trend-skel-bar" style="width:50px"></span></span></td></tr></tbody></table></div>
-  </div>
+  <!-- 2026-12-08 Home redesign: the "Trending Now" ranked list is gone;
+       Home goes straight from Featured Shops to the listings grid.
+       buildTrending() no-ops when #trendingTable is absent. -->
 
   <!-- r272: the category rail moved from Trending Now down to Latest
        Listings — it filters THIS grid, so it belongs beside it. -->
