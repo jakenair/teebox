@@ -4062,6 +4062,131 @@ window.tbEvent = function (name, surface) {
     .drops-grid { grid-template-columns: 1fr 1fr; }
     .how-grid   { grid-template-columns: 1fr 1fr; }
   }
+  /* 2026-12-08: listing grids go 3 across on phones (360-600px wide); below
+     360px they keep 2. Cards at this size carry the photo, the price and a
+     one-line title only; the corner tags, heart, brand row and spec line
+     are hidden so a ~120px tile stays clean. Applies to the home grid
+     (#productGrid), its loading row, and the Browse results grid. */
+  @media (min-width: 360px) and (max-width: 600px) {
+    .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .product-grid > .product-card { contain-intrinsic-size: auto 210px; }
+    .product-grid > .product-card .card-tags,
+    .product-grid > .product-card .card-signal,
+    .product-grid > .product-card .card-fav,
+    .product-grid > .product-card .photo-count-badge,
+    .product-grid > .product-card .product-badge,
+    .product-grid > .product-card .cond-pill,
+    .product-grid > .product-card .product-brand,
+    .product-grid > .product-card .product-spec,
+    .product-grid > .product-card .product-rating,
+    .product-grid > .product-card .card-meta-app,
+    .product-grid > .product-card .card-seller,
+    .product-grid > .product-card .product-btns { display: none; }
+    .product-grid > .product-card .product-body { padding: 6px 7px 8px; display: flex; flex-direction: column; }
+    .product-grid > .product-card .product-price { order: 1; border-top: 0; padding: 0; margin: 0; }
+    .product-grid > .product-card .product-price-val { font-family: var(--font-body); font-size: 13.5px; font-weight: 800; }
+    .product-grid > .product-card .product-name {
+      order: 2; position: static; width: auto; height: auto; clip: auto; margin: 1px 0 0; min-height: 0;
+      display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      font-size: 11.5px; font-weight: 500; line-height: 1.3; color: var(--gray-600);
+    }
+    .product-grid > .product-card .sold-badge { top: 6px; right: 6px; font-size: 10px; padding: 3px 6px; }
+  }
+  /* js/grid-window.js: a card far off screen is emptied to its outer box. */
+
+  /* BROWSE page (2026-12-08, js/browse.js). Sits under the app header and
+     the bottom tab bar on phones, under the desktop nav on wide screens.
+     Existing tokens only: cream page, white cards, forest + gold. */
+  .browse-page { display: none; position: fixed; left: 0; right: 0; bottom: 0; top: var(--nav-h); z-index: 98; background: var(--cream); }
+  .browse-page.open { display: block; }
+  .browse-scroll { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
+  .browse-inner { max-width: 1280px; margin: 0 auto; padding: 1.5rem 2rem 3rem; }
+  .browse-title { font-family: var(--font-display); font-size: var(--text-display-md); font-weight: 700; color: var(--gray-900); margin: 0 0 12px; }
+  .browse-sub { font-family: var(--font-body); font-size: var(--text-label); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--gray-500); margin: 22px 0 10px; }
+  .browse-search { position: relative; max-width: 640px; }
+  .browse-search-ico { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--gray-500); pointer-events: none; }
+  .browse-search input { width: 100%; box-sizing: border-box; border: 1.5px solid var(--gray-200); border-radius: 50px; background: var(--white); padding: 12px 16px 12px 42px; font-family: var(--font-body); font-size: 15px; color: var(--gray-900); -webkit-appearance: none; appearance: none; }
+  .browse-search input:focus { outline: none; border-color: var(--gold-400); }
+  .browse-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+  .browse-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 132px; padding: 16px 10px 14px; cursor: pointer;
+    background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius-lg); color: var(--green-700);
+    font-family: var(--font-body); transition: var(--transition); -webkit-tap-highlight-color: transparent; }
+  @media (hover: hover) { .browse-tile:hover { border-color: var(--gray-300); box-shadow: var(--shadow-card); transform: translateY(-2px); } }
+  .browse-tile:focus-visible { outline: 2px solid var(--gold-400); outline-offset: 2px; }
+  .browse-tile:active { transform: scale(0.98); }
+  .browse-tile-art { width: 56px; height: 56px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .browse-tile-art .bt-ground { stroke: var(--gold-500); }
+  .browse-tile-label { font-size: 13.5px; font-weight: 600; color: var(--gray-900); text-align: center; line-height: 1.25; }
+  /* Results */
+  .browse-res-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .browse-back { background: var(--white); border: 1px solid var(--gray-200); border-radius: 50%; width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--green-900); flex: none; }
+  .browse-back .ico { width: 18px; height: 18px; }
+  .browse-res-title { font-family: var(--font-display); font-size: var(--text-display-sm); font-weight: 700; color: var(--gray-900); margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .browse-res-count { margin-left: auto; font-size: 12.5px; color: var(--gray-500); white-space: nowrap; }
+  .browse-res-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .browse-filter-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--white); border: 1px solid var(--gray-200); border-radius: 999px; padding: 8px 14px; font-family: var(--font-body); font-size: 13px; font-weight: 600; color: var(--green-900); cursor: pointer; }
+  .browse-filter-btn .ico { width: 15px; height: 15px; }
+  .browse-filter-btn .app-filter-count { background: var(--gold-400); color: var(--green-900); border-radius: 999px; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 2px; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .browse-filter-btn .app-filter-count[hidden] { display: none; }
+  .browse-sort { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+  .browse-sort-label { font-size: 12px; font-weight: 600; color: var(--gray-500); }
+  .browse-sort select, .browse-fgroup select { -webkit-appearance: none; appearance: none; background: var(--white); border: 1px solid var(--gray-200); border-radius: 999px; padding: 8px 14px; font-family: var(--font-body); font-size: 13px; font-weight: 600; color: var(--green-900); }
+  .browse-fgroup select { border-radius: var(--radius-md); width: 100%; font-weight: 500; color: var(--gray-900); }
+  .browse-sort select, .browse-fgroup select { padding-right: 34px; background-repeat: no-repeat; background-position: right 12px center; background-size: 12px 12px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2322402b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+  .browse-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
+  .browse-chips[hidden] { display: none; }
+  .browse-chip { display: inline-flex; align-items: center; gap: 6px; position: relative; background: var(--green-50, #edf6ee); border: 1px solid var(--green-400, #7fbf95); color: var(--green-900); border-radius: 999px; padding: 5px 10px; font-family: var(--font-body); font-size: 12px; font-weight: 600; cursor: pointer; }
+  .browse-chip .af-x { font-size: 14px; line-height: 1; color: var(--green-700); }
+  .browse-clear-all { background: none; border: 0; color: var(--gray-700); text-decoration: underline; font-family: var(--font-body); font-size: 12.5px; font-weight: 600; padding: 6px 4px; cursor: pointer; }
+  .browse-res-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .browse-filters { position: sticky; top: 12px; background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius-lg); padding: 14px 16px 16px; }
+  .browse-filters .app-sheet-grab, .browse-filters-x, .browse-apply, .browse-filter-backdrop, .browse-filter-btn { display: none; }
+  .browse-filters-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .browse-filters-title { font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; color: var(--gray-900); }
+  .browse-fgroup { padding: 10px 0; border-top: 1px solid var(--gray-100); }
+  .browse-fgroup[hidden] { display: none; }
+  .browse-flabel { display: block; font-size: 11px; font-weight: 600; color: var(--gray-500); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 8px; }
+  .browse-fgroup .condition-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .browse-price { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--gray-500); }
+  .browse-price input { width: 100%; min-width: 0; box-sizing: border-box; border: 1.5px solid var(--gray-200); border-radius: var(--radius-md); padding: 8px 10px; font-family: var(--font-body); font-size: 13.5px; background: var(--white); }
+  .browse-price input:focus, .browse-fgroup select:focus { outline: none; border-color: var(--gold-400); }
+  .browse-filters-foot { display: flex; align-items: center; gap: 10px; padding-top: 10px; border-top: 1px solid var(--gray-100); }
+  .browse-empty { grid-column: 1 / -1; }
+  .browse-empty .btn-primary { padding: 10px 22px; font-size: 14px; }
+  .browse-more-wrap { text-align: center; }
+  .browse-more { margin: 16px auto 0; background: var(--white); border: 1px solid var(--gray-200); border-radius: 999px; padding: 10px 18px; font-family: var(--font-body); font-size: 13.5px; font-weight: 600; color: var(--green-900); cursor: pointer; }
+  .browse-more[hidden] { display: none; }
+  @media (max-width: 1100px) and (min-width: 901px) { .browse-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  /* Phones + small tablets (bottom tab bar): header above, tab bar below. */
+  @media (max-width: 900px) {
+    .browse-page { top: var(--top-bar-h, calc(env(safe-area-inset-top) + 64px)); z-index: 105; }
+    /* The page is its own stacking layer, so while the filter sheet is up it
+       lifts above the header and tab bar (z 120/110) for the dimmed backdrop. */
+    .browse-page.filters-open { z-index: 246; }
+    .browse-scroll { padding-bottom: calc(70px + env(safe-area-inset-bottom)); box-sizing: border-box; }
+    .browse-inner { padding: 14px 14px 24px; }
+    .browse-title { font-size: 1.35rem; margin-bottom: 10px; }
+    .browse-sub { margin: 18px 0 8px; }
+    .browse-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .browse-res-layout { display: block; }
+    .browse-filter-btn { display: inline-flex; }
+    /* Filters become a bottom sheet (same shape as the app filter sheet). */
+    .browse-filter-backdrop.open { display: block; position: fixed; inset: 0; z-index: 246; background: rgba(0,0,0,0.5); }
+    .browse-filters { display: none; position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 247; max-height: 82vh; overflow-y: auto;
+      background: var(--cream); border: 0; border-radius: 20px 20px 0 0; padding: 8px 18px calc(16px + env(safe-area-inset-bottom)); animation: sheetUp 0.32s cubic-bezier(.32,.72,0,1); }
+    .browse-filters.open { display: block; }
+    .browse-filters .app-sheet-grab { display: block; }
+    .browse-filters-x { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; background: none; border: 0; color: var(--gray-700); cursor: pointer; }
+    .browse-filters-x .ico { width: 20px; height: 20px; }
+    .browse-filters-title { font-size: 1.15rem; }
+    .browse-filters .condition-pill { padding: 9px 16px; font-size: 13.5px; }
+    .browse-price input, .browse-fgroup select { font-size: 16px; padding: 11px 12px; }
+    .browse-apply { display: block; flex: 1; margin-top: 0; }
+    /* Clear all + Show results stay in reach while the sheet scrolls. */
+    .browse-filters-foot { position: sticky; bottom: calc(-16px - env(safe-area-inset-bottom)); background: var(--cream); margin: 0 -18px; padding: 10px 18px calc(12px + env(safe-area-inset-bottom)); }
+  }
+  @media (max-width: 600px) { .browse-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .browse-tile { min-height: 104px; padding: 12px 6px 10px; gap: 6px; } .browse-tile-art { width: 44px; height: 44px; } .browse-tile-label { font-size: 12.5px; } }
 /* SHOP DASHBOARD — refined seller experience.
    Goals: subtle shadows, generous whitespace, mobile-first responsive,
    count-up + fade-in motion. Stays in the existing color/typography system. */
@@ -5949,7 +6074,7 @@ window.tbEvent = function (name, surface) {
   <button class="bottom-nav-item active" data-tab="home" data-action="bn-home" type="button">
     <span data-ico="home" aria-hidden="true"></span>Home
   </button>
-  <button class="bottom-nav-item" data-tab="search" data-action="open-search" type="button">
+  <button class="bottom-nav-item" data-tab="search" data-action="open-browse" type="button">
     <span data-ico="grid" aria-hidden="true"></span>Browse
   </button>
   <button class="bottom-nav-item sell" data-tab="sell" data-action="handle-sell" type="button">
@@ -7967,6 +8092,7 @@ window.tbEvent = function (name, surface) {
         <span class="ribbon-label">Shop</span>
       </button>
       <div class="user-menu shop-menu" id="shopMenu" role="menu" aria-label="Shop by category">
+        <a href="#" role="menuitem" class="user-menu-item" data-action="open-browse">Browse all categories</a>
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="all">All</a>
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="clubs">Clubs</a>
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="shoes">Shoes</a>
@@ -8465,14 +8591,14 @@ window.tbEvent = function (name, surface) {
                 var thumb = w4 || safeUrl(photos[0] || '');
                 if (!thumb) { stopped = true; return; }
                 var srcset = (w4 && w8) ? (esc(w4) + ' 400w, ' + esc(w8) + ' 800w') : '';
-                var sizes = '(max-width: 600px) 46vw, 220px';
+                var sizes = '(max-width: 359px) 46vw, (max-width: 600px) 31vw, 220px';
                 var ask = f.ask ? Number(f.ask.integerValue != null ? f.ask.integerValue : f.ask.doubleValue) : 0;
                 var eager = n < 4;
                 html.push('<div class="product-card" data-action="open-detail" data-product-id="' + esc(id) + '" data-boot="1">' +
                   '<div class="product-img-wrap"><img ' + (eager
                     ? ('src="' + esc(thumb) + '"' + (srcset ? ' srcset="' + srcset + '" sizes="' + sizes + '"' : '') + ' loading="eager" fetchpriority="high"')
                     : ('src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" data-src="' + esc(thumb) + '"' + (srcset ? ' data-srcset="' + srcset + '" sizes="' + sizes + '"' : '') + ' loading="lazy" fetchpriority="low" class="thumb-deferred"')) +
-                  ' alt="' + esc(str('title')) + '" decoding="async" /></div>' +
+                  ' width="400" height="500" alt="' + esc(str('title')) + '" decoding="async" /></div>' +
                   '<div class="product-body">' +
                     (str('brand') ? '<div class="product-brand"><span class="brand-link">' + esc(str('brand')) + '</span></div>' : '') +
                     '<div class="product-name"><a class="product-name-link" href="/listing/' + esc(id) + '/">' + esc(str('title')) + '</a></div>' +
@@ -9163,6 +9289,101 @@ window.tbEvent = function (name, surface) {
     <div class="search-results-list" id="searchResults"></div>
   </div>
 </div>
+
+<!-- BROWSE (2026-12-08): its own tab/page. Search bar, 12 category tiles,
+     then per-category results with filters. Driven by js/browse.js. -->
+<section class="browse-page" id="browsePage" aria-label="Browse" aria-hidden="true">
+  <div class="browse-scroll" id="browseScroll">
+    <div class="browse-inner">
+      <div class="browse-view" id="browseHome">
+        <h1 class="browse-title">Browse</h1>
+        <form class="browse-search" id="browseSearchForm" role="search" action="#">
+          <svg class="ico browse-search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input type="search" id="browseSearchInput" placeholder="Search for gear" aria-label="Search listings" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+        </form>
+        <h2 class="browse-sub">Shop by category</h2>
+        <div class="browse-tiles" id="browseTiles"></div>
+      </div>
+      <div class="browse-view" id="browseResults" hidden>
+        <div class="browse-res-head">
+          <button type="button" class="browse-back" data-action="browse-back" aria-label="All categories">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+          </button>
+          <h1 class="browse-res-title" id="browseResTitle"></h1>
+          <span class="browse-res-count" id="browseResCount"></span>
+        </div>
+        <div class="browse-res-bar">
+          <button type="button" class="browse-filter-btn" data-action="browse-open-filters" aria-label="Open filters">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6M8 14v6"/></svg>Filters<span class="app-filter-count" id="browseFilterCount" hidden></span>
+          </button>
+          <label class="browse-sort">
+            <span class="browse-sort-label">Sort</span>
+            <select id="browseSort" aria-label="Sort results">
+              <option value="newest">Newest</option>
+              <option value="price-asc">Price: low to high</option>
+              <option value="price-desc">Price: high to low</option>
+            </select>
+          </label>
+        </div>
+        <div class="browse-chips" id="browseChips" hidden></div>
+        <div class="browse-res-layout">
+          <div class="browse-filter-backdrop" id="browseFilterBackdrop" data-action="browse-close-filters"></div>
+          <aside class="browse-filters" id="browseFilters" aria-label="Filters">
+            <div class="app-sheet-grab" aria-hidden="true"></div>
+            <div class="browse-filters-head">
+              <span class="browse-filters-title">Filters</span>
+              <button type="button" class="browse-filters-x" data-action="browse-close-filters" aria-label="Close filters">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+            <div class="browse-fgroup">
+              <span class="browse-flabel">Price</span>
+              <div class="browse-price">
+                <input type="number" id="browseMin" min="0" inputmode="numeric" placeholder="Min $" aria-label="Minimum price in dollars" />
+                <span aria-hidden="true">to</span>
+                <input type="number" id="browseMax" min="0" inputmode="numeric" placeholder="Max $" aria-label="Maximum price in dollars" />
+              </div>
+            </div>
+            <div class="browse-fgroup">
+              <span class="browse-flabel">Condition</span>
+              <div class="condition-pills" id="browseCondPills"></div>
+            </div>
+            <div class="browse-fgroup">
+              <label class="browse-flabel" for="browseBrand">Brand</label>
+              <select id="browseBrand"></select>
+            </div>
+            <div class="browse-fgroup" id="browseGroupHand">
+              <span class="browse-flabel">Hand</span>
+              <div class="condition-pills" id="browseHandPills"></div>
+            </div>
+            <div class="browse-fgroup" id="browseGroupFlex">
+              <span class="browse-flabel">Flex</span>
+              <div class="condition-pills" id="browseFlexPills"></div>
+            </div>
+            <div class="browse-fgroup" id="browseGroupShaft">
+              <span class="browse-flabel">Shaft material</span>
+              <div class="condition-pills" id="browseShaftPills"></div>
+            </div>
+            <div class="browse-filters-foot">
+              <button type="button" class="browse-clear-all" data-action="browse-clear-all">Clear all</button>
+              <button type="button" class="app-sheet-apply browse-apply" data-action="browse-close-filters">Show results</button>
+            </div>
+          </aside>
+          <div class="browse-res-main">
+            <div class="product-grid" id="browseGrid"></div>
+            <div class="cat-empty-callout browse-empty" id="browseEmpty" hidden></div>
+            <div class="product-grid feed-sentinel" id="browseSentinel" hidden aria-hidden="true">
+              <div class="sk-card"><div class="sk sk-img"></div><div class="sk sk-line short"></div><div class="sk sk-line long"></div></div>
+              <div class="sk-card"><div class="sk sk-img"></div><div class="sk sk-line short"></div><div class="sk sk-line long"></div></div>
+              <div class="sk-card"><div class="sk sk-img"></div><div class="sk sk-line short"></div><div class="sk sk-line long"></div></div>
+            </div>
+            <div class="browse-more-wrap"><button type="button" class="browse-more" id="browseMore" data-action="browse-more" hidden>Look further</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 
 <!-- STRIPE CHECKOUT MODAL — Payment Element (Apple Pay / Google Pay / Link / Card) -->
 <div class="modal-backdrop" id="checkoutBackdrop" data-close-on-backdrop="close-checkout-direct">
@@ -10603,6 +10824,8 @@ window.confirmPayment = async function() {
 <script defer src="/js/ship-info.js?v=r461"></script>
 <script defer fetchpriority="high" src="/js/app-main.js?v=r461"></script>
 <script defer src="/js/checkout-guest.js?v=r461"></script>
+<script defer src="/js/grid-window.js?v=r461"></script>
+<script defer src="/js/browse.js?v=r461"></script>
 <script defer src="/js/pull-refresh.js?v=r461"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
