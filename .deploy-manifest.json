@@ -56,14 +56,19 @@
     "at": "2026-11-23",
     "region": "us-central1"
   },
+  "baygolfEbaySync": {
+    "sha": "0852ed136e32109e53780eeced9cad732287fd10",
+    "at": "2026-12-10",
+    "region": "us-central1"
+  },
   "baygolfGuardHourly": {
-    "sha": "b416479ec881645927fd68589e089534e790b7f2",
-    "at": "2026-12-09",
+    "sha": "956389212b23e3718b52963317b24cfabcd5838c",
+    "at": "2026-12-10",
     "region": "us-central1"
   },
   "baygolfGuardOnCreate": {
-    "sha": "b416479ec881645927fd68589e089534e790b7f2",
-    "at": "2026-12-09",
+    "sha": "956389212b23e3718b52963317b24cfabcd5838c",
+    "at": "2026-12-10",
     "region": "us-central1"
   },
   "budgetGuard": {
@@ -484,8 +489,8 @@
     "region": "us-central1"
   },
   "onOrderCreatedEmail": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
+    "sha": "956389212b23e3718b52963317b24cfabcd5838c",
+    "at": "2026-12-10",
     "region": "us-central1"
   },
   "onOrderLabelEmail": {
@@ -641,9 +646,9 @@
     "region": "us-central1"
   },
   "pushOnOrderCreated": {
-    "at": "2026-09-28",
-    "region": "us-central1",
-    "sha": "c48d6105f6607d6ed98fad65a9d908c58bc30ba9"
+    "sha": "956389212b23e3718b52963317b24cfabcd5838c",
+    "at": "2026-12-10",
+    "region": "us-central1"
   },
   "pushOnOrderUpdated": {
     "at": "2026-08-27",
