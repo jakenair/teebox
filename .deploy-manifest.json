@@ -56,6 +56,16 @@
     "at": "2026-11-23",
     "region": "us-central1"
   },
+  "baygolfGuardHourly": {
+    "sha": "b416479ec881645927fd68589e089534e790b7f2",
+    "at": "2026-12-09",
+    "region": "us-central1"
+  },
+  "baygolfGuardOnCreate": {
+    "sha": "b416479ec881645927fd68589e089534e790b7f2",
+    "at": "2026-12-09",
+    "region": "us-central1"
+  },
   "budgetGuard": {
     "sha": "7946c2d",
     "at": "2026-11-23",

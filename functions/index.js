@@ -8822,3 +8822,8 @@ async function writePassportPhotoVariants(bucket, objName, roundRef, baseSharp) 
   logger.warn("passportVariants: round doc never appeared — variants stored, doc skipped",
       {objName});
 }
+
+// Bay Golf zero-displacement guard (2026-12-08)
+const baygolfGuard = require("./baygolfGuard");
+exports.baygolfGuardOnCreate = baygolfGuard.baygolfGuardOnCreate;
+exports.baygolfGuardHourly = baygolfGuard.baygolfGuardHourly;
