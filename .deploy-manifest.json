@@ -137,9 +137,15 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
-    "at": "2026-12-03",
-    "region": "us-central1"
+    "sha": "fb4b33c33a82451e584d7f241feb097e7c070248",
+    "at": "2026-12-10",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "EBAY_APP_ID",
+        "EBAY_CERT_ID"
+      ]
+    }
   },
   "createShippingLabel": {
     "sha": "2618409c653b4f431c0e80249f8eae617e10fb54",

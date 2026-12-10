@@ -27,7 +27,7 @@ const dayKey = (now) => new Date(now).toLocaleDateString("en-CA", {timeZone: "Am
 const budgetRef = (db, now) => db.doc(`${STATE}/_budget_${dayKey(now)}`);
 /** Add n calls to the shared counter (never throws; never blocks the caller). */
 async function countCalls(db, FieldValue, n, source, now = Date.now()) {
-  try { await budgetRef(db, now).set({calls: FieldValue.increment(n), [`by.${source}`]: FieldValue.increment(n), day: dayKey(now)}, {merge: true}); } catch (_e) { /* best effort */ }
+  try { await budgetRef(db, now).set({calls: FieldValue.increment(n), by: {[source]: FieldValue.increment(n)}, day: dayKey(now)}, {merge: true}); } catch (_e) { /* best effort */ }
 }
 
 /** Hot: $75+, watched, or in someone's checkout. (Not "new on TeeBox": the whole import goes live at once,
