@@ -39,6 +39,30 @@ function isHot(l) {
 }
 
 /**
+ * THE one way a Bay Golf import is pulled because it is gone on eBay (hourly sync and the seller-events poll
+ * both use it): status "removed" / "seller_sold_elsewhere", no emails, ledger row marked, log entry.
+ * @param {object} x {id, ref, itemId, l}
+ * @return {Promise<string>} "removed" | "already-sold-or-gone" | "mid-checkout"
+ */
+async function removeGone(db, FieldValue, x, why, via, now = Date.now()) {
+  const did = await db.runTransaction(async (tx) => {
+    const cur = (await tx.get(x.ref)).data();
+    if (!cur || cur.status === "sold" || cur.status === "removed" || Number(cur.quantitySold || 0) > 0) return "already-sold-or-gone";
+    // A buyer is paying right now: never pull it mid-payment; alert instead (checkout re-checks eBay too).
+    if (cur.status === "pending" && cur.pendingPaymentIntentId && ms(cur.pendingUntil) > now) return "mid-checkout";
+    tx.update(x.ref, {status: "removed", removedReason: "seller_sold_elsewhere", removedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(), ebayGone: {why: String(why || ""), via, at: FieldValue.serverTimestamp()}});
+    return "removed";
+  });
+  if (did === "removed") {
+    const lr = await db.collection(LEDGER).where("listingId", "==", x.id).limit(1).get();
+    if (!lr.empty) await lr.docs[0].ref.update({stage: "removed", location: "listings", soldOnEbay: true, review: true, reviewReasons: [`sold or ended on eBay (${via}): ` + why], removedAt: FieldValue.serverTimestamp()});
+    await db.collection(LOG).add({at: FieldValue.serverTimestamp(), action: "removed", via, listingId: x.id, itemId: x.itemId, title: String((x.l || {}).title || "").slice(0, 70), why, result: did});
+  }
+  return did;
+}
+
+/**
  * One sync pass.
  * @param {object} deps {db, FieldValue, checkItem(itemId) -> {state, why, priceCents}, now(), log}
  * @param {object} [o] {write=true, perRun, dailyCap, force=false (check everything once, still capped)}
@@ -90,24 +114,9 @@ async function runSync(deps, o = {}) {
     }
     if (v.state === "gone") {
       let did = "removed";
-      if (write) {
-        did = await db.runTransaction(async (tx) => {
-          const cur = (await tx.get(x.ref)).data();
-          if (!cur || cur.status === "sold" || cur.status === "removed" || Number(cur.quantitySold || 0) > 0) return "already-sold-or-gone";
-          // A buyer is paying right now: never pull it mid-payment; alert instead (checkout re-checks eBay too).
-          if (cur.status === "pending" && cur.pendingPaymentIntentId && ms(cur.pendingUntil) > now) return "mid-checkout";
-          tx.update(x.ref, {status: "removed", removedReason: "seller_sold_elsewhere", removedAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(), ebayGone: {why: String(v.why || ""), via: "sync", at: FieldValue.serverTimestamp()}});
-          return "removed";
-        });
-      }
+      if (write) did = await removeGone(db, FieldValue, x, v.why, "sync", now);
       const rec = {listingId: x.id, itemId: x.itemId, title: String(x.l.title || "").slice(0, 70), why: v.why, result: write ? did : "would remove"};
       if (did === "mid-checkout") out.skippedMidCheckout.push(rec); else out.removed.push(rec);
-      if (write && did === "removed") {
-        const lr = await db.collection(LEDGER).where("listingId", "==", x.id).limit(1).get();
-        if (!lr.empty) await lr.docs[0].ref.update({stage: "removed", location: "listings", soldOnEbay: true, review: true, reviewReasons: ["sold or ended on eBay (sync): " + v.why], removedAt: FieldValue.serverTimestamp()});
-        await db.collection(LOG).add({at: FieldValue.serverTimestamp(), action: "removed", ...rec});
-      }
     }
     if (write) await db.doc(`${STATE}/${x.id}`).set(st, {merge: true});
   }
@@ -129,4 +138,4 @@ async function dailySummary(db, now = Date.now()) {
     removed, ebayNowCheaperThanTeeBox: flags};
 }
 
-module.exports = {runSync, dailySummary, isHot, countCalls, dayKey, HOT_EVERY_MS, COLD_EVERY_MS, PER_RUN, DAILY_CAP};
+module.exports = {runSync, dailySummary, removeGone, isHot, countCalls, dayKey, STATE, LOG, HOT_EVERY_MS, COLD_EVERY_MS, PER_RUN, DAILY_CAP};

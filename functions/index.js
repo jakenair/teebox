@@ -8883,3 +8883,6 @@ exports.baygolfGuardOnCreate = baygolfGuard.baygolfGuardOnCreate;
 exports.baygolfGuardHourly = baygolfGuard.baygolfGuardHourly;
 // 2026-12-09: Bay Golf eBay sync (hot every 3 h, rest daily; removes listings sold/ended on eBay).
 exports.baygolfEbaySync = require("./baygolfEbaySync").baygolfEbaySync;
+// Bay Golf eBay connection (2026-12-10): read-only seller consent + 10-minute seller-events poll (dry run first).
+exports.ebayConnect = require("./baygolfEbayConnect").ebayConnect;
+exports.baygolfEbayPoll = require("./baygolfEbayConnect").baygolfEbayPoll;

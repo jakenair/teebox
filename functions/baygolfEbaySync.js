@@ -27,6 +27,7 @@ const baygolfEbaySync = onSchedule(
       const hour = Number(new Date().toLocaleString("en-US", {timeZone: "America/Chicago", hour: "numeric", hour12: false}));
       if (hour === 8) {
         const sum = await S.dailySummary(db);
+        try { sum.sellerFeedPoll = await require("./lib/baygolfPoll").pollSummary(db); } catch (_e) { sum.sellerFeedPoll = "summary unavailable"; }
         await opsAlert("info", "Bay Golf eBay sync: daily summary", sum);
       }
     });
