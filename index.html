@@ -6689,7 +6689,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r462</span></div>
+        <span class="auth-build" aria-hidden="true">r463</span></div>
     </div>
   </div>
 </div>
@@ -8547,8 +8547,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r462"></script>
-      <script async src="/js/feed-rank.js?v=r462"></script>
+      <script async src="/js/feed-rank-config.js?v=r463"></script>
+      <script async src="/js/feed-rank.js?v=r463"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -9341,6 +9341,8 @@ window.tbEvent = function (name, surface) {
         </form>
         <h2 class="browse-sub">Shop by category</h2>
         <div class="browse-tiles" id="browseTiles"></div>
+        <!-- 2.6.8: every listing, whatever its category (the tiles do not cover shoes, for one). -->
+        <div class="browse-more-wrap"><button type="button" class="browse-more" data-action="browse-open-cat" data-bcat="all">All listings</button></div>
       </div>
       <div class="browse-view" id="browseResults" hidden>
         <div class="browse-res-head">
@@ -10859,18 +10861,18 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r462"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r462"></script>
-<script defer src="/js/checkout-guest.js?v=r462"></script>
-<script defer src="/js/grid-window.js?v=r462"></script>
-<script defer src="/js/browse.js?v=r462"></script>
-<script defer src="/js/pull-refresh.js?v=r462"></script>
+<script defer src="/js/ship-info.js?v=r463"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r463"></script>
+<script defer src="/js/checkout-guest.js?v=r463"></script>
+<script defer src="/js/grid-window.js?v=r463"></script>
+<script defer src="/js/browse.js?v=r463"></script>
+<script defer src="/js/pull-refresh.js?v=r463"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r462" data-bingo="/js/bingo.js?v=r462" data-s9="/js/sunday-nine.js?v=r462"></script>
-<script type="module" src="/js/app-auth.js?v=r462"></script>
-<script type="module" src="/js/featured-shops.js?v=r462"></script>
+<script defer src="/js/deeplinks.js?v=r463" data-bingo="/js/bingo.js?v=r463" data-s9="/js/sunday-nine.js?v=r463"></script>
+<script type="module" src="/js/app-auth.js?v=r463"></script>
+<script type="module" src="/js/featured-shops.js?v=r463"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

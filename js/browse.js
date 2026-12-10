@@ -86,7 +86,7 @@
     const u = new URLSearchParams();
     u.set('view', 'browse');
     if (!$('browseResults').hidden) {
-      if (bf.q) u.set('q', bf.q); else if (bf.cat && bf.cat !== 'all') u.set('cat', bf.cat);
+      if (bf.q) u.set('q', bf.q); else if (bf.cat) u.set('cat', bf.cat);
     }
     return location.pathname + '?' + u.toString() + location.hash;
   }
@@ -282,13 +282,16 @@
           const gained = fresh.some((p) => !had.has(String(p.id)));
           if (!reorder) reorder = fresh.slice(0, shown).some((p, i) => String(p.id) !== String(list[i] && list[i].id));
           list = fresh;
-          if (gained) break;
+          // 2.6.8: the budget only counts fetches that found NOTHING. A page
+          // that added matches refills it, so scrolling reaches every listing
+          // without a "Show more" tap; only a long fruitless run stops to ask.
+          if (gained) { budget = BUDGET; break; }
           continue;
         }
         const seen = new Set(list.slice(0, shown).map((p) => String(p.id)));
         const extra = fresh.filter((p) => !seen.has(String(p.id)));
         list = list.slice(0, shown).concat(extra);
-        if (extra.length) break;
+        if (extra.length) { budget = BUDGET; break; }
       }
     } catch (_e) { /* the sentinel hides below */ }
     finally { fetching = false; s.classList.remove('loading'); }
@@ -464,7 +467,7 @@
     }
     setNavActive();
     if (q) { if (bf.q !== q || $('browseResults').hidden) openCat('all', q); }
-    else if (cat && LABEL[cat]) { if (bf.cat !== cat || bf.q || $('browseResults').hidden) openCat(cat, null); }
+    else if (cat && (LABEL[cat] || cat === 'all')) { if (bf.cat !== cat || bf.q || $('browseResults').hidden) openCat(cat, null); }
     else if (!$('browseResults').hidden) { closeFilters(); showTiles(); }
   }
 
