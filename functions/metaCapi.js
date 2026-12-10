@@ -95,12 +95,14 @@ function postEvents(token, events) {
  * The same payload (same event_id) goes out each time, so a retry that lands
  * twice is deduplicated by Meta.
  * @param {function(): Promise<{ok: boolean, status: number, body: string}>} post
- * @param {{delaysMs?: number[], sleep?: function(number): Promise<void>}} [o]
+ * @param {{delaysMs?: number[], sleep?: function(number): Promise<void>, budgetMs?: number, now?: function(): number}} [o]
  * @return {Promise<{ok: boolean, status: number, body: string, attempts: number}>}
  */
 async function postWithRetry(post, o = {}) {
   const delays = o.delaysMs || [1000, 3000];
   const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const now = o.now || Date.now;
+  const started = now();
   let res = {ok: false, status: 0, body: "not sent"};
   for (let attempt = 1; attempt <= delays.length + 1; attempt++) {
     try {
@@ -110,6 +112,9 @@ async function postWithRetry(post, o = {}) {
     }
     const retryable = !res.ok && (res.status === 0 || res.status === 429 || res.status >= 500);
     if (!retryable || attempt > delays.length) return {...res, attempts: attempt};
+    // No new attempt once the time budget is spent (the live function keeps a
+    // 30 s limit; a third 10 s timeout in a row would run past it).
+    if (o.budgetMs && now() - started + delays[attempt - 1] > o.budgetMs) return {...res, attempts: attempt};
     await sleep(delays[attempt - 1]);
   }
   return {...res, attempts: delays.length + 1};
@@ -431,7 +436,7 @@ exports.capiPurchaseOnOrderCreated = onDocumentCreated(
         }
       } catch (_e) { /* a failed read must not block the send; event_id still dedupes */ }
 
-      const res = await postWithRetry(() => postEvents(token, [ev]), module.exports._internal.retryOptions);
+      const res = await postWithRetry(() => postEvents(token, [ev]), module.exports._internal.retryOptions || {budgetMs: 15000});
       const record = {
         status: res.ok ? "sent" : "failed", eventId, attempts: res.attempts, httpStatus: res.status,
         valueDollars, test: !!gate.testEventCode, at: admin.firestore.FieldValue.serverTimestamp(),

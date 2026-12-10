@@ -113,3 +113,9 @@ test("postWithRetry: retries network errors, 429 and 5xx; never a 4xx; stops on 
   let n = 0; const thrown = await M.postWithRetry(async () => { if (n++ === 0) throw new Error("socket hang up"); return {ok: true, status: 200, body: ""}; }, {delaysMs: [1], sleep: async () => {}});
   assert.deepEqual([thrown.ok, thrown.attempts], [true, 2]);
 });
+
+test("postWithRetry: stops retrying once the time budget is spent", async () => {
+  let clock = 0; let calls = 0;
+  const r = await M.postWithRetry(async () => { calls++; clock += 10000; return {ok: false, status: 0, body: "timeout"}; }, {delaysMs: [1000, 3000], sleep: async (ms) => { clock += ms; }, budgetMs: 15000, now: () => clock});
+  assert.deepEqual([r.ok, r.attempts, calls], [false, 2, 2]);
+});
