@@ -217,6 +217,9 @@ function buildTrending() {
   // padding it with demos.
   const real = (window.PRODUCTS || []).filter(p => typeof p.id === 'string');
   const tableEl = document.getElementById('trendingTable');
+  // 2026-12-08 Home redesign: the Trending Now section left Home. Without its
+  // table there is nothing to build (the innerHTML write below would throw).
+  if (!tableEl) return;
   const sectionEl = tableEl && tableEl.closest('.section');
   // r329: this used to hide the whole section whenever `real` was empty —
   // which is also true for the first ~750ms of every load, before the feed
@@ -483,12 +486,21 @@ window.chipMatches = function chipMatches(p, key) {
     case 'shafts': return sc === 'shaft' || p.cat === 'shafts' ||
       ((!sc || sc === 'other' || sc === 'accessories') && /\bshafts?\b/i.test(title) && !CLUB_TITLE_RE.test(title));
     case 'accessories': return p.cat === 'accessories' || p.cat === 'balls' || p.cat === 'headcovers';
+    // 2026-12-08 Browse tab tiles (js/browse.js).
+    case 'headcovers': return p.cat === 'headcovers' || sc === 'headcover';
+    // Shafts & Grips: every Shafts match, plus grips (no grip category
+    // exists, so a title keyword).
+    case 'shafts-grips': return window.chipMatches(p, 'shafts') || (/\bgrips?\b/i.test(title) && p.cat !== 'clubs');
+    // Vintage: no listing field or tag carries it, so a title keyword match.
+    case 'vintage': return /\b(vintage|persimmon|classic)\b/i.test(title);
     default: return p.cat === key;
   }
 };
 
-function applyFilters(list) {
-  const f = window.__filter;
+// fArg (optional): a filter object for another grid (the Browse results).
+// Omitted = the home feed's window.__filter, exactly as before.
+function applyFilters(list, fArg) {
+  const f = fArg || window.__filter;
   let out = list.slice();
   // Hide blocked sellers' listings from the buyer's view. The Set is
   // hydrated by hydrateBlockedUsers() on auth state change.
@@ -509,9 +521,16 @@ function applyFilters(list) {
   if (f.min != null) out = out.filter(p => Number(p.ask || 0) >= f.min);
   if (f.max != null) out = out.filter(p => Number(p.ask || 0) <= f.max);
   if (f.conditions && f.conditions.size > 0) out = out.filter(p => f.conditions.has(p.condition));
+  // 2026-12-08 Browse filters: hand (specs.dexterity), flex (specs.flex),
+  // shaft material (specs.shaftType). Sets of allowed values; empty = any.
+  const _spec = (p, k) => String((p.specs && p.specs[k]) || '').trim().toLowerCase();
+  const _specIn = (set, k) => (p) => { const v = _spec(p, k); return !!v && [...set].some((w) => String(w).toLowerCase() === v); };
+  if (f.hands && f.hands.size > 0) out = out.filter(_specIn(f.hands, 'dexterity'));
+  if (f.flexes && f.flexes.size > 0) out = out.filter(_specIn(f.flexes, 'flex'));
+  if (f.shafts && f.shafts.size > 0) out = out.filter(_specIn(f.shafts, 'shaftType'));
   // Legacy "Discover" (daily shuffle) is folded into For You's seeded rotation.
   const sortMode = (f.sort === 'discover') ? 'foryou' : (f.sort || 'newest');
-  window.__feedSortMode = sortMode;
+  if (!fArg) window.__feedSortMode = sortMode;
   switch (sortMode) {
     case 'price-asc':  out.sort((a, b) => Number(a.ask||0) - Number(b.ask||0)); break;
     case 'price-desc': out.sort((a, b) => Number(b.ask||0) - Number(a.ask||0)); break;
@@ -662,12 +681,19 @@ function renderProductCardHtml(p, i) {
   const _v = (p.photoVariants && p.photoVariants['0']) || null;
   const _w4 = _v && window.safeImgUrl(_v.w400), _w8 = _v && window.safeImgUrl(_v.w800);
   const _srcset = (_w4 && _w8) ? `${window.safeAttr(_w4)} 400w, ${window.safeAttr(_w8)} 800w` : '';
-  const _sizes = '(max-width: 600px) 46vw, 220px';
+  // 2026-12-08: phones 360-600px show 3 columns (~31vw a tile), so a 3x
+  // screen takes the 400px thumb instead of the 800px one. Below 360px the
+  // grid stays at 2 columns (46vw).
+  // 2.6.8: tablets (601-1023px) are 3 across too, desktop >=1024px is 4
+  // across (~240-290px a tile beside the category rail).
+  const _sizes = '(max-width: 359px) 46vw, (max-width: 1023px) 31vw, 290px';
   const _srcAttr = _eager
     ? `src="${window.safeAttr(_w4 || url)}"${_srcset ? ` srcset="${_srcset}" sizes="${_sizes}"` : ''} loading="eager" fetchpriority="high"`
     : `src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" data-src="${window.safeAttr(_w4 || url)}"${_srcset ? ` data-srcset="${_srcset}" sizes="${_sizes}"` : ''} loading="lazy" fetchpriority="low" class="thumb-deferred"`;
+  // width/height = the 4:5 tile ratio, so the box is reserved before the
+  // file arrives (the wrapper's aspect-ratio already does this; belt and braces).
   const mainImg = url
-    ? `<img ${_srcAttr} alt="${window.safeAttr(p.name||'')}" decoding="async" />`
+    ? `<img ${_srcAttr} width="400" height="500" alt="${window.safeAttr(p.name||'')}" decoding="async" />`
     : `<div class="placeholder-art" style="width:100%;height:100%">${window.CATEGORY_ICON(p.cat)}</div>`;
   const soldBadge = p.status === 'sold' ? '<div class="sold-badge">SOLD</div>' : '';
   const badgeCls = p.badge === 'hot' ? 'hot' : (p.badge === 'new' ? 'new' : '');
@@ -958,6 +984,11 @@ function appendFeedCards(n) {
     const frag = document.createElement('div');
     frag.innerHTML = list.slice(from, to).map((p, i) => renderProductCardHtml(p, from + i)).join('');
     const added = Array.from(frag.children);
+    // 2.6.8 scroll smoothness: only the first page plays the staggered
+    // fade-in. Later pages land ~700px below the screen, where the animation
+    // can't be seen but still restyled every new card for ~10 frames each,
+    // in the middle of the user's scroll.
+    if (from > 0) added.forEach((el) => { el.style.animation = 'none'; });
     added.forEach((el) => grid.appendChild(el));
     window.__feedShown = to;
     // Hydrate only the new cards' slots (the hydrators walk a root element).
@@ -984,6 +1015,10 @@ async function growFeed() {
   try {
     const added = await window.fetchMoreListings();
     if (added > 0) {
+      // 2.6.8 scroll smoothness: let the browser draw between parsing the
+      // fetched page and re-ranking the catalogue (one long task became two
+      // short ones on a throttled phone).
+      await new Promise((r) => (window.requestIdleCallback ? window.requestIdleCallback(r, { timeout: 300 }) : setTimeout(r, 0)));
       // Re-run the active filters over the grown catalogue, but keep the cards
       // already on screen in place (no reflow); only unseen items are appended.
       const fresh = applyFilters(window.PRODUCTS || []);
@@ -1004,10 +1039,39 @@ window.growFeed = growFeed;
   const s = document.getElementById('feedSentinel');
   if (!s) return;
   if (!('IntersectionObserver' in window)) { s.hidden = true; return; }
+  // 2026-12-08: the observer only fires when the sentinel CROSSES the band. A
+  // fast fling (or a jump to the page end) could carry it past the band, and
+  // a page that didn't push it back out left it parked inside: either way no
+  // new event came and the feed stopped growing (emulator test: stuck at 72
+  // of 183). Now: a sentinel already ABOVE the screen also grows the feed,
+  // and after each page we re-check and keep going while it is still close.
+  const near = () => !s.hidden && s.getBoundingClientRect().top < window.innerHeight + 700;
+  // 2.6.8 scroll smoothness: the follow-up check (and the next page it may
+  // add) waits for an idle moment instead of running inside the next frame,
+  // where it stacked a 24-card render on top of a scroll frame.
+  const whenIdle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 50));
+  const growAndRecheck = () => {
+    const before = window.__feedShown;
+    Promise.resolve(growFeed()).then(() => whenIdle(() => {
+      // Only chain while pages actually land (a failed fetch must not loop).
+      if (window.__feedShown > before && near() && !window.__feedFetching) growAndRecheck();
+    })).catch(() => {});
+  };
   const io = new IntersectionObserver((entries) => {
-    if (entries.some((e) => e.isIntersecting)) growFeed();
+    if (entries.some((e) => e.isIntersecting || e.boundingClientRect.bottom < 0)) growAndRecheck();
   }, { rootMargin: '700px 0px' });
   io.observe(s);
+  // Belt and braces: the page scrolls inside #app-scroll, and in the phone
+  // emulator test the observer stopped reporting the sentinel there at all
+  // (feed stuck at 72 of 183). A timer-throttled check, at most ~4 times a
+  // second (not every frame: it reads layout, which on a slow phone forced a
+  // full grid layout per scroll frame).
+  const sc = document.getElementById('app-scroll');
+  let timer = 0;
+  if (sc) sc.addEventListener('scroll', () => {
+    if (timer) return;
+    timer = setTimeout(() => { timer = 0; if (near() && !window.__feedFetching) growAndRecheck(); }, 250);
+  }, { passive: true });
 })();
 
 // Walk a container, find all .seller-verified-slot[data-seller-id] elements,
@@ -4395,19 +4459,14 @@ async function loadShopData() {
     const firestoreDb = getFirestore();
     const uid = window.CURRENT_USER.uid;
 
-    // Cap each fan-out — a Pro seller with >500 listings still gets fast
-    // dashboard load; the long-tail can paginate later. Sort by createdAt
-    // so pagination has a natural cursor when we wire it up.
-    const SHOP_LISTINGS_CAP = 500;
+    // 2026-12-08: listings PAGE (no 500 cap). The first page renders now; the
+    // table's "Show more" loads the next (shopLoadMoreListings). While pages
+    // remain, the headline numbers come from count()/sum() aggregates over
+    // ALL of the seller's listings (loadShopTotals), not from the loaded rows.
     const SHOP_ORDERS_CAP = 500;
-    const listingsQ = query(
-      collection(firestoreDb, 'listings'),
-      where('sellerId', '==', uid),
-      orderBy('createdAt', 'desc'),
-      limit(SHOP_LISTINGS_CAP)
-    );
-    const listingsSnap = await getDocs(listingsQ);
-    const listings = listingsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const page = await fetchShopListingsPage(uid, null);
+    const listings = page.items;
+    window.__shopPaging = { uid, cursor: page.cursor, hasMore: page.hasMore, loading: false };
 
     const ordersQ = query(
       collection(firestoreDb, 'orders'),
@@ -4422,7 +4481,12 @@ async function loadShopData() {
     // Pin / Unpin labels (Feature #7).
     const profile = await loadProfile(uid);
 
-    window.SHOP_DATA = { listings, orders, profile };
+    // Sold rows read the sold listing's doc; with paging it may sit on a page
+    // that isn't loaded yet, so fetch just those by id (<=30 per query).
+    const soldRefs = await fetchShopSoldListingsFor(orders, listings);
+    const totals = page.hasMore ? await loadShopTotals(uid) : null;
+
+    window.SHOP_DATA = { listings, orders, profile, soldRefs, totals };
     renderShopStats();
     renderShopTables();
     renderPayouts();
@@ -4449,6 +4513,110 @@ async function loadShopData() {
 // Exposed so the edit-listing flow (module scope) can refresh the My
 // Shop dashboard after a successful save without duplicating the load.
 window.loadShopData = loadShopData;
+
+// 2026-12-08: My Shop listing pages. Same query as before (sellerId +
+// createdAt desc, every status: the owner sees all of their own), cursor-paged.
+const SHOP_LISTINGS_PAGE = 100;
+async function fetchShopListingsPage(uid, after) {
+  const { getFirestore, collection, query, where, getDocs, orderBy, limit, startAfter } =
+    await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+  const parts = [collection(getFirestore(), 'listings'), where('sellerId', '==', uid), orderBy('createdAt', 'desc')];
+  if (after) parts.push(startAfter(after));
+  parts.push(limit(SHOP_LISTINGS_PAGE));
+  const snap = await getDocs(query.apply(null, parts));
+  return {
+    items: snap.docs.map(d => ({ id: d.id, ...d.data() })),
+    cursor: snap.docs.length ? snap.docs[snap.docs.length - 1] : after,
+    hasMore: snap.docs.length === SHOP_LISTINGS_PAGE,
+  };
+}
+// Sold listings referenced by orders but not on a loaded page (by id).
+async function fetchShopSoldListingsFor(orders, loaded) {
+  const have = new Set((loaded || []).map(l => String(l.id)));
+  const ids = [...new Set((orders || []).map(o => o && o.listingId).filter(id => id && !have.has(String(id))))];
+  if (!ids.length) return {};
+  try {
+    const { getFirestore, collection, query, where, getDocs, documentId } =
+      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+    const db = getFirestore();
+    const out = {};
+    for (let i = 0; i < ids.length; i += 30) {
+      const snap = await getDocs(query(collection(db, 'listings'), where(documentId(), 'in', ids.slice(i, i + 30))));
+      snap.docs.forEach(d => { out[d.id] = { id: d.id, ...d.data() }; });
+    }
+    return out;
+  } catch (e) { console.warn('shop: sold listing lookup failed', e); return {}; }
+}
+// Whole-shop numbers without loading every listing: count() per status the
+// stats use, sum() of the view shards. Equality filters only (sellerId +
+// status [+ hiddenReason]), so no new composite index is needed.
+async function loadShopTotals(uid) {
+  try {
+    const { getFirestore, collection, query, where, getAggregateFromServer, count, sum } =
+      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+    const base = collection(getFirestore(), 'listings');
+    const mine = (...w) => query(base, where('sellerId', '==', uid), ...w);
+    const n = async (q) => (await getAggregateFromServer(q, { n: count() })).data().n || 0;
+    const viewFields = ['views'].concat(Array.from({ length: 10 }, (_, i) => 'views_' + i));
+    // One sum() per query: a query with several aggregations only counts
+    // documents that have EVERY aggregated field, and most listings carry
+    // only some of the view shards (emulator: 2,200 views summed as 0).
+    const viewSums = viewFields.map(f => getAggregateFromServer(mine(), { v: sum(f) })
+      .then(r => Number(r.data().v) || 0));
+    const [all, active, pending, sold, hidAwait, hidPP, noPhotos, noPhotosSold, ...views] = await Promise.all([
+      n(mine()),
+      n(mine(where('status', '==', 'active'))),
+      n(mine(where('status', '==', 'pending'))),
+      n(mine(where('status', '==', 'sold'))),
+      n(mine(where('status', '==', 'hidden'), where('hiddenReason', '==', 'awaiting_payouts'))),
+      n(mine(where('status', '==', 'hidden'), where('hiddenReason', '==', 'payouts_pending'))),
+      n(mine(where('photos', '==', []))),
+      // 2026-12-09: sold items don't count as "no photos" (equality-only, no new index).
+      n(mine(where('photos', '==', []), where('status', '==', 'sold'))),
+      ...viewSums,
+    ]);
+    return { all, active, pending, sold, hiddenAwaiting: hidAwait + hidPP, noPhotos: Math.max(0, noPhotos - noPhotosSold),
+      views: views.reduce((s, v) => s + v, 0) };
+  } catch (e) {
+    console.warn('shop: totals failed; numbers cover loaded pages only', e);
+    return null;
+  }
+}
+async function shopLoadMoreListings() {
+  const pg = window.__shopPaging;
+  if (!pg || !pg.hasMore || pg.loading) return 0;
+  pg.loading = true;
+  const btn = document.getElementById('shopMoreBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
+  try {
+    const page = await fetchShopListingsPage(pg.uid, pg.cursor);
+    const have = new Set(window.SHOP_DATA.listings.map(l => String(l.id)));
+    page.items.forEach(l => { if (!have.has(String(l.id))) window.SHOP_DATA.listings.push(l); });
+    pg.cursor = page.cursor; pg.hasMore = page.hasMore;
+    if (!pg.hasMore) window.SHOP_DATA.totals = null; // everything loaded: count rows exactly
+    renderShopStats();
+    renderShopTables();
+    return page.items.length;
+  } catch (e) {
+    console.error('shop: load more failed', e);
+    showToast('Could not load more listings.');
+    return 0;
+  } finally {
+    pg.loading = false;
+    const b = document.getElementById('shopMoreBtn');
+    if (b) b.disabled = false;
+  }
+}
+window.shopLoadMoreListings = shopLoadMoreListings;
+// Load every remaining page (bulk actions that must see the whole shop).
+async function shopLoadAllListings() {
+  let guard = 0;
+  while (window.__shopPaging && window.__shopPaging.hasMore && guard++ < 200) {
+    const got = await shopLoadMoreListings();
+    if (!got && window.__shopPaging.hasMore) break;
+  }
+}
+window.__actions['shop-load-more'] = function() { shopLoadMoreListings(); };
 
 // 2026-11-30: the signed-in seller hasn't finished payout setup. Same test
 // as the detail view's owner note (public chargesReady mirror + the
@@ -4743,10 +4911,18 @@ function renderShopStats() {
   // 2026-12-07 (Jake): the tile counts LIVE listings only: active, not
   // expired, and the owner can take payment. Hidden/expired/pending don't count.
   const _liveReady = !ownerPayoutsUnready(window.SHOP_DATA.profile);
-  const activeListings = listings.filter(l => _liveReady && l.status === 'active' &&
-    !(typeof isListingExpired === 'function' && isListingExpired(l))).length;
+  // 2026-12-08: while listing pages remain, whole-shop numbers come from the
+  // aggregates (SHOP_DATA.totals). Active = active count minus the loaded rows
+  // already past their expiry date (the expiry sweep flips the rest).
+  const T = window.SHOP_DATA.totals || null;
+  const _expiredActiveLoaded = listings.filter(l => l.status === 'active' &&
+    (typeof isListingExpired === 'function' && isListingExpired(l))).length;
+  const activeListings = T
+    ? (_liveReady ? Math.max(0, T.active - _expiredActiveLoaded) : 0)
+    : listings.filter(l => _liveReady && l.status === 'active' &&
+      !(typeof isListingExpired === 'function' && isListingExpired(l))).length;
   const avgSale = itemsSold > 0 ? totalRevenue / itemsSold : 0;
-  const totalViews = listings.reduce((sum, l) => sum + getListingViews(l), 0);
+  const totalViews = T ? T.views : listings.reduce((sum, l) => sum + getListingViews(l), 0);
   // Conversion rate: views → sales. Uses lifetime totals so it stays
   // meaningful even for sellers with low daily traffic.
   const convPct = totalViews > 0 ? (itemsSold / totalViews) * 100 : 0;
@@ -4759,8 +4935,10 @@ function renderShopStats() {
   // not set up, plus any still hidden for it (old docs, the 8-day limit).
   try {
     const _unready = ownerPayoutsUnready(window.SHOP_DATA.profile);
-    const waiting = listings.filter(l => (_unready && l.status === 'active') ||
-      (l.status === 'hidden' && (l.hiddenReason === 'awaiting_payouts' || l.hiddenReason === 'payouts_pending'))).length;
+    const waiting = T
+      ? ((_unready ? T.active : 0) + T.hiddenAwaiting)
+      : listings.filter(l => (_unready && l.status === 'active') ||
+        (l.status === 'hidden' && (l.hiddenReason === 'awaiting_payouts' || l.hiddenReason === 'payouts_pending'))).length;
     const subA = document.querySelector('#statActive + .stat-sub');
     if (subA) subA.textContent = waiting > 0 ? `${waiting} waiting on payouts` : 'Currently for sale';
   } catch (_e) {}
@@ -4769,8 +4947,13 @@ function renderShopStats() {
   // dashboard's "not sold", so it never promises a card the feed won't show.
   try {
     const subEl = document.getElementById('dashSubtitle');
-    const live = listings.filter(l => (l.status === 'active' || l.status === 'pending')
-      && Array.isArray(l.photos) && l.photos.length > 0).length;
+    // 2026-12-08: with pages left, active + pending from the aggregates
+    // (the photo check applies to loaded rows only).
+    const live = T
+      ? Math.max(0, T.active + T.pending - listings.filter(l => (l.status === 'active' || l.status === 'pending')
+        && !(Array.isArray(l.photos) && l.photos.length > 0)).length)
+      : listings.filter(l => (l.status === 'active' || l.status === 'pending')
+        && Array.isArray(l.photos) && l.photos.length > 0).length;
     const need = (window.FEATURED_MIN_LISTINGS || 5) - live;
     // r383: Featured Sellers retired — plain live count, no featuring promise.
     void need;
@@ -4987,17 +5170,27 @@ function renderAdvancedInsights() {
 
 function renderShopTables() {
   const { listings, orders, profile } = window.SHOP_DATA;
+  const T = window.SHOP_DATA.totals || null;
+  const pg = window.__shopPaging || null;
   const active = listings.filter(l => l.status !== 'sold');
-  const soldListingsById = {};
+  // 2026-12-08: sold listings on pages not loaded yet come from soldRefs.
+  const soldListingsById = Object.assign({}, window.SHOP_DATA.soldRefs || {});
   listings.filter(l => l.status === 'sold').forEach(l => { soldListingsById[l.id] = l; });
+  // "Show more" under the table while pages remain (same pill as Browse).
+  const shopMoreHtml = (pg && pg.hasMore)
+    ? `<div class="browse-more-wrap"><button type="button" class="browse-more" id="shopMoreBtn" data-action="shop-load-more">Show more${T ? ` (${listings.length.toLocaleString()} of ${T.all.toLocaleString()} loaded)` : ''}</button></div>`
+    : '';
   const pinnedId = profile && profile.pinnedListingId ? String(profile.pinnedListingId) : null;
 
   // ACTIVE LISTINGS TABLE
   const activeEl = document.getElementById('dashTabActive');
-  if (active.length === 0) {
+  if (active.length === 0 && !(pg && pg.hasMore)) {
     activeEl.innerHTML = '<div class="dash-empty"><div style="font-weight:600;color:var(--gray-700);margin-bottom:6px">No active listings yet</div>Tap <strong>Sell Now</strong> in the nav to post your first item &mdash; most listings are live within a minute.</div>';
   } else {
-    const emptyCount = active.filter(l => !Array.isArray(l.photos) || l.photos.length === 0).length;
+    // 2026-12-08: whole-shop count while pages remain (photos == [] count).
+    const emptyCount = T
+      ? Math.max(T.noPhotos, active.filter(l => !Array.isArray(l.photos) || l.photos.length === 0).length)
+      : active.filter(l => !Array.isArray(l.photos) || l.photos.length === 0).length;
     const purgeBar = emptyCount > 0
       ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;color:var(--gray-600)">
            <span>${emptyCount} listing${emptyCount === 1 ? '' : 's'} with no photos</span>
@@ -5009,8 +5202,10 @@ function renderShopTables() {
     // 2026-11-30: listings are live before payouts. The banner stays until
     // the owner is payment-ready (same count as the stat sub-line).
     const ownerUnready = ownerPayoutsUnready(profile);
-    const awaitingN = active.filter(l => (ownerUnready && l.status === 'active') ||
-      (l.status === 'hidden' && (l.hiddenReason === 'awaiting_payouts' || l.hiddenReason === 'payouts_pending'))).length;
+    const awaitingN = T
+      ? ((ownerUnready ? T.active : 0) + T.hiddenAwaiting)
+      : active.filter(l => (ownerUnready && l.status === 'active') ||
+        (l.status === 'hidden' && (l.hiddenReason === 'awaiting_payouts' || l.hiddenReason === 'payouts_pending'))).length;
     const awaitingBar = (ownerUnready && awaitingN > 0)
       ? `<div class="stripe-connect-banner cta awaiting-payouts-banner" style="margin-bottom:12px">
            <div>
@@ -5156,7 +5351,8 @@ function renderShopTables() {
             </tr>`;
           }).join('')}
         </tbody>
-      </table>`;
+      </table>
+      ${shopMoreHtml}`;
   }
 
   // SOLD ITEMS TABLE
@@ -5393,7 +5589,8 @@ async function renderPayouts() {
   // prepending after the rest of the function builds its HTML.
   el.dataset.stripeBanner = banner;
   const { orders, listings } = window.SHOP_DATA;
-  const listingsById = {};
+  // 2026-12-08: + sold listings from pages not loaded yet (soldRefs).
+  const listingsById = Object.assign({}, window.SHOP_DATA.soldRefs || {});
   listings.forEach(l => { listingsById[l.id] = l; });
   const now = Date.now();
   const THIRTY = 30 * 86400000;
@@ -5477,7 +5674,7 @@ async function renderPayouts() {
 // Privacy-first: buyer info is intentionally excluded.
 function exportPayoutsCsv() {
   const { orders, listings } = window.SHOP_DATA;
-  const listingsById = {};
+  const listingsById = Object.assign({}, window.SHOP_DATA.soldRefs || {}); // 2026-12-08: paged shop
   listings.forEach(l => { listingsById[l.id] = l; });
   const rows = orders.slice().sort((a, b) => {
     const at = (a.createdAt && a.createdAt.toDate) ? a.createdAt.toDate().getTime() : 0;
@@ -6852,6 +7049,12 @@ async function purgeEmptyListings() {
   if (!window.CURRENT_USER) { showToast('Please sign in.'); return; }
   if (!window.SHOP_DATA || !Array.isArray(window.SHOP_DATA.listings)) {
     showToast('Shop data not loaded yet.'); return;
+  }
+  // 2026-12-08: My Shop pages its listings; a bulk delete must see them all.
+  if (window.__shopPaging && window.__shopPaging.hasMore) {
+    showToast('Loading all your listings…');
+    try { await shopLoadAllListings(); } catch (_) {}
+    if (window.__shopPaging && window.__shopPaging.hasMore) { showToast('Could not load every listing. Try again.'); return; }
   }
   const empties = window.SHOP_DATA.listings.filter(l =>
     (!Array.isArray(l.photos) || l.photos.length === 0) && l.status !== 'sold'
@@ -9161,19 +9364,9 @@ window.applyAppShell = function applyAppShell() {
       localStorage.setItem('teebox.app.launched', '1');
     }
   } catch (_e) { /* storage unavailable → grid stays logged-out-only */ }
-  try {
-    const sub = document.getElementById('appBingoTeaserSub');
-    if (sub) {
-      let streak = 0;
-      try { streak = Number((JSON.parse(localStorage.getItem('teebox.bingo.streak') || '{}')).count) || 0; } catch (_e) {}
-      if (streak >= 2) {
-        // r341: icon, not emoji. `streak` is a Number — nothing user-authored
-        // reaches this innerHTML.
-        sub.innerHTML = 'Today’s puzzle · ' + Number(streak) + '-day streak ' +
-          '<span class="app-teaser-flame" aria-hidden="true">' + (I.flame || '') + '</span>';
-      }
-    }
-  } catch (_e) { /* teaser keeps its static copy */ }
+  // 2026-12-08 Home redesign: the in-app Logo Bingo teaser left Home; its
+  // streak line now renders on the menu's Discover row (syncDrawerBingoStreak).
+  try { window.syncDrawerBingoStreak && window.syncDrawerBingoStreak(); } catch (_e) {}
   // 5) §3 browse toolbar + filter sheet: adopt the REAL controls so their
   //    parse-time listeners keep working. #sortMode → toolbar slot,
   //    #filterBar → bottom sheet. App-only (this fn never runs on web).
@@ -9298,6 +9491,30 @@ window.syncDrawerIdentity = function syncDrawerIdentity() {
   if (photo) avEl.innerHTML = '<img src="' + window.safeAttr(photo) + '" alt="" />';
   else avEl.textContent = (name.trim()[0] || 'G').toUpperCase();
 };
+// 2026-12-08 Home redesign: the Logo Bingo streak indicator moved from the
+// in-app Home teaser to the menu's Discover row (web and app). Same rule and
+// copy as the old teaser: 2+ day streak shows "Today's puzzle · N-day streak"
+// plus the flame icon; otherwise the row keeps its static line. Runs when the
+// drawer opens, so a round finished this session shows up next time.
+window.syncDrawerBingoStreak = function syncDrawerBingoStreak() {
+  try {
+    let streak = 0;
+    try { streak = Number((JSON.parse(localStorage.getItem('teebox.bingo.streak') || '{}')).count) || 0; } catch (_e) {}
+    if (streak < 2) return;
+    // r341: icon, not emoji. `streak` is a Number — nothing user-authored
+    // reaches this innerHTML. 2.6.8: the ☰ Discover row and the web Play menu.
+    const flame = (window.ICONS && window.ICONS.flame) || '';
+    ['drawerBingoSub', 'playBingoSub'].forEach((id) => {
+      const sub = document.getElementById(id);
+      if (sub) sub.innerHTML = 'Today’s puzzle · ' + Number(streak) + '-day streak ' +
+        '<span class="app-teaser-flame" aria-hidden="true">' + flame + '</span>';
+    });
+  } catch (_e) { /* rows keep their static copy */ }
+};
+// The web Play menu shows the same line; refresh it as the menu opens.
+document.addEventListener('click', (ev) => {
+  if (ev.target && ev.target.closest && ev.target.closest('#playMenuBtn')) window.syncDrawerBingoStreak();
+}, true);
 window.__actions['drawer-view-shop'] = function() {
   const f = window.__actions;
   if (f['close-mobile-nav']) f['close-mobile-nav']();
@@ -11154,32 +11371,112 @@ async function openProfile(uid) {
       }
     } catch (_e) { /* best-effort — render with what we have */ }
   }
+  // 2026-12-08: listings are paged now, so the pinned listing can sit past the
+  // first page. Fetch it by id so the Featured block still shows; "Show more"
+  // de-dupes it when its own page arrives.
+  try {
+    const pin = profile && profile.pinnedListingId;
+    if (pin && !listings.some(l => String(l.id) === String(pin))) {
+      const { getFirestore, doc, getDoc } =
+        await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+      const ps = await getDoc(doc(getFirestore(), 'listings', String(pin)));
+      if (ps.exists() && (ps.data() || {}).sellerId === uid) listings.push({ id: ps.id, ...ps.data() });
+    }
+  } catch (_e) { /* no Featured block this time */ }
   renderProfileView(profile, listings, reviews, recentSold);
 }
 
-async function loadProfileListings(uid) {
+// 2026-12-08: profile listings PAGE (no 200 cap). A visitor's query asks for
+// status == 'active' only (sellerId + status + createdAt desc, the deployed
+// composite index), so hidden/flagged/sold docs never fill a visitor's page.
+// The owner's own profile keeps every status (they see expired / flagged /
+// hidden, muted and badged) and pages the same way. "Show more" under the
+// grid loads the next page (profile-load-more). The Active / Sold numbers in
+// the stats row come from count() aggregates, not from the loaded rows.
+const PROFILE_LISTINGS_PAGE = 48;
+async function fetchProfileListingsPage(uid, isMe, after) {
+  const { getFirestore, collection, query, where, getDocs, orderBy, limit, startAfter } =
+    await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+  const parts = [collection(getFirestore(), 'listings'), where('sellerId', '==', uid)];
+  // 2026-12-09: the owner asks only for the statuses their grid shows, so
+  // sold / removed / pending docs never fill a page and leave it empty. Same
+  // sellerId + status + createdAt index as the visitor query.
+  if (!isMe) parts.push(where('status', '==', 'active'));
+  else parts.push(where('status', 'in', ['active', 'expired', 'flagged', 'hidden']));
+  parts.push(orderBy('createdAt', 'desc'));
+  if (after) parts.push(startAfter(after));
+  parts.push(limit(PROFILE_LISTINGS_PAGE));
+  const snap = await getDocs(query.apply(null, parts));
+  return {
+    items: snap.docs.map(d => ({ id: d.id, ...d.data() })),
+    cursor: snap.docs.length ? snap.docs[snap.docs.length - 1] : after,
+    hasMore: snap.docs.length === PROFILE_LISTINGS_PAGE,
+  };
+}
+async function loadProfileCounts(uid, isMe) {
   try {
-    const { getFirestore, collection, query, where, getDocs, orderBy, limit } =
+    const { getFirestore, collection, query, where, getAggregateFromServer, count } =
       await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
-    const db = getFirestore();
-    // Cap public profile views — popular sellers can have hundreds of
-    // listings; we display 24 active + 12 sold above the fold. Pagination
-    // is a follow-up if/when we hit the cap.
-    const snap = await getDocs(query(
-      collection(db, 'listings'),
-      where('sellerId', '==', uid),
-      orderBy('createdAt', 'desc'),
-      limit(200)
-    ));
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const base = collection(getFirestore(), 'listings');
+    const n = async (status) => (await getAggregateFromServer(
+      query(base, where('sellerId', '==', uid), where('status', '==', status)), { n: count() })).data().n || 0;
+    const [active, sold, ...extra] = await Promise.all(
+      ['active', 'sold'].concat(isMe ? ['expired', 'flagged', 'hidden'] : []).map(n));
+    return { active, sold, ownerExtra: extra.reduce((s, v) => s + v, 0) };
+  } catch (e) {
+    console.warn('profile counts failed', e);
+    return null;
+  }
+}
+async function loadProfileListings(uid) {
+  const isMe = !!(window.CURRENT_USER && window.CURRENT_USER.uid === uid);
+  try {
+    const [page, counts] = await Promise.all([
+      fetchProfileListingsPage(uid, isMe, null),
+      loadProfileCounts(uid, isMe),
+    ]);
+    window.__profPaging = { uid, isMe, cursor: page.cursor, hasMore: page.hasMore, counts, loading: false };
+    return page.items;
   } catch (e) {
     console.error('loadProfileListings failed:', e);
+    window.__profPaging = null;
     return [];
   }
 }
+window.__actions['profile-load-more'] = async function() {
+  const pg = window.__profPaging;
+  const last = window.__profLastRender;
+  if (!pg || !pg.hasMore || pg.loading || !last || last.profile.id !== pg.uid) return;
+  pg.loading = true;
+  const btn = document.getElementById('profileMoreBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
+  try {
+    const page = await fetchProfileListingsPage(pg.uid, pg.isMe, pg.cursor);
+    if (window.__profPaging !== pg) return; // a different profile opened meanwhile
+    const have = new Set(last.listings.map(l => String(l.id)));
+    const merged = last.listings.concat(page.items.filter(l => !have.has(String(l.id))));
+    pg.cursor = page.cursor; pg.hasMore = page.hasMore;
+    // Re-render in place; keep the reader where they were.
+    const body = document.getElementById('profileBody');
+    const scroller = body || null; // #profileBody is the profile's scroller
+    const y = scroller ? scroller.scrollTop : 0;
+    renderProfileView(last.profile, merged, last.reviews, last.recentSold);
+    if (scroller) scroller.scrollTop = y;
+  } catch (e) {
+    console.error('profile load more failed', e);
+    if (window.showToast) window.showToast('Could not load more listings.');
+  } finally {
+    pg.loading = false;
+    const b = document.getElementById('profileMoreBtn');
+    if (b) b.disabled = false;
+  }
+};
 
 function renderProfileView(profile, listings, reviews, recentSold) {
   const isMe = window.CURRENT_USER && window.CURRENT_USER.uid === profile.id;
+  // 2026-12-08: remembered so "Show more" can re-render with the next page.
+  window.__profLastRender = { profile, listings, reviews, recentSold };
+  const _pp = (window.__profPaging && window.__profPaging.uid === profile.id) ? window.__profPaging : null;
   // Public storefront: hide moderation-held (flagged) listings from buyers, but
   // keep them visible to the owner viewing their own profile so they know a
   // listing is under review. (Owners also manage these from My Shop.)
@@ -11207,6 +11504,15 @@ function renderProfileView(profile, listings, reviews, recentSold) {
     return isMe && (isListingExpired(l) || l.status === 'flagged' || l.status === 'hidden');
   });
   const sold = listings.filter(l => l.status === 'sold');
+  // 2026-12-08: paged profile. Sold is never in a visitor's pages, and
+  // either list can run past the loaded pages, so the stats row reads the
+  // count() aggregates (loadProfileCounts) whenever they're available.
+  const _pc = _pp && _pp.counts;
+  const _soldN = _pc ? _pc.sold : sold.length;
+  const _activeN = (_pc && _pp.hasMore) ? (_pc.active + (isMe ? _pc.ownerExtra : 0)) : active.length;
+  const _moreHtml = (_pp && _pp.hasMore)
+    ? `<div class="browse-more-wrap"><button type="button" class="browse-more" id="profileMoreBtn" data-action="profile-load-more">Show more</button></div>`
+    : '';
   recentSold = recentSold || [];
   // Build a quick lookup so the recent-sold feed can hydrate listing titles/photos
   // even for listings that have since been removed (use what's saved on the order).
@@ -11244,7 +11550,7 @@ function renderProfileView(profile, listings, reviews, recentSold) {
   // Shows until resolved (no dismiss); list-first is preserved — this never
   // blocks listing, it just makes the unfinished-setup state impossible to miss.
   const _ownChargesReady = (profile.stripeChargesEnabled === true);
-  const _isSellerSelf = isMe && (u.sellerVerified || active.length > 0 || sold.length > 0);
+  const _isSellerSelf = isMe && (u.sellerVerified || active.length > 0 || _soldN > 0);
   // r290 — this nudge used to talk only about getting paid and never named
   // the badge, so a seller had no way to learn that "Verified Seller" IS
   // this step: it means Stripe KYC complete and nothing else. 14 of 333
@@ -11264,7 +11570,7 @@ function renderProfileView(profile, listings, reviews, recentSold) {
 
   // Prominent stats row (Feature #8) — uses Cloud-Function-written aggregates with
   // graceful fallback to client-side counts.
-  const salesCount = (typeof profile.salesCount === 'number') ? profile.salesCount : sold.length;
+  const salesCount = (typeof profile.salesCount === 'number') ? profile.salesCount : _soldN;
   const reviewCount = (typeof profile.reviewCount === 'number') ? profile.reviewCount : reviews.count;
   const avgRating = (typeof profile.avgRating === 'number') ? profile.avgRating : reviews.avg;
   const headlineParts = [];
@@ -11308,7 +11614,7 @@ function renderProfileView(profile, listings, reviews, recentSold) {
     const v = (l.photoVariants && l.photoVariants['0']) || null;
     const w4 = v && window.safeImgUrl(v.w400), w8 = v && window.safeImgUrl(v.w800);
     const src = w4 || (window.variantImgUrl ? window.variantImgUrl(l, 0, 'w400') : '') || window.safeImgUrl(l.photos && l.photos[0]);
-    const srcset = (w4 && w8) ? ` srcset="${window.safeAttr(w4)} 400w, ${window.safeAttr(w8)} 800w" sizes="(max-width: 600px) 46vw, 220px"` : '';
+    const srcset = (w4 && w8) ? ` srcset="${window.safeAttr(w4)} 400w, ${window.safeAttr(w8)} 800w" sizes="(max-width: 359px) 46vw, (max-width: 1023px) 31vw, 200px"` : ''; // 2.6.8: 2/3/4 across
     return `src="${window.safeAttr(src)}"${srcset} loading="${eager ? 'eager' : 'lazy'}"${eager ? ' fetchpriority="high"' : ''}`;
   };
   if (pinnedListing) {
@@ -11558,8 +11864,8 @@ function renderProfileView(profile, listings, reviews, recentSold) {
 
     <div class="profile-section">
       <div class="profile-stat-row">
-        <div class="profile-stat"><span class="profile-stat-n">${active.length}</span><span class="profile-stat-l">Active</span></div>
-        <div class="profile-stat"><span class="profile-stat-n">${sold.length}</span><span class="profile-stat-l">Sold</span></div>
+        <div class="profile-stat"><span class="profile-stat-n">${_activeN}</span><span class="profile-stat-l">Active</span></div>
+        <div class="profile-stat"><span class="profile-stat-n">${_soldN}</span><span class="profile-stat-l">Sold</span></div>
         <div class="profile-stat"><span class="profile-stat-n">${reviews.count ? reviews.avg.toFixed(1) : '—'}</span><span class="profile-stat-l">Rating (${reviews.count})</span></div>
         ${handicap}
         ${location}
@@ -11595,6 +11901,7 @@ function renderProfileView(profile, listings, reviews, recentSold) {
            </div>`
         : ''}
       <div class="profile-listings">${listingsHtml}</div>
+      ${_moreHtml}
     </div>
 
     ${recentSoldHtml}
@@ -14692,6 +14999,8 @@ A['toggle-mobile-nav']       = () => {
   const opening = !d.classList.contains('open');
   // r186: refresh the app-only identity block whenever the drawer opens.
   if (opening && window.syncDrawerIdentity) window.syncDrawerIdentity();
+  // 2026-12-08: Discover > Logo Bingo streak line (was the Home teaser's).
+  if (opening && window.syncDrawerBingoStreak) window.syncDrawerBingoStreak();
   d.classList.toggle('open', opening);
   d.setAttribute('aria-hidden', opening ? 'false' : 'true');
   const btn = document.querySelector('.mobile-nav-toggle');
