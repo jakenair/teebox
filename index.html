@@ -7394,6 +7394,24 @@ window.tbEvent = function (name, surface) {
 </div>
 
 <!-- DELETE LISTING CONFIRM MODAL -->
+<!-- "Put this item back on sale?" after a seller's full refund (js/refund-relist.js). Closing it without
+     answering leaves the listing off sale. -->
+<div class="modal-backdrop info-backdrop" id="refundRelistBackdrop">
+  <div class="info-modal" role="dialog" aria-modal="true" aria-labelledby="refundRelistTitle" style="max-width:480px">
+    <div class="modal-header">
+      <span class="modal-title" id="refundRelistTitle">Put this item back on sale?</span>
+      <button class="modal-close" data-relist="close" aria-label="Close" data-ico="close"></button>
+    </div>
+    <div class="info-body">
+      <p style="color:var(--gray-700);margin-bottom:0.5rem">The buyer has been refunded and your listing is off sale.</p>
+      <p style="font-size:13px;color:var(--gray-500);margin-bottom:0">Choose Yes only if you still have the item and it is ready to sell. If you close this, the listing stays off sale.</p>
+      <div class="profile-actions">
+        <button class="btn-full ghost" id="refundRelistNo" data-relist="no">No, keep it off sale</button>
+        <button class="btn-full" id="refundRelistYes" data-relist="yes" style="background:var(--gold-400);color:var(--green-900)">Yes, relist it</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="modal-backdrop info-backdrop" id="deleteListingBackdrop" data-close-on-backdrop="close-info">
   <div class="info-modal" role="dialog" aria-modal="true" style="max-width:480px">
     <div class="modal-header">
@@ -10934,6 +10952,7 @@ window.confirmPayment = async function() {
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
 <script defer src="/js/deeplinks.js?v=r465" data-bingo="/js/bingo.js?v=r465" data-s9="/js/sunday-nine.js?v=r465"></script>
+<script defer src="/js/refund-relist.js?v=r465"></script>
 <script type="module" src="/js/app-auth.js?v=r465"></script>
 <script type="module" src="/js/featured-shops.js?v=r465"></script>
 
