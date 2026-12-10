@@ -88,13 +88,13 @@
     "region": "us-central1"
   },
   "capiPurchaseOnOrderCreated": {
-    "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
-    "at": "2026-11-19",
+    "sha": "8d1d41e09310e48cd620f6f340847fe8dcf340f1",
+    "at": "2026-12-10",
     "region": "us-central1"
   },
   "capiRelay": {
-    "sha": "ae53cbfda8c4d2fa95202cced4f09cb01d033d85",
-    "at": "2026-12-01",
+    "sha": "8d1d41e09310e48cd620f6f340847fe8dcf340f1",
+    "at": "2026-12-10",
     "region": "us-central1"
   },
   "checkEmailUsage": {
