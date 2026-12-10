@@ -132,6 +132,9 @@ const {FLAT_SHIPPING_CENTS} = require("./shippoIntegration")._internal;
 // r421 guest checkout: same secret name the shippo callables declare; a
 // second defineSecret of one name is the documented way to share it.
 const SHIPPO_KEY_FOR_GUEST = defineSecret("SHIPPO_API_KEY");
+// 2026-12-09: Bay Golf eBay imports are re-checked on eBay at checkout (createPaymentIntent, fail open).
+const EBAY_APP_ID = defineSecret("EBAY_APP_ID");
+const EBAY_CERT_ID = defineSecret("EBAY_CERT_ID");
 
 /**
  * r421 guest shipping price. Flat categories need no address. Live-rate
@@ -289,7 +292,9 @@ exports.createPaymentIntent = onRequest(
       require("./metaCapi")._internal.META_CAPI_TOKEN,
       // r421 guest checkout: live-rate (clubs/bags) guests are quoted from
       // the address at create time, so this function needs the Shippo key.
-      SHIPPO_KEY_FOR_GUEST],
+      SHIPPO_KEY_FOR_GUEST,
+      // 2026-12-09: eBay re-check for Bay Golf imports (only listings with an eBay source item number).
+      EBAY_APP_ID, EBAY_CERT_ID],
     cors: ALLOWED_ORIGINS,
     // Sizing — this is the critical hot path for revenue. Keep one warm
     // instance to eliminate cold-start checkout drop-off at peak.
@@ -686,6 +691,8 @@ exports.createPaymentIntent = onRequest(
           sellerId: listing.sellerId,
           title: listing.title || "Listing",
           cat: listing.cat || "",
+          // 2026-12-09: {itemId, url} for Bay Golf eBay imports, null for every other listing.
+          ebay: require("./lib/ebaySource").ebaySource(listing),
           // 2026-11-21: what the box classifier reads (clubs ship in one of
           // three boxes; see lib/shippingParcels.js).
           shipListing: {cat: listing.cat || "", specs: listing.specs || {},
@@ -752,6 +759,53 @@ exports.createPaymentIntent = onRequest(
           logger.error("createPaymentIntent: rollback failed", rollbackErr);
         }
       };
+
+      // ── 2026-12-09 Bay Golf: still for sale on eBay? ──
+      // Runs ONLY for listings with an eBay source item number (lib/ebaySource returns null for every other
+      // seller and listing, so this block is skipped for them). Before any PaymentIntent exists:
+      //   gone on eBay (sold / ended / 404) -> listing removed ("seller_sold_elsewhere"), sale refused (409)
+      //   eBay slow (> 2 s) or erroring     -> FAIL OPEN: sale goes ahead, logged + ops alert (Jake 12-09)
+      if (reservation.ebay) {
+        let ebayKeys = {};
+        try {
+          ebayKeys = {appId: EBAY_APP_ID.value(), certId: EBAY_CERT_ID.value()};
+        } catch (_e) { /* keys not bound -> checkItem returns error -> fail open */ }
+        const ev = await require("./lib/ebayBrowse").checkItem(reservation.ebay.itemId, {...ebayKeys, timeoutMs: 2000});
+        // Shared eBay call counter (the sync reads it to leave room for checkout; checkout never reads it).
+        void require("./lib/baygolfSync").countCalls(db, admin.firestore.FieldValue, 1, "checkout"); // never awaited: no added latency
+        if (ev.state === "gone") {
+          try {
+            await db.runTransaction(async (tx) => {
+              const snap = await tx.get(listingRef);
+              if (!snap.exists) return;
+              const cur = snap.data();
+              if (cur.status === "sold" || Number(cur.quantitySold || 0) > 0) return; // a paid sale is never touched
+              const FV = admin.firestore.FieldValue;
+              tx.update(listingRef, {status: "removed", removedReason: "seller_sold_elsewhere",
+                removedAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+                pendingBuyer: FV.delete(), pendingUntil: FV.delete(), pendingPaymentIntentId: FV.delete(),
+                quantityReserved: 0, ebayGone: {why: String(ev.why || ""), via: "checkout", at: FV.serverTimestamp()}});
+            });
+          } catch (goneErr) {
+            logger.error("createPaymentIntent: eBay-gone removal failed; releasing hold", goneErr);
+            await rollbackReservation();
+          }
+          logger.warn("createPaymentIntent: refused, item sold on eBay",
+              {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why});
+          return res.status(409).json({error: "Sorry, this item just sold.", code: "sold_elsewhere"});
+        }
+        if (ev.state === "error") {
+          logger.error("createPaymentIntent: eBay check failed, sale allowed (fail open)",
+              {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why});
+          try {
+            await Promise.race([
+              opsAlert("warn", "Bay Golf eBay check failed at checkout (sale allowed)",
+                  {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why}),
+              new Promise((r) => setTimeout(r, 800)),
+            ]);
+          } catch (_e) { /* alerting must never block a sale */ }
+        }
+      }
 
       if (!stripeAccountId || !stripeChargesEnabled) {
         await rollbackReservation();
@@ -8827,3 +8881,5 @@ async function writePassportPhotoVariants(bucket, objName, roundRef, baseSharp) 
 const baygolfGuard = require("./baygolfGuard");
 exports.baygolfGuardOnCreate = baygolfGuard.baygolfGuardOnCreate;
 exports.baygolfGuardHourly = baygolfGuard.baygolfGuardHourly;
+// 2026-12-09: Bay Golf eBay sync (hot every 3 h, rest daily; removes listings sold/ended on eBay).
+exports.baygolfEbaySync = require("./baygolfEbaySync").baygolfEbaySync;

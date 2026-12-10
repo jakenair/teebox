@@ -243,6 +243,9 @@ exports.pushOnOrderCreated = onDocumentCreated(
       const amount = Number(order.amount || 0);
 
       // ── Seller: in-app notification + "your item sold" push ──
+      // 2026-12-09: Bay Golf eBay imports lead with "END THIS ON EBAY NOW" + the eBay item number and link
+      // (lib/ebaySource returns null for every other seller, so their text is unchanged).
+      const ebay = require("./lib/ebaySource").ebaySource(listing);
       if (order.sellerId) {
         await _writeNotif(order.sellerId, {
           kind: "order-placed",
@@ -250,12 +253,16 @@ exports.pushOnOrderCreated = onDocumentCreated(
           listingId: order.listingId || "",
           listingTitle,
           amount,
-          preview: `${buyerDisplayName || "Someone"} bought ` +
+          preview: (ebay ? `END THIS ON EBAY NOW: eBay #${ebay.itemId} (${ebay.url}). ` : "") +
+            `${buyerDisplayName || "Someone"} bought ` +
             `${listingTitle} for $${amount.toLocaleString()}.`,
+          ...(ebay ? {ebayItemId: ebay.itemId, ebayUrl: ebay.url} : {}),
         });
         await sendPush(order.sellerId, {
-          title: `Your item sold for $${amount.toLocaleString()}`,
-          body: `${buyerDisplayName || "Someone"} bought ${listingTitle}. ` +
+          title: ebay ? `END THIS ON EBAY NOW: #${ebay.itemId}` : `Your item sold for $${amount.toLocaleString()}`,
+          body: ebay ?
+            `Sold on TeeBox for $${amount.toLocaleString()}: ${listingTitle}. End eBay listing #${ebay.itemId} now, then ship within 3 business days.` :
+            `${buyerDisplayName || "Someone"} bought ${listingTitle}. ` +
             `Print your label and ship within 3 business days.`,
           deepLink: `teebox://order/${orderId}`,
           imageUrl: photo || "",
@@ -266,6 +273,7 @@ exports.pushOnOrderCreated = onDocumentCreated(
             listingTitle,
             amount: String(amount),
             buyerDisplayName: String(buyerDisplayName || ""),
+            ...(ebay ? {ebayItemId: ebay.itemId, ebayUrl: ebay.url} : {}),
           },
         }, "orders", {
           // Time-sensitive: sellers need to know fast so they ship on time.

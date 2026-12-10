@@ -27,20 +27,24 @@ function visibleOther(x) {
 // Non-Bay-Golf listings that the old app's newest-200 window no longer reaches.
 async function displaced(db) {
   const win = await db.collection("listings").orderBy("createdAt", "desc").limit(WINDOW).get();
-  if (win.size < WINDOW) return {count: 0, ids: []};
+  if (win.size < WINDOW) return {count: 0, ids: [], cutoff: null};
   const cutoff = win.docs[win.size - 1].get("createdAt");
   const inWin = new Set(win.docs.map((d) => d.id));
   const older = await db.collection("listings")
       .where("status", "in", ["active", "pending"]).where("createdAt", "<=", cutoff).get();
   const ids = older.docs.filter((d) => !inWin.has(d.id) && visibleOther(d.data())).map((d) => d.id);
-  return {count: ids.length, ids};
+  return {count: ids.length, ids, cutoff};
 }
 
-// Oldest live Bay Golf listing that came from the import (never Matt's own listings, never sold).
-async function oldestImported(db) {
+// Oldest live Bay Golf listing that came from the import (never Matt's own listings, never sold) AND sits
+// inside the old app's window (createdAt >= cutoff). Unpublishing one outside the window frees no slot, so
+// it would only hide Bay Golf for nothing (12-09: imports can be dated below every other seller's listing).
+async function oldestImported(db, cutoff) {
   const live = await db.collection("listings").where("sellerId", "==", BG_SELLER)
       .where("status", "==", "active").get();
+  const cut = cutoff && cutoff.toMillis ? cutoff.toMillis() : null;
   const docs = live.docs.filter((d) => !(Number(d.get("quantitySold")) > 0))
+      .filter((d) => cut == null || d.get("createdAt").toMillis() >= cut)
       .sort((a, b) => a.get("createdAt").toMillis() - b.get("createdAt").toMillis());
   for (const d of docs) {
     const row = await db.collection(LEDGER).where("listingId", "==", d.id).limit(1).get();
@@ -56,8 +60,8 @@ async function runGuard(db, {trigger = "manual", FieldValue = admin.firestore.Fi
   let d = await displaced(db);
   out.displacedBefore = d.count;
   for (let i = 0; d.count > 0 && i < MAX_PER_RUN; i++) {
-    const pick = await oldestImported(db);
-    if (!pick) { out.stuck = "no imported Bay Golf listing left to unpublish"; break; }
+    const pick = await oldestImported(db, d.cutoff);
+    if (!pick) { out.stuck = "no imported Bay Golf listing inside the old app's window (other sellers alone fill it)"; break; }
     const lref = pick.doc.ref;
     const moved = await db.runTransaction(async (tx) => {
       const cur = await tx.get(lref);
@@ -95,4 +99,4 @@ const baygolfGuardHourly = onSchedule(
       await runGuard(admin.firestore(), {trigger: "hourly"});
     });
 
-module.exports = {baygolfGuardOnCreate, baygolfGuardHourly, _runGuard: runGuard, _displaced: displaced};
+module.exports = {baygolfGuardOnCreate, baygolfGuardHourly, _runGuard: runGuard, _displaced: displaced, _oldestImported: oldestImported};

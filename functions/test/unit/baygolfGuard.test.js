@@ -1,0 +1,89 @@
+"use strict";
+// Bay Golf zero-displacement guard (functions/baygolfGuard.js) against an in-memory Firestore.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {_runGuard: runGuard} = require("../../baygolfGuard.js");
+
+const BG = "lH4T9H5Ox2ep4mEMmMsSC40f5HS2";
+const LEDGER = "bulkUploads/admin_baygolf_ebay_20261208/rows";
+const ts = (ms) => ({toMillis: () => ms, _ms: ms});
+const FieldValue = {serverTimestamp: () => ts(Date.now())};
+
+function fakeDb() {
+  const store = new Map();
+  const cmp = (a, b) => (a && a.toMillis ? a.toMillis() : a) - (b && b.toMillis ? b.toMillis() : b);
+  const snapOf = (path) => { const data = store.get(path); const id = path.split("/").pop();
+    return {id, exists: !!data, ref: docRef(path), data: () => data && {...data}, get: (f) => data && data[f]}; };
+  function docRef(path) {
+    return {id: path.split("/").pop(), path,
+      get: async () => snapOf(path), set: async (d) => { store.set(path, {...d}); },
+      update: async (d) => { store.set(path, {...store.get(path), ...d}); }, delete: async () => { store.delete(path); }};
+  }
+  function query(coll, filters = [], order = null, lim = Infinity) {
+    return {
+      where: (f, op, v) => query(coll, [...filters, [f, op, v]], order, lim),
+      orderBy: (f, dir) => query(coll, filters, [f, dir], lim),
+      limit: (n) => query(coll, filters, order, n),
+      get: async () => {
+        let docs = [...store.keys()].filter((k) => k.startsWith(coll + "/") && k.split("/").length === coll.split("/").length + 1).map(snapOf);
+        for (const [f, op, v] of filters) docs = docs.filter((d) => { const x = d.get(f);
+          return op === "==" ? x === v : op === "in" ? v.includes(x) : op === "<=" ? cmp(x, v) <= 0 : op === ">=" ? cmp(x, v) >= 0 : false; });
+        if (order) docs.sort((a, b) => (order[1] === "desc" ? -1 : 1) * cmp(a.get(order[0]), b.get(order[0])));
+        docs = docs.slice(0, lim);
+        return {docs, size: docs.length, empty: !docs.length};
+      },
+      add: async (d) => { const p = `${coll}/auto${store.size}`; store.set(p, d); return docRef(p); },
+      doc: (id) => docRef(`${coll}/${id}`),
+    };
+  }
+  return {store, collection: (c) => query(c), doc: (p) => docRef(p),
+    runTransaction: async (fn) => fn({get: (r) => r.get(), set: (r, d) => store.set(r.path, {...d}), delete: (r) => store.delete(r.path),
+      update: (r, d) => store.set(r.path, {...store.get(r.path), ...d})})};
+}
+const other = (db, i, ms) => db.store.set(`listings/o${i}`, {sellerId: "other" + (i % 7), status: "active", photos: ["p"], createdAt: ts(ms)});
+const bg = (db, i, ms) => { db.store.set(`listings/b${i}`, {sellerId: BG, status: "active", photos: ["p"], createdAt: ts(ms)});
+  db.store.set(`${LEDGER}/${900000000000 + i}`, {item: String(900000000000 + i), listingId: `b${i}`, stage: "live", location: "listings"}); };
+const live = (db) => [...db.store.entries()].filter(([k, v]) => k.startsWith("listings/") && v.sellerId === BG).length;
+
+test("recent Bay Golf in the window: one is moved to staging when another seller's listing would fall out", async () => {
+  const db = fakeDb();
+  for (let i = 0; i < 150; i++) other(db, i, 1000 + i);
+  for (let i = 0; i < 50; i++) bg(db, i, 5000 + i);
+  other(db, 999, 9000);
+  const r = await runGuard(db, {trigger: "t", FieldValue});
+  assert.equal(r.displacedBefore, 1); assert.equal(r.displacedAfter, 0); assert.equal(r.unpublished.length, 1);
+  assert.equal(r.unpublished[0].listingId, "b0", "oldest Bay Golf inside the window");
+  assert.equal(db.store.get("baygolfStaging/b0").hiddenReason, "displacement_guard");
+});
+
+test("Bay Golf dated below every other seller: full set live, nobody displaced, guard does nothing", async () => {
+  const db = fakeDb();
+  for (let i = 0; i < 150; i++) other(db, i, 100000 + i);
+  for (let i = 0; i < 900; i++) bg(db, i, 1000 + i);
+  for (let i = 150; i < 200; i++) { other(db, i, 200000 + i); const r = await runGuard(db, {trigger: "create", FieldValue}); assert.equal(r.unpublished.length, 0); assert.equal(r.displacedBefore, 0); }
+  assert.equal(live(db), 900);
+});
+
+test("other sellers alone overflow the window: no Bay Golf listing is pulled (it would free no slot)", async () => {
+  const db = fakeDb();
+  for (let i = 0; i < 205; i++) other(db, i, 100000 + i);
+  for (let i = 0; i < 50; i++) bg(db, i, 1000 + i);
+  const r = await runGuard(db, {trigger: "create", FieldValue});
+  assert.ok(r.displacedBefore > 0); assert.equal(r.unpublished.length, 0); assert.match(r.stuck, /inside the old app's window/);
+  assert.equal(live(db), 50);
+});
+
+test("mixed: only Bay Golf listings inside the window are candidates, oldest of those first", async () => {
+  const db = fakeDb();
+  for (let i = 0; i < 196; i++) other(db, i, 100000 + i);
+  for (let i = 0; i < 40; i++) bg(db, i, 1000 + i);          // below every other seller
+  for (let i = 40; i < 45; i++) bg(db, i, 300000 + i);       // newer than everyone: inside the window
+  const r = await runGuard(db, {trigger: "create", FieldValue});
+  assert.deepEqual(r.unpublished.map((u) => u.listingId), ["b40"]);
+  assert.equal(r.displacedAfter, 0); assert.equal(live(db), 44);
+});
+
+test("off switch", async () => {
+  const db = fakeDb(); db.store.set("opsFlags/baygolfGuard", {enabled: false});
+  assert.deepEqual(await runGuard(db, {FieldValue}), {skipped: "disabled"});
+});
