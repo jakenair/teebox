@@ -6689,7 +6689,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r463</span></div>
+        <span class="auth-build" aria-hidden="true">r464</span></div>
     </div>
   </div>
 </div>
@@ -8393,10 +8393,73 @@ window.tbEvent = function (name, surface) {
   <!-- r397 thanks_nov: one-time founder thank-you banner (renderThanksNov),
        above the hero so it is on screen at open. -->
   <div class="seller-invite" id="thanksNovHost" style="display:none;padding-top:1rem;padding-bottom:1rem;"></div>
-  <!-- 2.6.8 (2026-12-08): the hero ("Run your own pro shop", Sunday Nine and
-       Sell Now tiles) is gone. Home is header + search, the Featured Shops
-       strip, then the grid. Sunday Nine lives in Discover (menu + Play);
-       selling stays on the Sell tab and in the header/menu. -->
+  <!-- r464 (2026-12-09, founder): the hero and its 2x2 panel are BACK on web,
+       restored unchanged from r462. Order on web home: hero, Featured Shops,
+       grid. Still web-only: body.is-native hides .hero, so the app home
+       stays listings-only. Trending Now stays removed. -->
+  <section class="hero">
+    <div class="hero-inner">
+      <div>
+        <!-- r270 (homepage restructure, bump 1): "pro shop" is two words,
+             lowercase, in the gold serif <em>. H1 ONLY per the ruling — the
+             SEO title, meta description and JSON-LD are deliberately
+             untouched. -->
+        <h1 class="hero-title">Run your own<br/><em>pro shop</em></h1>
+        <p class="hero-sub">The golfer-to-golfer marketplace for clubs, apparel, and accessories. Secured payments and a flat 8.5% seller fee.</p>
+        <div class="hero-ctas">
+          <!-- r177: one dominant CTA. The old symmetric filled/ghost pill
+               pair with generic verbs read as templated; selling demotes to
+               an underlined text link (the nav gold "Sell" pill remains the
+               primary sell entry). -->
+          <button class="btn-primary" data-action="open-modal-buy">Shop clubs &amp; gear</button>
+          <button class="hero-sell-link" data-action="handle-sell" type="button">Sell your gear &rarr;</button>
+        </div>
+        <p class="hero-fee-proof">Keep more of your sale: flat 8.5% fee. eBay takes ~13%.</p>
+      </div>
+      <!-- r271 (homepage restructure, bump 2): the hero's right panel is now a
+           2x2 quick-action grid — the three things TeeBox does beyond buying,
+           plus Sell. This REPLACES the Most Viewed / "Brand New Marketplace"
+           widget; renderMostViewedWidget() no-ops safely because #heroMostViewed
+           is gone and it guards on the element.
+           Sell lives here now, which is what let the top-right nav Sell button
+           go. The whole .hero is already display:none under body.is-native, so
+           this panel is web-only for free. -->
+      <div class="hero-featured hero-quad" id="heroFeatured">
+        <!-- r272: mini board preview. Nine blank white cells — deliberately
+             NOT the real logos: the logos ARE the answers, so rendering them
+             here (or their filenames) would leak the day's puzzle straight
+             into the homepage DOM. Solved cells fill in from the LOCAL saved
+             game only, which the player already has, so nothing new is
+             exposed. -->
+        <button class="hq-tile hq-bingo" data-action="open-bingo" type="button">
+          <span class="hq-board" id="hqBingoBoard" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </span>
+          <span class="hq-name">Logo Bingo</span>
+          <span class="hq-sub" id="hqBingoSub">Guess today's nine courses</span>
+        </button>
+        <button class="hq-tile" data-action="open-passport-feed" type="button">
+          <span class="hq-ico" data-ico="pin" aria-hidden="true"></span>
+          <span class="hq-name">Passport</span>
+          <span class="hq-sub">Stamp the courses you've played</span>
+        </button>
+        <button class="hq-tile hq-sell" data-action="handle-sell" type="button">
+          <span class="hq-ico" data-ico="plus" aria-hidden="true"></span>
+          <span class="hq-name">Sell Now</span>
+          <span class="hq-sub">List a club in a couple of minutes</span>
+        </button>
+        <!-- r410 — Sunday Nine takes slot 4 (founder, 2026-11-12). The Journal
+             moved to the site footer ("Journal · <latest article>") on every
+             page. Same tile shape as Logo Bingo: a button on the shared
+             open-sunday-nine action, which also writes /?play=sunday-nine. -->
+        <button class="hq-tile hq-s9" data-action="open-sunday-nine" type="button">
+          <span class="hq-ico" data-ico="golfball" aria-hidden="true"></span>
+          <span class="hq-name">Sunday Nine</span>
+          <span class="hq-sub">Today's nine-square golf grid</span>
+        </button>
+      </div>
+    </div>
+  </section>
 
   <!-- Featured Shops on TeeBox: opt-in shops an admin has approved
        (featuredShops collection, /admin/featured-shops). Filled and unhidden
@@ -8547,8 +8610,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r463"></script>
-      <script async src="/js/feed-rank.js?v=r463"></script>
+      <script async src="/js/feed-rank-config.js?v=r464"></script>
+      <script async src="/js/feed-rank.js?v=r464"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -10861,18 +10924,18 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r463"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r463"></script>
-<script defer src="/js/checkout-guest.js?v=r463"></script>
-<script defer src="/js/grid-window.js?v=r463"></script>
-<script defer src="/js/browse.js?v=r463"></script>
-<script defer src="/js/pull-refresh.js?v=r463"></script>
+<script defer src="/js/ship-info.js?v=r464"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r464"></script>
+<script defer src="/js/checkout-guest.js?v=r464"></script>
+<script defer src="/js/grid-window.js?v=r464"></script>
+<script defer src="/js/browse.js?v=r464"></script>
+<script defer src="/js/pull-refresh.js?v=r464"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r463" data-bingo="/js/bingo.js?v=r463" data-s9="/js/sunday-nine.js?v=r463"></script>
-<script type="module" src="/js/app-auth.js?v=r463"></script>
-<script type="module" src="/js/featured-shops.js?v=r463"></script>
+<script defer src="/js/deeplinks.js?v=r464" data-bingo="/js/bingo.js?v=r464" data-s9="/js/sunday-nine.js?v=r464"></script>
+<script type="module" src="/js/app-auth.js?v=r464"></script>
+<script type="module" src="/js/featured-shops.js?v=r464"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
