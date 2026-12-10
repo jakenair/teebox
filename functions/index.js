@@ -6370,7 +6370,7 @@ exports.refundOrder = onCall(
     if (isCallerAdmin && !isCallerSeller) {
       requireFreshAdminAuth(request);
     }
-    const {relist, askRelist} = request.data || {};
+    const {relist} = request.data || {};
     const refundRelist = require("./lib/refundRelist");
     const FV = admin.firestore.FieldValue;
     const applyListing = (tx, ref, r) => {
@@ -6402,7 +6402,9 @@ exports.refundOrder = onCall(
       return db.runTransaction(async (tx) => {
         const oSnap = await tx.get(orderRef);
         const o = oSnap.data() || {};
-        if (o.relistOffer !== "pending") {
+        // "no" can still become "yes" later (a seller cannot reactivate a
+        // removed listing any other way); "yes" and "na" are final.
+        if (o.relistOffer !== "pending" && o.relistOffer !== "no") {
           return {relistOffer: o.relistOffer || "na", result: "unchanged"};
         }
         const lRef = o.listingId ?
@@ -6560,7 +6562,7 @@ exports.refundOrder = onCall(
             let offer = "na";
             if (listingRef && listingSnap && listingSnap.exists) {
               const r = refundRelist.afterFullRefund(
-                  listingSnap.data(), qty, orderId, askRelist === true);
+                  listingSnap.data(), qty, orderId);
               applyListing(tx, listingRef, r);
               offer = r.offer;
             }
