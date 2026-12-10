@@ -157,9 +157,18 @@ rail && rail.addEventListener('pointerup', resume, { passive: true });
 rail && rail.addEventListener('pointercancel', resume, { passive: true });
 
 let started = false;
+// Web only (r465): the iOS app never shows this row, so it never asks for the shops either.
+function inApp() {
+  try {
+    return document.body.classList.contains('is-native') ||
+      !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+  } catch (_e) { return false; }
+}
+
 async function load() {
   if (started) return;
   started = true;
+  if (inApp()) return;
   try {
     const shops = clean(await fetchShops());
     if (!shops.length) return;
