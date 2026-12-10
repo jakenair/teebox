@@ -293,7 +293,11 @@
     paymentElement.on('loaderror', (ev) => { if (G === mine) window.coEvent && window.coEvent('checkout_blocked', { step: 'payment_form', reason: String((ev && ev.error && (ev.error.code || ev.error.type)) || 'load_error').slice(0, 60) }); });
     paymentElement.mount('#payment-element');
     if (window.tbWalletBadges) window.tbWalletBadges();
-    paymentElement.on('change', (ev) => setCheckoutError(ev.error ? ev.error.message : ''));
+    const apiKey = 'g_' + String(product.id) + '_' + Date.now().toString(36); // guests have no PaymentIntent yet
+    paymentElement.on('change', (ev) => {
+      setCheckoutError(ev.error ? ev.error.message : '');
+      if (G === mine && ev && ev.complete && window.tbAddPaymentInfo) window.tbAddPaymentInfo(G.product, apiKey);
+    });
     G.mounted = true;
     renderGuestTotals();
     return { amountCents: q.amountCents, itemCents: q.itemCents, shippingCents: q.shippingCents, shippingPending: q.shippingPending, guest: true };

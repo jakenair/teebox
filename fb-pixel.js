@@ -33,6 +33,9 @@ var TEEBOX_META_PIXEL_ID = '4535316483381655';
     if (navigator.globalPrivacyControl === true) return;
     try { if (window.localStorage && localStorage.getItem('tb_dnsps') === '1') return; } catch (_e) {}
     if (/(^|;\s*)tb_dnsps=1(;|$)/.test(document.cookie || '')) return;
+    // 2026-12-10: staff devices (flag set by index.html when the server says
+    // the signed-in account is one of ours). No pixel, so no gateway copy either.
+    try { if (window.localStorage && localStorage.getItem('tb_meta_internal') === '1') return; } catch (_e) {}
     if (window.Capacitor && window.Capacitor.isNativePlatform &&
         window.Capacitor.isNativePlatform()) return;
     if (!/^https?:$/.test(window.location.protocol)) return;
@@ -69,6 +72,7 @@ var TEEBOX_META_PIXEL_ID = '4535316483381655';
   // pages (brand/, reads/, listing/) have no relay — pixel only, which is fine.
   var pvId = 'pv_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
   window.fbq('track', 'PageView', {}, { eventID: pvId });
+  window.__tbLoaderPvId = pvId; // the one PageView the relay accepts (index.html)
   try {
     if (typeof window.fbRelayToServer === 'function') window.fbRelayToServer('PageView', pvId, {});
   } catch (_e) { /* measurement never breaks the page */ }
