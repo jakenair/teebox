@@ -35,25 +35,32 @@ function world() {
   L("gone", {ebaySourceItemId: "100000000004"});
   L("goneMidPay", {ebaySourceItemId: "100000000005", status: "pending", pendingPaymentIntentId: "pi_1", pendingUntil: ts(NOW + 6e5)});
   L("priceUp", {ebaySourceItemId: "100000000006", ask: 19.25});
+  L("ebayDropped", {ebaySourceItemId: "100000000007", ask: 30});
+  L("samePrice", {ebaySourceItemId: "100000000008", ask: 21});
   L("mattOwn", {});
   db.store.set("listings/other", {sellerId: "x", status: "active", ebaySourceItemId: "100000000009"});
   db.store.set(`${LEDGER}/100000000004`, {item: "100000000004", listingId: "gone", stage: "live"});
   return db;
 }
-const EBAY = {"100000000004": {state: "gone", why: "sold out"}, "100000000005": {state: "gone", why: "HTTP 404"}, "100000000006": {state: "ok", why: "IN_STOCK", priceCents: 2525}};
+const EBAY = {"100000000004": {state: "gone", why: "sold out"}, "100000000005": {state: "gone", why: "HTTP 404"}, "100000000006": {state: "ok", why: "IN_STOCK", priceCents: 2525},
+  "100000000002": {state: "ok", why: "IN_STOCK", priceCents: 13300}, "100000000007": {state: "ok", why: "IN_STOCK", priceCents: 2750}};
 const checker = (calls) => async (id) => { calls.push(id); return EBAY[id] || {state: "ok", why: "IN_STOCK", priceCents: 2100}; };
 
 test("first pass: only Bay Golf imports, gone -> removed + ledger + log, mid-payment kept, price change only reported", async () => {
   const db = world(); const calls = [];
   const r = await S.runSync({db, FieldValue, checkItem: checker(calls), now: () => NOW});
-  assert.equal(r.live, 6); assert.equal(r.checked, 6); assert.ok(!calls.includes("100000000009"), "other seller never checked");
+  assert.equal(r.live, 8); assert.equal(r.checked, 8); assert.ok(!calls.includes("100000000009"), "other seller never checked");
   assert.deepEqual(r.removed.map((x) => x.listingId), ["gone"]);
   const g = db.store.get("listings/gone"); assert.deepEqual([g.status, g.removedReason, g.ebayGone.via], ["removed", "seller_sold_elsewhere", "sync"]);
   assert.equal(db.store.get(`${LEDGER}/100000000004`).stage, "removed");
   assert.deepEqual(r.skippedMidCheckout.map((x) => x.listingId), ["goneMidPay"]); assert.equal(db.store.get("listings/goneMidPay").status, "pending");
-  const pc = r.priceChanges.find((p) => p.listingId === "priceUp"); assert.deepEqual([pc.ebay, pc.teebox, pc.suggested], [25.25, 19.25, 24.25]);
-  assert.equal(db.store.get("listings/priceUp").ask, 19.25, "price never changed by the sync");
-  assert.equal(db.store.get(`baygolfEbaySync/_budget_2026-12-10`).calls, 6);
+  // Only "eBay is now cheaper than TeeBox" is flagged; TeeBox under eBay (the undercut) or equal to it is not.
+  assert.deepEqual(r.priceChanges.map((p) => p.listingId), ["ebayDropped"]);
+  const pc = r.priceChanges[0]; assert.deepEqual([pc.ebay, pc.teebox, pc.suggested], [27.5, 30, 26.5]);
+  assert.equal(db.store.get("baygolfEbaySync/priceUp").priceFlag, undefined, "TeeBox cheaper than eBay: no flag");
+  assert.equal(db.store.get("baygolfEbaySync/samePrice").priceFlag, undefined, "same price: no flag");
+  assert.equal(db.store.get("listings/ebayDropped").ask, 30, "price never changed by the sync");
+  assert.equal(db.store.get(`baygolfEbaySync/_budget_2026-12-10`).calls, 8);
 });
 
 test("cadence: hot again after 3 h, the rest only after 24 h; errors retried next run", async () => {
@@ -67,7 +74,7 @@ test("cadence: hot again after 3 h, the rest only after 24 h; errors retried nex
   const db2 = world(); const c2 = [];
   await S.runSync({db: db2, FieldValue, checkItem: async (id) => { c2.push(id); return {state: "error", why: "timeout"}; }, now: () => NOW});
   c2.length = 0; await S.runSync({db: db2, FieldValue, checkItem: async (id) => { c2.push(id); return {state: "ok"}; }, now: () => NOW + 60e3});
-  assert.equal(c2.length, 6, "errored items are due again on the next run");
+  assert.equal(c2.length, 8, "errored items are due again on the next run");
 });
 
 test("caps and off switch", async () => {

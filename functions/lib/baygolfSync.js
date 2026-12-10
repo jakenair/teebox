@@ -2,8 +2,9 @@
 // Bay Golf eBay sync (2026-12-09, Jake-approved plan). Every live Bay Golf import (listing with an eBay source
 // item number) is re-checked on eBay: the HOT set every 3 h, the rest every 24 h. A listing gone on eBay
 // (sold / ended / 404) is set to status "removed", removedReason "seller_sold_elsewhere" (no emails), logged,
-// and its ledger row marked. eBay price changes are only REPORTED (suggested TeeBox price = eBay − $1), never
-// applied here. Daily summary to Jake via the ops relay. Off switch: opsFlags/baygolfEbaySync {enabled:false}.
+// and its ledger row marked. Prices are never changed here. A price is only REPORTED when eBay has dropped BELOW
+// the TeeBox price (TeeBox would be the dearer place to buy); TeeBox at or under eBay is on purpose (Matt
+// undercuts eBay, Jake 12-10) and is never flagged. Daily summary to Jake via the ops relay. Off switch: opsFlags/baygolfEbaySync {enabled:false}.
 //
 // Budget (Jake 12-09): eBay Browse allows 5,000 calls/day per keyset. ONE shared daily counter
 // (baygolfEbaySync/_budget_<Pacific date>) is incremented by this sync, the import tool's publish re-checks and
@@ -80,7 +81,8 @@ async function runSync(deps, o = {}) {
       if (v.priceCents) {
         st.ebayPriceCents = v.priceCents;
         const tbCents = Math.round(Number(x.l.ask) * 100); const suggested = v.priceCents - 100;
-        if (Number.isFinite(tbCents) && suggested !== tbCents) {
+        // Flag only when eBay is now cheaper than TeeBox. Never flag a TeeBox price already at or under eBay.
+        if (Number.isFinite(tbCents) && v.priceCents < tbCents) {
           const pc = {listingId: x.id, itemId: x.itemId, title: String(x.l.title || "").slice(0, 70), ebay: v.priceCents / 100, teebox: tbCents / 100, suggested: suggested / 100};
           out.priceChanges.push(pc); st.priceFlag = {...pc, at: FieldValue.serverTimestamp(), applied: false};
         } else st.priceFlag = FieldValue.delete();
@@ -122,9 +124,9 @@ async function dailySummary(db, now = Date.now()) {
   const runs = logs.filter((x) => x.action === "run");
   const removed = logs.filter((x) => x.action === "removed").map((x) => `${x.itemId} ${x.title} (${x.why})`);
   const flags = (await db.collection(STATE).where("priceFlag.applied", "==", false).get()).docs.map((d) => d.data().priceFlag)
-      .map((p) => `${p.itemId} ${p.title}: eBay $${p.ebay.toFixed(2)}, TeeBox $${p.teebox.toFixed(2)} -> $${p.suggested.toFixed(2)}`);
+      .map((p) => `${p.itemId} ${p.title}: eBay dropped to $${p.ebay.toFixed(2)}, TeeBox is $${p.teebox.toFixed(2)} (eBay − $1 would be $${p.suggested.toFixed(2)})`);
   return {runs: runs.length, checked: runs.reduce((a, r) => a + (r.checked || 0), 0), errors: runs.reduce((a, r) => a + (r.errors || 0), 0),
-    removed, priceChangesWaitingForOk: flags};
+    removed, ebayNowCheaperThanTeeBox: flags};
 }
 
 module.exports = {runSync, dailySummary, isHot, countCalls, dayKey, HOT_EVERY_MS, COLD_EVERY_MS, PER_RUN, DAILY_CAP};
