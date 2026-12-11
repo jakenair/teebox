@@ -285,9 +285,10 @@ test("webhook switch: stock topics are ignored while phase 3 is off, queued when
     "x-shopify-shop-domain": SHOP, "x-shopify-topic": "inventory_levels/update", "x-shopify-webhook-id": id,
     "x-shopify-hmac-sha256": crypto.createHmac("sha256", secret).update(body).digest("base64"),
     "x-shopify-event-id": "e" + id, "x-shopify-triggered-at": new Date(w.deps.now()).toISOString()}});
-  assert.equal((await send("11111111-1111-4111-8111-111111111111", {enabled: true})).status, 200);
+  assert.equal((await send("11111111-1111-4111-8111-111111111111", {enabled: true, syncWebhooks: false})).status, 200);
   assert.equal(w.f.store.get("shopifyEvents/11111111-1111-4111-8111-111111111111").status, "ignored");
-  assert.equal(C.SHOPIFY_SYNC_WEBHOOKS, false, "shipped off");
+  assert.equal(C.SHOPIFY_SYNC_WEBHOOKS, true, "shipped ON since 2026-12-11 (founder)");
+  assert.equal(C.SHOPIFY_SYNC_OPEN, false, "still the test store only");
   assert.equal((await send("22222222-2222-4222-8222-222222222222", {enabled: true, syncWebhooks: true})).status, 200);
   const ev = w.f.store.get("shopifyEvents/22222222-2222-4222-8222-222222222222");
   assert.equal(ev.status, "queued");

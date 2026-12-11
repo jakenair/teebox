@@ -22,9 +22,11 @@
 const SHOPIFY_SYNC_ENABLED = true; // test store only: see SHOPIFY_SYNC_OPEN and config/shopifySync
 const SHOPIFY_SYNC_OPEN = false;
 // Phase 3: queue stock and product webhooks for the sync worker instead of
-// ignoring them. OFF: the deployed phase-1 webhook behaves exactly as before
-// (and no such webhooks are subscribed until ensureSubscriptions runs).
-const SHOPIFY_SYNC_WEBHOOKS = false;
+// ignoring them. ON since 2026-12-11 (founder: last step of the double-sale
+// batch, after everything else was live and green). Still test store only:
+// SHOPIFY_SYNC_OPEN is false. false = the webhook accepts and ignores them, and
+// reconcile subscribes to nothing.
+const SHOPIFY_SYNC_WEBHOOKS = true;
 
 // Pinned Admin API / webhook version. Bump once a quarter after a dev-store run.
 const API_VERSION = "2026-10";

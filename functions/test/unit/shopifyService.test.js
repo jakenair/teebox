@@ -365,7 +365,7 @@ test("webhook shop/redact: everything keyed to the shop is deleted; TeeBox listi
   assert.equal(w.f.store.get("shopifyEvents/wh-r").status, "done");
 });
 
-test("webhook customers/* compliance: verified, 200, nothing kept; stock topics recorded and ignored in phase 1", async () => {
+test("webhook customers/* compliance: verified, 200, nothing kept; stock topics queued for the worker (ignored when the switch is off)", async () => {
   const w = world();
   for (const t of ["customers/data_request", "customers/redact"]) {
     const r = await hook(w, t, {customer: {id: 5, email: "c@example.com"}, orders_requested: [1]}, {id: "c-" + t.length});
@@ -373,8 +373,15 @@ test("webhook customers/* compliance: verified, 200, nothing kept; stock topics 
     const ev = w.f.store.get("shopifyEvents/c-" + t.length);
     assert.deepEqual([ev.status, ev.payload], ["done", {}]);
   }
+  // 2026-12-11: the stock-webhook switch ships ON: the event is queued for shopifyEventWorker; the webhook itself changes no listing.
   await hook(w, "inventory_levels/update", {inventory_item_id: 21, location_id: 9, available: 0}, {id: "inv-1"});
-  assert.equal(w.f.store.get("shopifyEvents/inv-1").status, "ignored");
+  assert.equal(w.f.store.get("shopifyEvents/inv-1").status, "queued");
+  // switch off: recorded and ignored, as in phase 1
+  const flags = w.deps.flags;
+  w.deps.flags = {...(flags || {}), syncWebhooks: false};
+  await hook(w, "inventory_levels/update", {inventory_item_id: 21, location_id: 9, available: 0}, {id: "inv-2"});
+  w.deps.flags = flags;
+  assert.equal(w.f.store.get("shopifyEvents/inv-2").status, "ignored");
   assert.equal(w.f.list("listings").length, 0);
 });
 

@@ -149,6 +149,10 @@ const moneyFn = require(path.join(FN, "doubleSaleRefund.js"));
 const storeStock = require(path.join(FN, "lib/storeStockCheck.js"));
 const S = require(path.join(FN, "shopifySync.js"));
 const config = require(path.join(FN, "lib/shopify/config"));
+// The stock-webhook switch ships ON (2026-12-11). This run starts with it off and turns it on per section,
+// so both behaviours are exercised.
+const shippedWebhooksOn = config.syncWebhooksOn();
+config.syncWebhooksOn = () => false;
 const registry = require(path.join(FN, "lib/shopify/registry"));
 const oauth = require(path.join(FN, "lib/shopify/oauth"));
 const {CONSENT} = require(path.join(FN, "lib/shopify/consent"));
@@ -276,7 +280,8 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   };
   shop.stock = 5; shop.price = "229.00";
   const off = await hook("inventory_levels/update", {inventory_item_id: 21, location_id: 9, available: 999});
-  check("with the shipped switch OFF a stock webhook is accepted and ignored", off.status === 200 && off.events.every((d) => d.data().status === "ignored") &&
+  check("the stock-webhook switch ships ON, for the test store only", shippedWebhooksOn === true && config.SHOPIFY_SYNC_OPEN === false);
+  check("with the switch OFF a stock webhook is accepted and ignored", off.status === 200 && off.events.every((d) => d.data().status === "ignored") &&
       (await doc("listings/" + listingId)).ask === 249.99);
   const realOn = config.syncWebhooksOn;
   config.syncWebhooksOn = () => true; // phase 3 on, for this run only
