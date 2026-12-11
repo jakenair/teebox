@@ -140,7 +140,7 @@ done
 # is passed again on every deploy of these functions. Add a function here only
 # if its code calls https://{shop}.myshopify.com/admin/... ; do NOT add the rest
 # of TeeBox (Stripe, Resend, Shippo stay on Google's shared egress).
-SHOPIFY_EGRESS_FNS=" shopifyAuth shopifyImportWorker shopifyReconcile shopifyOnListingSold shopifyEventWorker shopifyRevokeWorker "
+SHOPIFY_EGRESS_FNS=" shopifyAuth shopifyImportWorker shopifyReconcile shopifyOnListingSold shopifyEventWorker shopifyRevokeWorker shopifyDoubleSaleWorker shopifyStockCheck "
 EGRESS_FLAGS=(--network=teebox-egress --subnet=teebox-egress-uc1 --direct-vpc-egress=all)
 
 for FN in "$@"; do

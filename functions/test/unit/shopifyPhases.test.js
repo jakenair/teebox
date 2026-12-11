@@ -573,7 +573,7 @@ test("11a: a run holding the lease blocks a second one; no seller email address 
   assert.equal(a.sent.length, 2);
 });
 
-test("11a: the email names both sides and says nothing was refunded", {skip: !fs.existsSync(built("ShopifyDoubleSale")) && "run `npm run build:emails` first"}, async () => {
+test("11a: the first email names both sides and says nothing was refunded yet", {skip: !fs.existsSync(built("ShopifyDoubleSale")) && "run `npm run build:emails` first"}, async () => {
   const {render} = require("@react-email/render");
   const T = require(built("ShopifyDoubleSale"));
   const ctx = alert.alertContext({id: "L1_2", listingId: "L1", sellerId: "u1", shopDomain: SHOP, productGid: "gid://shopify/Product/7",
@@ -581,7 +581,7 @@ test("11a: the email names both sides and says nothing was refunded", {skip: !fs
   {title: "TaylorMade Qi10"}, [{orderId: "pi_x", quantity: 1, amountCents: 1000, createdAtMs: 1.75e12, status: "paid", fulfillmentStatus: "", livemode: true}], "Fairway Finds");
   const text = async (c) => (await render(T(c))).replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;|’/g, "'").replace(/\s+/g, " ");
   const ops = await text({...ctx, audience: "ops"});
-  assert.match(ops, /pi_x/); assert.match(ops, /Nothing was cancelled or refunded/); assert.match(ops, /L1_2/);
+  assert.match(ops, /pi_x/); assert.match(ops, /Nothing has been cancelled or refunded yet/); assert.match(ops, /refunded in full automatically/); assert.match(ops, /L1_2/);
   assert.match(ops, /Shopify product/); assert.match(ops, /Qi10 \( ?Black ?\)/); assert.match(ops, /Product ID 7/); assert.match(ops, /Variant ID 70/);
   assert.match(ops, /SKU QI10/);
   const seller = await text({...ctx, audience: "seller"});
@@ -793,4 +793,366 @@ test("13b: a webhook subscription deleted at Shopify is detected and re-created;
   const c = w.f.store.get(`shopifyConnections/${SHOP}`);
   assert.deepEqual(c.webhooksRecreated, ["INVENTORY_LEVELS_UPDATE"]); assert.equal(c.webhooksRecreatedAtMs, 1.75e12 + 15 * 60e3);
   assert.deepEqual(c.webhooksMissing, []);
+});
+
+// ── 2026-12-11: double-sale protection (founder decision): second stock read,
+// automatic refund behind limits, unit put back, outcome emails; checkout
+// stock check; sold-count fixes ──
+
+const confirm = require("../../lib/shopify/doubleSaleConfirm");
+const stockCheck = require("../../lib/shopify/stockCheck");
+const core = require("../../lib/doubleSaleCore");
+const INV21 = "gid://shopify/InventoryItem/21";
+
+/** Money-side deps: a fake payment processor that records every call. */
+function moneyWorld(w, {fail = null} = {}) {
+  const calls = []; const alerts = [];
+  const stripe = () => ({refunds: {create: async (p, o) => {
+    calls.push({p, key: o && o.idempotencyKey});
+    if (fail) { const e = new Error(fail.message || "declined"); e.code = fail.code; throw e; }
+    return {id: "re_" + p.payment_intent, amount: 22900, currency: "usd", status: "succeeded"};
+  }}});
+  return {calls, alerts, deps: {db: w.f.db, now: w.deps.now, FieldValue, stripe, log: {error() {}},
+    opsAlert: async (sev, title, details) => { alerts.push({sev, title, details}); }}};
+}
+const paidOrder = (listingId, o = {}) => ({listingId, sellerId: "u1", buyerId: "b1", quantity: 1, amountCents: 22900, status: "paid",
+  fulfillmentStatus: "awaiting_seller_shipment", livemode: true, createdAt: Timestamp.fromMillis(1.75e12 + 1000), ...o});
+
+/** An oversold listing with its order, confirmed by the second read. */
+async function confirmed(w, order = {}) {
+  const listingId = await oversell(w);
+  const id = soldSync.doubleSaleId(listingId, 2);
+  w.f.store.set("orders/pi_ds", paidOrder(listingId, order));
+  w.tick(confirm.CONFIRM_DELAY_MS + 1000);
+  assert.equal(await confirm.advance(w.deps, id), "confirmed");
+  return {listingId, id, rec: () => w.f.store.get("shopifyDoubleSales/" + id)};
+}
+
+test("double sale: the second read waits, then confirms while Shopify is still below zero", async () => {
+  const w = world();
+  const listingId = await oversell(w);
+  const id = soldSync.doubleSaleId(listingId, 2);
+  assert.equal(w.f.store.get("shopifyDoubleSales/" + id).open, true);
+  assert.equal(await confirm.advance(w.deps, id), "wait");
+  w.tick(confirm.CONFIRM_DELAY_MS + 1);
+  assert.equal(await confirm.advance(w.deps, id), "confirmed");
+  const r = w.f.store.get("shopifyDoubleSales/" + id);
+  assert.deepEqual([r.confirmState, r.confirmShortfall, r.confirmAvailable], ["confirmed", 1, -1]);
+  assert.equal(await confirm.advance(w.deps, id), "none", "nothing more until the money side decides");
+});
+
+test("double sale: cleared when the seller restocked; nothing is refunded and the seller is told to ship", async () => {
+  const w = world();
+  const listingId = await oversell(w);
+  const id = soldSync.doubleSaleId(listingId, 2);
+  w.f.store.set("orders/pi_ds", paidOrder(listingId));
+  w.shop.st.stock[INV21] = 2;
+  w.tick(confirm.CONFIRM_DELAY_MS + 1);
+  assert.equal(await confirm.advance(w.deps, id), "cleared");
+  const m = moneyWorld(w);
+  assert.equal(await core.processConfirmed(m.deps, id), "skipped");
+  assert.equal(m.calls.length, 0);
+  const a = alertWorld(w);
+  assert.equal(await alert.sendOutcome(a.deps, id), "sent");
+  assert.ok(a.sent.every((x) => x.react.ctx.stage === "cleared") && a.sent.length === 3);
+  assert.equal(w.f.store.get("shopifyDoubleSales/" + id).open, false);
+  assert.equal(w.f.store.get("orders/pi_ds").status, "paid");
+});
+
+test("double sale: Shopify unreadable six times becomes a manual case with a critical alert, never a refund", async () => {
+  const w = world();
+  const listingId = await oversell(w);
+  const id = soldSync.doubleSaleId(listingId, 2);
+  w.tick(confirm.CONFIRM_DELAY_MS + 1);
+  const real = w.deps.fetch;
+  w.deps.fetch = async () => { throw Object.assign(new Error("down"), {code: "shopify_down"}); };
+  for (let i = 0; i < confirm.MAX_ATTEMPTS - 1; i++) { assert.equal(await confirm.advance(w.deps, id), "retry"); w.tick(120000); }
+  assert.equal(await confirm.advance(w.deps, id), "unreadable");
+  w.deps.fetch = real;
+  const m = moneyWorld(w);
+  assert.equal(await core.processConfirmed(m.deps, id), "skipped");
+  const a = alertWorld(w);
+  assert.equal(await alert.sendOutcome(a.deps, id), "sent");
+  assert.ok(a.sent.every((x) => x.react.ctx.stage === "manual"));
+  assert.ok(a.alerts.some((x) => x.sev === "critical" && /could not re-read Shopify/.test(x.title)));
+});
+
+test("double sale: a confirmed incident refunds the one TeeBox order once, removes the listing, puts the unit back, tells everyone", async () => {
+  const w = world();
+  const {listingId, id, rec} = await confirmed(w);
+  const m = moneyWorld(w);
+  assert.equal(await core.processConfirmed(m.deps, id), "refunded");
+  assert.deepEqual(m.calls, [{p: {payment_intent: "pi_ds", reason: "requested_by_customer", refund_application_fee: true, reverse_transfer: true},
+    key: "refund_pi_ds"}], "the seller button's own request and key");
+  const o = w.f.store.get("orders/pi_ds");
+  assert.deepEqual([o.status, o.refunded, o.fulfillmentStatus, o.relistOffer, o.refundId, o.refundedAmountCents, o.refundedBy],
+      ["refunded", true, "refunded", "na", "re_pi_ds", 22900, "system_double_sale"]);
+  const l = w.f.store.get("listings/" + listingId);
+  assert.deepEqual([l.status, l.removedReason, l.removedVia, l.quantitySold], ["removed", "sold_on_shopify", "shopify", 1]);
+  const refund = w.f.store.get("refunds/re_pi_ds");
+  assert.deepEqual([refund.orderId, refund.amountCents, refund.actor, refund.fullRefund, refund.buyerId], ["pi_ds", 22900, "system", true, "b1"]);
+  assert.match(refund.reason, /sold in the seller's own store/);
+  assert.deepEqual([rec().refundState, rec().cancelledOrderId, rec().undoState, rec().refundUnits], ["refunded", "pi_ds", "pending", 1]);
+  assert.equal(w.f.list("shopifyDoubleSaleCaps").length, 1);
+  assert.ok(m.alerts.some((x) => x.sev === "warn" && /refunded automatically/.test(x.title)));
+  // repeats change nothing
+  assert.equal(await core.processConfirmed(m.deps, id), "skipped");
+  assert.equal(m.calls.length, 1);
+  // the listing trigger sees the sold count go down: sync count follows, new epoch, item not revived (Shopify took it down)
+  assert.equal(soldSync.soldDecreased({source: "shopify", quantitySold: 2}, l), true);
+  assert.equal(soldSync.revivable(l), false);
+  assert.equal(await soldSync.noteSoldDecrease(w.deps, listingId, {revive: false}), "lowered");
+  assert.deepEqual([w.item(IID(1)).teeboxSoldSynced, w.item(IID(1)).soldEpoch], [1, 1]);
+  // Shopify side: the unit TeeBox took off goes back, never past zero, once
+  assert.equal(w.shop.st.stock[INV21], -1);
+  assert.equal(await confirm.advance(w.deps, id), "done");
+  assert.equal(w.shop.st.stock[INV21], 0);
+  assert.deepEqual(w.shop.st.adjust.at(-1), {key: "teebox-undo-" + id, delta: 1});
+  assert.equal(await confirm.advance(w.deps, id), "none");
+  assert.equal(w.shop.st.stock[INV21], 0);
+  // outcome emails
+  const a = alertWorld(w);
+  assert.equal(await alert.sendOutcome(a.deps, id), "sent");
+  assert.deepEqual(a.sent.map((x) => x.idempotencyKey), [`double-sale-outcome-seller-${id}`, `double-sale-outcome-ops-${id}-0`, `double-sale-outcome-ops-${id}-1`]);
+  const ctx = a.sent[0].react.ctx;
+  assert.deepEqual([ctx.stage, ctx.orderId, ctx.amount, ctx.undoState, ctx.undoUnits], ["refunded", "pi_ds", "$229.00", "done", 1]);
+  assert.equal(await alert.sendOutcome(a.deps, id), "skipped");
+  assert.deepEqual([rec().open, rec().outcomeStage], [false, "refunded"]);
+});
+
+test("double sale: the seller already fixed Shopify stock, so nothing is put back", async () => {
+  const w = world();
+  const {id, rec} = await confirmed(w);
+  const m = moneyWorld(w);
+  assert.equal(await core.processConfirmed(m.deps, id), "refunded");
+  w.shop.st.stock[INV21] = 0; const n = w.shop.st.adjust.length;
+  assert.equal(await confirm.advance(w.deps, id), "not_needed");
+  assert.equal(w.shop.st.adjust.length, n); assert.equal(rec().undoState, "not_needed");
+});
+
+for (const [name, order, why] of [
+  ["over $500", {amountCents: 50001}, "over_order_cap"],
+  ["a label was bought", {labelUrl: "https://x/label.pdf"}, "already_shipping"],
+  ["it has tracking", {trackingNumber: "1Z"}, "already_shipping"],
+  ["it shipped", {fulfillmentStatus: "shipped"}, "already_shipping"],
+  ["the order is for 2 units but 1 is short", {quantity: 2}, "quantity_mismatch"],
+  ["the order is test-mode", {livemode: false}, "not_live_order"],
+  ["the order is disputed", {disputed: true}, "disputed"],
+  ["the order was partly refunded", {partiallyRefunded: true}, "no_paid_order"],
+]) {
+  test(`double sale: no automatic refund when ${name}; alert instead`, async () => {
+    const w = world();
+    const {listingId, id, rec} = await confirmed(w, order);
+    const before = JSON.stringify(w.f.store.get("orders/pi_ds"));
+    const m = moneyWorld(w);
+    assert.equal(await core.processConfirmed(m.deps, id), "manual_required");
+    assert.equal(m.calls.length, 0);
+    assert.deepEqual([rec().refundState, rec().manualReason], ["manual_required", why]);
+    assert.equal(JSON.stringify(w.f.store.get("orders/pi_ds")), before);
+    assert.notEqual(w.f.store.get("listings/" + listingId).status, "removed");
+    assert.equal(m.alerts.filter((x) => x.sev === "critical" && /needs your decision/.test(x.title)).length, 1);
+    assert.equal(await core.processConfirmed(m.deps, id), "skipped");
+    assert.equal(m.alerts.length, 1, "alerted once");
+    const a = alertWorld(w);
+    assert.equal(await alert.sendOutcome(a.deps, id), "sent");
+    assert.ok(a.sent.every((x) => x.react.ctx.stage === "manual" && x.react.ctx.manualReason === why));
+  });
+}
+
+test("double sale: exactly $500.00 is refunded; the fourth of the day for one shop is not", async () => {
+  const w = world();
+  const {id} = await confirmed(w, {amountCents: 50000});
+  const m = moneyWorld(w);
+  assert.equal(await core.processConfirmed(m.deps, id), "refunded");
+  const day = new Date(w.deps.now()).toISOString().slice(0, 10);
+  assert.equal(w.f.store.get(`shopifyDoubleSaleCaps/${SHOP}_${day}`).count, 1);
+  // two more today already
+  w.f.store.set(`shopifyDoubleSaleCaps/${SHOP}_${day}`, {shopDomain: SHOP, day, count: 3});
+  const base = w.f.store.get("shopifyDoubleSales/" + id);
+  w.f.store.set("orders/pi_ds4", paidOrder(base.listingId, {createdAt: Timestamp.fromMillis(w.deps.now())}));
+  w.f.store.set("shopifyDoubleSales/L4_1", {...base, refundState: null, cancelledOrderId: null, capDay: null, undoState: null, open: true});
+  assert.equal(await core.processConfirmed(m.deps, "L4_1"), "manual_required");
+  assert.equal(w.f.store.get("shopifyDoubleSales/L4_1").manualReason, "over_daily_cap");
+  assert.equal(m.calls.length, 1, "no fourth refund");
+  assert.equal(w.f.store.get("orders/pi_ds4").status, "paid");
+  assert.equal(w.f.store.get(`shopifyDoubleSaleCaps/${SHOP}_${day}`).count, 3);
+});
+
+test("double sale: the off switch, a missing config and a processor failure never leave it silent", async () => {
+  let w = world();
+  let c = await confirmed(w);
+  w.f.store.set("config/shopifySync", {...w.f.store.get("config/shopifySync"), autoRefundOff: true});
+  let m = moneyWorld(w);
+  assert.equal(await core.processConfirmed(m.deps, c.id), "manual_required");
+  assert.equal(c.rec().manualReason, "auto_refund_off"); assert.equal(m.calls.length, 0);
+
+  w = world(); c = await confirmed(w);
+  m = moneyWorld(w, {fail: {code: "card_error", message: "nope"}});
+  assert.equal(await core.processConfirmed(m.deps, c.id), "refund_failed");
+  assert.equal(w.f.store.get("orders/pi_ds").status, "paid", "order untouched when the refund fails");
+  assert.ok(m.alerts.some((x) => x.sev === "critical" && /FAILED/.test(x.title)));
+  assert.equal(await core.processConfirmed(m.deps, c.id), "skipped");
+
+  w = world(); c = await confirmed(w);
+  m = moneyWorld(w, {fail: {code: "charge_already_refunded"}});
+  assert.equal(await core.processConfirmed(m.deps, c.id), "refunded", "already refunded at the processor counts as done");
+  assert.equal(w.f.store.get("orders/pi_ds").refunded, true);
+  assert.equal(w.f.list("refunds").length, 0, "no second buyer email");
+
+  w = world(); c = await confirmed(w);
+  m = moneyWorld(w, {fail: {code: "idempotency_key_in_use"}});
+  assert.equal(await core.processConfirmed(m.deps, c.id), "retry");
+  assert.equal(c.rec().refundState, "refund_pending");
+});
+
+test("double sale: when the seller refunded the order first, TeeBox pays nothing more and still puts the unit back", async () => {
+  const w = world();
+  const {id, rec} = await confirmed(w);
+  const m = moneyWorld(w);
+  // the seller's own button runs between our pick and our refund
+  const realGet = m.deps.db.doc;
+  let n = 0;
+  m.deps.db = {...w.f.db, doc: (p) => {
+    if (p === "orders/pi_ds" && ++n === 1) w.f.store.set("orders/pi_ds", {...w.f.store.get("orders/pi_ds"), refunded: true, status: "refunded", refundId: "re_seller"});
+    return realGet(p);
+  }};
+  assert.equal(await core.processConfirmed(m.deps, id), "refunded");
+  assert.equal(m.calls.length, 0);
+  assert.deepEqual([rec().refundId, rec().refundedBySeller, rec().undoState], ["re_seller", true, "pending"]);
+});
+
+test("pickOrder takes the newest paid order only, and listingAfter never puts a unit back on sale", () => {
+  const rec = {sellerId: "u1", confirmShortfall: 1, teeboxUnsyncedUnits: 1};
+  const o = (id, at, x = {}) => ({id, ...paidOrder("L", {createdAt: Timestamp.fromMillis(at), ...x})});
+  assert.equal(core.pickOrder(rec, [o("old", 1), o("new", 5), o("mid", 3)]).order.id, "new");
+  assert.equal(core.pickOrder(rec, [o("old", 1), o("new", 5, {refunded: true})]).order.id, "old");
+  assert.deepEqual(core.pickOrder(rec, []), {manual: "no_paid_order"});
+  assert.deepEqual(core.pickOrder(rec, [o("x", 1, {sellerId: "someone_else"})]), {manual: "no_paid_order"});
+  assert.deepEqual(core.listingAfter({status: "sold", quantitySold: 1, orderId: "pi"}, 1, "pi"),
+      {set: {quantitySold: 0, status: "removed", removedReason: "sold_on_shopify", removedVia: "shopify"}, del: ["soldAt", "soldTo", "orderId"]});
+  assert.deepEqual(core.listingAfter({status: "active", quantity: 3, quantitySold: 2}, 1, "pi").set.status, "removed");
+  assert.deepEqual(core.listingAfter({status: "pending", quantitySold: 2}, 1, "pi"), {set: {}, del: []});
+  assert.deepEqual(core.listingAfter({status: "removed", removedReason: "admin_takedown", quantitySold: 1}, 1, "pi"), {set: {quantitySold: 0}, del: []});
+});
+
+test("fix: after a refund lowers the sold count, the next sale is pushed to Shopify again with a new key", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  const L = () => w.f.store.get("listings/" + listingId);
+  w.f.store.set("listings/" + listingId, {...L(), quantitySold: 1});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "decremented");
+  assert.equal(w.shop.st.stock[INV21], 2);
+  w.f.store.set("listings/" + listingId, {...L(), quantitySold: 0}); // refunded
+  assert.equal(await soldSync.noteSoldDecrease(w.deps, listingId, {revive: true}), "lowered");
+  w.f.store.set("listings/" + listingId, {...L(), quantitySold: 1}); // sold again
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "decremented");
+  assert.equal(w.shop.st.stock[INV21], 1, "lowered a second time");
+  assert.deepEqual(w.shop.st.adjust.map((a) => a.key), [`teebox-${listingId}-sold-1`, `teebox-${listingId}-sold-1-e1`]);
+  // the hook was missed: pushSold itself notices sold < synced and follows it down
+  w.f.store.set("listings/" + listingId, {...L(), quantitySold: 0});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "up_to_date");
+  assert.deepEqual([w.item(IID(1)).teeboxSoldSynced, w.item(IID(1)).soldEpoch], [0, 2]);
+  assert.equal(shopApi.adjustKey("L", 3), "teebox-L-sold-3"); assert.equal(shopApi.adjustKey("L", 3, 2), "teebox-L-sold-3-e2");
+  assert.equal(soldSync.doubleSaleId("L", 2), "L_2"); assert.equal(soldSync.doubleSaleId("L", 2, 1), "L_2_e1");
+});
+
+test("fix: a listing parked by a refund is not read as ended by the seller; relisted, it follows Shopify again", async () => {
+  const rr = require("../../lib/refundRelist");
+  assert.deepEqual(syncCore.PARKED_REASONS, [rr.PENDING, rr.DECLINED]);
+  const w = world();
+  const listingId = await publishLive(w);
+  const L = () => w.f.store.get("listings/" + listingId);
+  for (const reason of syncCore.PARKED_REASONS) {
+    w.f.store.set("listings/" + listingId, {...L(), status: "removed", removedReason: reason, refundHoldOrderId: "pi_1"});
+    w.tick(61000);
+    assert.equal(await syncCore.syncItem(w.deps, IID(1)), "none");
+    assert.deepEqual([w.item(IID(1)).state, w.item(IID(1)).listingRemovedBySeller], ["live", undefined]);
+  }
+  // the seller says Yes: active again; Shopify's price change is followed
+  w.f.store.set("listings/" + listingId, {...L(), status: "active", removedReason: FieldValue.delete()});
+  const cur = L(); delete cur.removedReason; delete cur.refundHoldOrderId; w.f.store.set("listings/" + listingId, cur);
+  w.shop.st.price[INV21] = "199.00"; w.tick(61000);
+  assert.equal(await syncCore.syncItem(w.deps, IID(1)), "edited");
+  assert.equal(L().ask, 199);
+  // a sold-out item that went "ended" comes back under sync when its sale is refunded
+  w.f.store.set("shopifyItems/" + IID(1), {...w.item(IID(1)), state: "ended", teeboxSoldSynced: 1});
+  assert.equal(await soldSync.noteSoldDecrease(w.deps, listingId, {revive: true}), "lowered_revived");
+  assert.equal(w.item(IID(1)).state, "live");
+  // still ended by the seller: stays ended
+  w.f.store.set("listings/" + listingId, {...L(), status: "removed", removedReason: "seller_removed"});
+  w.tick(61000);
+  assert.equal(await syncCore.syncItem(w.deps, IID(1)), "ended_by_seller");
+});
+
+test("fix: a sale whose Shopify decrease failed is flagged and pushed by the next reconcile", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 1});
+  const real = w.deps.fetch;
+  w.deps.fetch = async () => { throw Object.assign(new Error("down"), {code: "shopify_down"}); };
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "retry");
+  assert.equal(w.item(IID(1)).soldPushPending, true);
+  assert.equal(w.shop.st.stock[INV21], 3);
+  w.deps.fetch = real; w.tick(61000);
+  assert.deepEqual(await soldSync.retryPendingPushes(w.deps, SHOP), ["decremented"]);
+  assert.equal(w.shop.st.stock[INV21], 2);
+  assert.equal(w.item(IID(1)).soldPushPending, false);
+  assert.deepEqual(await soldSync.retryPendingPushes(w.deps, SHOP), []);
+  // a busy item (another worker holds it) is flagged too
+  w.f.store.set("listings/" + listingId, {...w.f.store.get("listings/" + listingId), quantitySold: 2});
+  w.f.store.set("shopifyItems/" + IID(1), {...w.item(IID(1)), lease: {holder: "other", until: w.deps.now() + 30000}});
+  assert.equal(await soldSync.pushSold(w.deps, listingId), "busy");
+  assert.equal(w.item(IID(1)).soldPushPending, true);
+});
+
+test("checkout stock check: gone when Shopify has too few, ok otherwise, error (sale allowed) when it can't tell", async () => {
+  const s = (o) => ({exists: true, available: 1, tracked: true, requiresShipping: true, continueSelling: false, productStatus: "ACTIVE", price: "1.00", ...o});
+  assert.equal(stockCheck.verdict(s({}), {quantity: 1}).state, "ok");
+  assert.deepEqual(stockCheck.verdict(s({available: 0}), {quantity: 1}), {state: "gone", why: "shopify_sold_out", available: 0});
+  assert.equal(stockCheck.verdict(s({available: 1}), {quantity: 2}).state, "gone");
+  assert.equal(stockCheck.verdict(s({available: 1}), {quantity: 1, unsynced: 1}).state, "gone", "a TeeBox sale not yet pushed counts");
+  assert.equal(stockCheck.verdict({exists: false}).state, "gone");
+  assert.equal(stockCheck.verdict(s({productStatus: "DRAFT"})).state, "gone");
+  assert.equal(stockCheck.verdict(s({available: 0, continueSelling: true})).state, "ok");
+  const w = world();
+  const listingId = await publishLive(w);
+  const calls = w.shop.st.calls.length;
+  assert.deepEqual(await stockCheck.check(w.deps, {listingId, quantity: 1}), {state: "ok", available: 3});
+  assert.equal(w.shop.st.calls.length, calls + 1, "one read");
+  w.shop.st.stock[INV21] = 0;
+  assert.equal((await stockCheck.check(w.deps, {listingId, quantity: 1})).state, "gone");
+  assert.equal((await stockCheck.check(w.deps, {listingId: "notShopify", quantity: 1})).state, "skip");
+  assert.equal((await stockCheck.check(w.deps, {listingId: "../x", quantity: 1})).state, "skip");
+  const writes = w.f.writes.length;
+  w.deps.fetch = async () => { throw new Error("down"); };
+  assert.equal((await stockCheck.check(w.deps, {listingId, quantity: 1})).state, "error");
+  assert.equal(w.f.writes.length, writes, "the check writes nothing");
+});
+
+test("double sale: every outcome email renders and says the right thing", {skip: !fs.existsSync(built("ShopifyDoubleSale")) && "run `npm run build:emails` first"}, async () => {
+  const {render} = require("@react-email/render");
+  const T = require(built("ShopifyDoubleSale"));
+  const text = async (c) => (await render(T(c))).replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;|’/g, "'").replace(/\s+/g, " ");
+  const base = {itemTitle: "TaylorMade Qi10", shopName: "Fairway Finds", shopDomain: SHOP, orderId: "pi_x", amount: "$229.00", units: 1,
+    incidentId: "L1_2", listingId: "L1", sellerId: "u1", productTitle: "Qi10", sku: "QI10", shopifyProductId: "7"};
+  let t = await text({...base, audience: "seller", stage: "refunded", undoState: "done", undoUnits: 1});
+  assert.match(t, /do not ship the TeeBox order/); assert.match(t, /refunded the buyer in full \( ?\$229\.00 ?\)/); assert.match(t, /pi_x/);
+  assert.match(t, /put back the 1 unit TeeBox had taken off your Shopify stock/); assert.match(t, /off sale/);
+  assert.doesNotMatch(t, /put this item back on sale|relist it/i);
+  t = await text({...base, audience: "seller", stage: "refunded", undoState: "failed", undoUnits: 1});
+  assert.match(t, /Please add 1 back in Shopify/);
+  t = await text({...base, audience: "seller", stage: "manual", manualReason: "over_order_cap"});
+  assert.match(t, /don't ship the TeeBox order yet/); assert.match(t, /Nothing has been cancelled or refunded/);
+  t = await text({...base, audience: "seller", stage: "cleared"});
+  assert.match(t, /ship it as normal/);
+  t = await text({...base, audience: "ops", stage: "manual", manualReason: "over_order_cap"});
+  assert.match(t, /over the \$500 automatic limit/); assert.match(t, /pi_x/);
+  t = await text({...base, audience: "ops", stage: "manual", manualReason: "over_daily_cap"});
+  assert.match(t, /already had 3 automatic refunds today/);
+  t = await text({...base, audience: "ops", stage: "refunded", undoState: "done", undoUnits: 1});
+  assert.match(t, /refunded in full \( ?\$229\.00 ?\)/); assert.match(t, /not offered for relist/);
+  for (const stage of ["detected", "refunded", "manual", "cleared"]) {
+    assert.ok(T.subject({...base, audience: "ops", stage}).length <= 50);
+    assert.ok(T.subject({audience: "seller", stage}).length > 10);
+  }
 });

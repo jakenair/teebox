@@ -157,13 +157,44 @@ function adjustInput({inventoryItemGid, locationGid, units, changeFrom, listingI
   };
 }
 
-/** The idempotency key for "this listing's sold count reached N" (design 4.3). */
-function adjustKey(listingId, quantitySold) { return `teebox-${listingId}-sold-${quantitySold}`; }
+/**
+ * The idempotency key for "this listing's sold count reached N" (design 4.3).
+ * `epoch` (2026-12-11) counts how many times the sold count has gone DOWN (a
+ * refund); without it the count reaching N a second time would reuse the key
+ * and Shopify would skip the decrease.
+ */
+function adjustKey(listingId, quantitySold, epoch) {
+  const e = Math.max(0, Math.trunc(Number(epoch) || 0));
+  return `teebox-${listingId}-sold-${quantitySold}` + (e ? `-e${e}` : "");
+}
+
+// 2026-12-11 (founder): the ONE increase TeeBox ever writes. After a confirmed
+// double sale the TeeBox order is refunded, so the units TeeBox took off
+// Shopify for that order are put back (never more than it took, at most
+// MAX_RESTORE_UNITS, once per incident by idempotency key).
+const MAX_RESTORE_UNITS = 5;
+function restoreInput({inventoryItemGid, locationGid, units, changeFrom, listingId}) {
+  if (!Number.isInteger(units) || units <= 0 || units > MAX_RESTORE_UNITS) throw new Error("restore units out of range");
+  return {
+    reason: "correction",
+    name: "available",
+    referenceDocumentUri: `https://teeboxmarket.com/?listing=${encodeURIComponent(listingId)}`,
+    changes: [{delta: units, inventoryItemId: inventoryItemGid, locationId: locationGid, changeFromQuantity: changeFrom}],
+  };
+}
+function restoreKey(incidentId) { return `teebox-undo-${incidentId}`; }
+
+/** Put back units TeeBox took off for a refunded double sale. @return {{ok: true}|{ok: false, stale: boolean, code: string|null}} */
+async function restoreStock(deps, {shop, inventoryItemGid, locationGid, units, changeFrom, listingId, incidentId}) {
+  const d = await gql(deps, shop, ADJUST_MUTATION, {input: restoreInput({inventoryItemGid, locationGid, units, changeFrom, listingId}),
+    key: restoreKey(incidentId)});
+  return parseAdjust(d);
+}
 
 /** @return {{ok: true}|{ok: false, stale: boolean, code: string|null}} */
-async function decrementStock(deps, {shop, inventoryItemGid, locationGid, units, changeFrom, listingId, quantitySold}) {
+async function decrementStock(deps, {shop, inventoryItemGid, locationGid, units, changeFrom, listingId, quantitySold, epoch}) {
   const d = await gql(deps, shop, ADJUST_MUTATION, {input: adjustInput({inventoryItemGid, locationGid, units, changeFrom, listingId}),
-    key: adjustKey(listingId, quantitySold)});
+    key: adjustKey(listingId, quantitySold, epoch)});
   return parseAdjust(d);
 }
 
@@ -252,5 +283,5 @@ async function uninstallApp(deps, shop) {
 const gid = (type, id) => (/^\d{1,20}$/.test(String(id)) ? `gid://shopify/${type}/${id}` : null);
 
 module.exports = {shopToken, gql, PRODUCTS_PAGE, VARIANTS_PER_PRODUCT, PRODUCTS_QUERY, productsPage, ITEM_STATE_QUERY, itemState,
-  parseItemState, ADJUST_MUTATION, adjustInput, adjustKey, decrementStock, parseAdjust, SYNC_TOPICS, ensureSubscriptions, gid,
+  parseItemState, ADJUST_MUTATION, adjustInput, adjustKey, decrementStock, parseAdjust, restoreInput, restoreKey, restoreStock, MAX_RESTORE_UNITS, SYNC_TOPICS, ensureSubscriptions, gid,
   numericId, removeSubscriptions, uninstallApp, UNSUBSCRIBE_MUTATION, UNINSTALL_MUTATION};

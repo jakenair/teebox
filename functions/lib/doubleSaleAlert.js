@@ -1,21 +1,24 @@
 "use strict";
-// Shopify double sale: ALERT ONLY (founder, 2026-12-05).
+// Shopify double sale: the emails and ops alerts (2026-12-05; outcome 2026-12-11).
 //
 // When Shopify sync finds that a unit sold on TeeBox had already sold on the
 // seller's Shopify store, lib/shopify/soldSync.js creates
-// shopifyDoubleSales/{listingId}_{soldCount}. This module, run by the
-// shopifyDoubleSaleAlert trigger (and the reconcile sweep for any that are
-// still unsent), sends:
-//   1. one email to the founder ops address(es) (the same list opsAlertRelay
-//      uses: OPS_ALERT_EMAIL plus the TeeBox mailbox),
-//   2. one email to the seller,
-//   3. one opsAlert,
+// shopifyDoubleSales/{listingId}_{soldCount}. This module sends:
+//   AT DETECTION (shopifyDoubleSaleAlert trigger; reconcile retries unsent ones)
+//     1. one email to the founder ops address(es) (the same list opsAlertRelay
+//        uses: OPS_ALERT_EMAIL plus the TeeBox mailbox),
+//     2. one email to the seller ("please don't ship yet, we're re-checking"),
+//     3. one opsAlert;
+//   AT THE OUTCOME (shopifyDoubleSaleWorker; reconcile retries)
+//     4. one email to the seller and one to ops saying what happened: the buyer
+//        was paid back and the order cancelled, a person has to decide, or it
+//        was a false alarm;
 // each at most once per incident (a field per step on the record, a lease so
 // two runs never overlap, and a Resend idempotency key per step).
 //
-// NO automatic cancel or refund. This file READS orders (to name the TeeBox
-// order in the email) and never writes them; it never touches the payment
-// processor (test/unit/noMoneyIntegrations.test.js lists this file).
+// This file never pays anyone back and never changes an order. It READS orders
+// (to name the TeeBox order in the first email) and reads the outcome from the
+// incident record (test/unit/noMoneyIntegrations.test.js lists this file).
 // The Shopify side is identified by the product as imported (title, product
 // id, variant SKU), never by a Shopify order id: the app has no order scope and
 // must not ask for one (founder, 2026-12-05).
@@ -167,8 +170,8 @@ async function sendDoubleSaleAlert(deps, incidentId) {
   }
 
   if (!rec.opsAlertAtMs) {
-    // opsAlert never throws (functions/opsAlert.js); critical because nothing was refunded.
-    await deps.opsAlert("critical", "Shopify double sale: item sold on TeeBox and Shopify (no refund made)", {
+    // opsAlert never throws (functions/opsAlert.js).
+    await deps.opsAlert("critical", "Shopify double sale: item sold on TeeBox and Shopify (re-checking Shopify in a few minutes)", {
       incidentId, listingId: rec.listingId, sellerId: rec.sellerId || null, shopDomain: rec.shopDomain || null,
       teeboxOrders: ctx.orders.map((o) => o.orderId).join(", ") || "none found",
       shopifyProductTitle: ctx.productTitle || null, shopifyProductId: ctx.shopifyProductId || null,
@@ -184,6 +187,103 @@ async function sendDoubleSaleAlert(deps, incidentId) {
   return complete ? "sent" : "partial";
 }
 
+/**
+ * Which outcome message, if any, this incident is ready for. Pure.
+ * @return {null|"refunded"|"manual"|"cleared"}
+ */
+function outcomeStage(rec) {
+  if (!rec) return null;
+  if (rec.confirmState === "cleared") return "cleared";
+  if (rec.confirmState === "unreadable") return "manual";
+  if (rec.refundState === "manual_required" || rec.refundState === "refund_failed") return "manual";
+  if (rec.refundState === "refunded" && ["done", "not_needed", "failed"].includes(rec.undoState)) return "refunded";
+  return null;
+}
+
+const MAX_OUTCOME_ATTEMPTS = 10;
+
+/**
+ * Tell the seller and ops how the incident ended. Safe to repeat; closes the
+ * incident (open: false) once both are sent.
+ * @return {Promise<"sent"|"partial"|"skipped">}
+ */
+async function sendOutcome(deps, incidentId) {
+  const ref = deps.db.doc(`shopifyDoubleSales/${incidentId}`);
+  const holder = deps.holder || "outcome";
+  const rec0 = await deps.db.runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    const r = s.exists ? s.data() : null;
+    if (!r || r.outcomeDoneAtMs || !outcomeStage(r)) return null;
+    if (r.outcomeLease && r.outcomeLease.holder !== holder && Number(r.outcomeLease.until) > deps.now()) return null;
+    tx.update(ref, {outcomeLease: {holder, until: deps.now() + LEASE_MS}});
+    return r;
+  });
+  if (!rec0) return "skipped";
+  const rec = {...rec0, id: incidentId};
+  const stage = outcomeStage(rec);
+  const [lsnap, csnap, imported] = await Promise.all([
+    rec.listingId ? deps.db.doc(`listings/${rec.listingId}`).get() : Promise.resolve({exists: false}),
+    rec.shopDomain ? deps.db.doc(`shopifyConnections/${rec.shopDomain}`).get() : Promise.resolve({exists: false}),
+    importedProduct(deps.db, rec.itemId).catch(() => null),
+  ]);
+  const paidBack = stage === "refunded";
+  const ctx = {...alertContext(rec, lsnap.exists ? lsnap.data() : null, [], csnap.exists ? csnap.data().shopName : "", imported),
+    stage, orderId: rec.cancelledOrderId || (rec.teeboxOrderIds || [])[0] || "", amount: paidBack ? money(rec.refundAmountCents) : "",
+    units: Number(rec.refundUnits) || Number(rec.shortfallUnits) || 1, undoState: rec.undoState || "", undoUnits: Number(rec.undoUnits) || 0,
+    manualReason: rec.manualReason || rec.confirmWhy || (rec.refundState === "refund_failed" ? "refund_failed" : ""),
+    paidBackBySeller: rec.refundedBySeller === true};
+  const T = deps.template;
+  const done = {};
+  let failed = false;
+
+  if (!rec.outcomeSellerEmailAtMs) {
+    let email = null;
+    try { email = rec.sellerId ? await deps.sellerEmail(rec.sellerId) : null; } catch (_e) { email = null; }
+    if (!email) { done.outcomeSellerEmailAtMs = deps.now(); done.outcomeSellerEmailSkipped = "no_email"; } else {
+      try {
+        await deps.sendEmail({to: email, uid: rec.sellerId, subject: T.subject({...ctx, audience: "seller"}), react: T({...ctx, audience: "seller"}),
+          category: "transactional", template: "ShopifyDoubleSale", replyTo: "support@teeboxmarket.com",
+          tags: [{name: "kind", value: "double-sale-outcome-seller"}], idempotencyKey: `double-sale-outcome-seller-${incidentId}`});
+        done.outcomeSellerEmailAtMs = deps.now();
+      } catch (e) {
+        failed = true;
+        if (deps.log) deps.log.error("double sale: seller outcome email failed", {incidentId, error: String((e && e.message) || "unexpected").slice(0, 120)});
+      }
+    }
+  }
+  if (!rec.outcomeOpsEmailAtMs) {
+    const to = (deps.opsRecipients || []).filter(Boolean);
+    let ok = to.length > 0;
+    for (let n = 0; n < to.length; n++) {
+      try {
+        await deps.sendEmail({to: to[n], subject: T.subject({...ctx, audience: "ops"}), react: T({...ctx, audience: "ops"}),
+          category: "transactional", template: "ShopifyDoubleSale", tags: [{name: "kind", value: "double-sale-outcome-ops"}],
+          idempotencyKey: `double-sale-outcome-ops-${incidentId}-${n}`});
+      } catch (e) {
+        ok = false;
+        if (deps.log) deps.log.error("double sale: ops outcome email failed", {incidentId, error: String((e && e.message) || "unexpected").slice(0, 120)});
+      }
+    }
+    if (ok) done.outcomeOpsEmailAtMs = deps.now(); else failed = true;
+  }
+  // Shopify could not be read the second time: nobody else has raised this one.
+  if (rec.confirmState === "unreadable" && !rec.outcomeOpsAlertAtMs) {
+    await deps.opsAlert("critical", "Shopify double sale: could not re-read Shopify, NOT paid back, needs your decision",
+        {incidentId, listingId: rec.listingId, shopDomain: rec.shopDomain || null, why: rec.confirmWhy || null});
+    done.outcomeOpsAlertAtMs = deps.now();
+  }
+  if (stage === "refunded" && rec.undoState === "failed" && !rec.outcomeOpsAlertAtMs) {
+    await deps.opsAlert("warn", "Shopify double sale: buyer paid back, but the unit could NOT be put back on the seller's Shopify stock",
+        {incidentId, listingId: rec.listingId, shopDomain: rec.shopDomain || null, units: ctx.units});
+    done.outcomeOpsAlertAtMs = deps.now();
+  }
+  const attempts = (Number(rec.outcomeAttempts) || 0) + 1;
+  const complete = !failed;
+  await ref.update({...done, outcomeLease: null, outcomeStage: stage,
+    ...(complete ? {outcomeDoneAtMs: deps.now(), open: false} : {outcomeAttempts: attempts, ...(attempts >= MAX_OUTCOME_ATTEMPTS ? {open: false} : {})})});
+  return complete ? "sent" : "partial";
+}
+
 /** Reconcile sweep: incidents still unsent after a few minutes. Bounded. */
 async function sweepUnsent(deps, {olderThanMs = 5 * 60 * 1000, max = 10, maxAttempts = 10} = {}) {
   const q = await deps.db.collection("shopifyDoubleSales").where("status", "==", "detected").get();
@@ -194,4 +294,4 @@ async function sweepUnsent(deps, {olderThanMs = 5 * 60 * 1000, max = 10, maxAtte
   return out;
 }
 
-module.exports = {sendDoubleSaleAlert, sweepUnsent, alertContext, recentOrders, importedProduct, shopHandle, LEASE_MS};
+module.exports = {sendDoubleSaleAlert, sendOutcome, outcomeStage, sweepUnsent, alertContext, recentOrders, importedProduct, shopHandle, LEASE_MS};

@@ -18,7 +18,10 @@
 // for 5 minutes. Nothing secret is logged.
 //
 // NO payments, payouts, refunds, transfers, orders or the payment processor
-// anywhere in here (test/unit/noMoneyIntegrations.test.js enforces it).
+// anywhere in here (test/unit/noMoneyIntegrations.test.js enforces it). The
+// double-sale follow-up here (shopifyDoubleSaleWorker) only re-reads Shopify
+// stock, puts a unit back and sends emails; the money decision is a separate
+// function outside the Shopify files.
 
 const {onRequest, onCall, HttpsError} = require("firebase-functions/v2/https");
 const {logger} = require("firebase-functions");
@@ -295,7 +298,12 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
         await emailOwner(x.uid, "ShopifyDisconnected", {shopName: x.shopName || "", shopDomain: c.id, how: "uninstalled",
           listings: "end", live}, `shopify-uninstalled-${c.id}-${x.uninstalledAt && x.uninstalledAt.toMillis ? x.uninstalledAt.toMillis() : "x"}`);
       }
-      if (x.status === "active") await soldSync.retryPendingRecords(d, c.id);
+      if (x.status === "active") {
+        await soldSync.retryPendingRecords(d, c.id);
+        // 2026-12-11: TeeBox sales whose Shopify decrease failed or was skipped.
+        const pushes = await soldSync.retryPendingPushes(d, c.id);
+        if (pushes.length) logger.info("shopifyReconcile: sold pushes retried", {shop: c.id, outcomes: pushes});
+      }
       const r = await syncCore.reconcileShop(d, c.id, {deadlineMs});
       // Every run (phase 3 switch on only): re-create any of our webhook
       // subscriptions that were deleted at Shopify.
@@ -319,6 +327,12 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
     const al = await doubleSaleAlert.sweepUnsent(alertDeps("reconcile-alert"));
     if (al.length) logger.info("shopifyReconcile: double-sale alerts", {outcomes: al});
   } catch (e) { logger.error("shopifyReconcile: double-sale alerts failed", {error: String(e && e.code || "unexpected")}); }
+  // 2026-12-11: open double-sale incidents: second stock read, unit put back, outcome emails.
+  try {
+    const open = await doubleSaleConfirm.sweepOpen(workerDeps("reconcile-ds"));
+    for (const o of open) await doubleSaleAlert.sendOutcome(alertDeps("reconcile-outcome"), o.id);
+    if (open.length) logger.info("shopifyReconcile: open double sales", {steps: open});
+  } catch (e) { logger.error("shopifyReconcile: open double sales failed", {error: String(e && e.code || "unexpected")}); }
 });
 
 // ── Double-sale alert and account-deletion revoke (2026-12-05, branch only) ──
@@ -332,6 +346,7 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
 //                          and document for the shop (lib/shopify/accountDeletion.js).
 
 const doubleSaleAlert = require("./lib/doubleSaleAlert");
+const doubleSaleConfirm = require("./lib/shopify/doubleSaleConfirm");
 const accountDeletion = require("./lib/shopify/accountDeletion");
 
 function alertDeps(holder) {
@@ -353,6 +368,60 @@ exports.shopifyDoubleSaleAlert = onDocumentCreated({region: REGION, memory: "256
   logger.info("shopifyDoubleSaleAlert", {incidentId: event.params.incidentId, outcome: r});
 });
 
+//   shopifyDoubleSaleWorker (Firestore, 2026-12-11) the Shopify side of the follow-up:
+//                          a few minutes after the incident, read the seller's
+//                          Shopify stock again (confirmed / cleared / unreadable);
+//                          after the buyer was paid back (decided elsewhere), put
+//                          the unit back on Shopify; then email the outcome.
+exports.shopifyDoubleSaleWorker = onDocumentWritten({...WORKER, ...SHOPIFY_EGRESS, memory: "256MiB", timeoutSeconds: 300, maxInstances: 3,
+  secrets: [SHOPIFY_TOKEN_KEY, RESEND_API_KEY, opsAlertSecret()], document: "shopifyDoubleSales/{incidentId}"}, async (event) => {
+  const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+  if (!after || after.open !== true) return;
+  const id = event.params.incidentId;
+  const d = workerDeps("ds-" + event.id);
+  // A new incident: wait out the delay here (bounded), then take the second look.
+  if (doubleSaleConfirm.nextStep(after, Date.now()) === "wait" && !(event.data.before && event.data.before.exists)) {
+    const wait = Math.min(240000, Math.max(0, (Number(after.detectedAtMs) || 0) + doubleSaleConfirm.CONFIRM_DELAY_MS - Date.now()));
+    await new Promise((r) => setTimeout(r, wait + 250));
+  }
+  const step = await doubleSaleConfirm.advance(d, id);
+  const out = await doubleSaleAlert.sendOutcome(alertDeps("outcome-" + event.id), id);
+  if (step !== "none" || out !== "skipped") logger.info("shopifyDoubleSaleWorker", {incidentId: id, step, outcome: out});
+});
+
+// Checkout's stock question (2026-12-11): one read of the seller's Shopify
+// stock from the fixed IP. Callable only by TeeBox's own functions: the request
+// must carry a Google-signed identity token for THIS project's runtime service
+// account, made for this function's URL. Read-only; answers in JSON.
+const stockCheck = require("./lib/shopify/stockCheck");
+const {FUNCTIONS_ORIGIN} = require("./lib/shopify/config");
+let ownAccountP = null;
+function ownAccount() {
+  if (!ownAccountP) {
+    const {GoogleAuth} = require("google-auth-library");
+    ownAccountP = new GoogleAuth().getCredentials().then((c) => String(c.client_email || "")).catch((e) => { ownAccountP = null; throw e; });
+  }
+  return ownAccountP;
+}
+exports.shopifyStockCheck = onRequest({region: REGION, memory: "256MiB", timeoutSeconds: 15, maxInstances: 10, cors: false,
+  secrets: [SHOPIFY_TOKEN_KEY], ...SHOPIFY_EGRESS}, async (req, res) => {
+  if (req.method !== "POST") { res.status(405).json({state: "error", why: "method"}); return; }
+  try {
+    const m = /^Bearer (.+)$/.exec(String(req.headers.authorization || ""));
+    if (!m) { res.status(401).json({state: "error", why: "unauthenticated"}); return; }
+    const {OAuth2Client} = require("google-auth-library");
+    const ticket = await new OAuth2Client().verifyIdToken({idToken: m[1],
+      audience: process.env.STORE_STOCK_URL || `${FUNCTIONS_ORIGIN}/shopifyStockCheck`});
+    const p = ticket.getPayload() || {};
+    const own = await ownAccount();
+    if (!own || p.email !== own || p.email_verified !== true) { res.status(403).json({state: "error", why: "forbidden"}); return; }
+  } catch (_e) { res.status(401).json({state: "error", why: "unauthenticated"}); return; }
+  const b = req.body && typeof req.body === "object" ? req.body : {};
+  const out = await stockCheck.check(workerDeps("stock"), {listingId: b.listingId, quantity: b.quantity});
+  if (out.state !== "ok" && out.state !== "skip") logger.info("shopifyStockCheck", {listingId: String(b.listingId || "").slice(0, 64), state: out.state, why: out.why || null});
+  res.status(200).json(out);
+});
+
 exports.shopifyRevokeWorker = onDocumentCreated({...WORKER, ...SHOPIFY_EGRESS, memory: "256MiB", timeoutSeconds: 120, maxInstances: 2,
   document: "shopifyRevocations/{shop}"}, async (event) => {
   const r = await accountDeletion.processRevocation(workerDeps("revoke-" + event.id), event.params.shop);
@@ -365,8 +434,17 @@ exports.shopifyOnListingSold = onDocumentUpdated({...WORKER, ...SHOPIFY_EGRESS, 
   document: "listings/{listingId}"}, async (event) => {
   // Runs on EVERY listing update in prod. First check, no reads: only listings
   // published by Shopify sync (source "shopify") whose sold count went up.
-  if (!soldSync.shouldPush(event.data && event.data.before && event.data.before.data(),
-      event.data && event.data.after && event.data.after.data())) return;
+  const before = event.data && event.data.before && event.data.before.data();
+  const after = event.data && event.data.after && event.data.after.data();
+  const push = soldSync.shouldPush(before, after);
+  // 2026-12-11: the sold count went DOWN (a refund): keep the sync's count in step.
+  const down = !push && soldSync.soldDecreased(before, after);
+  if (!push && !down) return;
+  if (down) {
+    const r = await soldSync.noteSoldDecrease(workerDeps("unsold-" + event.id), event.params.listingId, {revive: soldSync.revivable(after)});
+    logger.info("shopifyOnListingSold: sold count went down", {listingId: event.params.listingId, outcome: r});
+    return;
+  }
   const r = await soldSync.pushSold(workerDeps("sold-" + event.id), event.params.listingId);
   logger.info("shopifyOnListingSold", {listingId: event.params.listingId, outcome: r});
 });

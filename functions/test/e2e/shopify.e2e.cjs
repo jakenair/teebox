@@ -115,7 +115,38 @@ require(path.join(FN, "lib/email")).sendEmail = async (o) => {
   sent.push({to: o.to, subject: o.subject, template: o.template, text});
 };
 
+// 2026-12-11: a FAKE payment processor for the double-sale refund (records every call; no network).
+const Module = require("module"); const fs = require("fs");
+const refundCalls = [];
+{
+  const sp = fs.realpathSync(require.resolve("stripe", {paths: [FN]}));
+  const m = new Module(sp); m.filename = sp; m.loaded = true;
+  m.exports = () => ({refunds: {create: async (p, o) => {
+    refundCalls.push({p, key: o && o.idempotencyKey});
+    return {id: "re_" + p.payment_intent, amount: 22900, currency: "usd", status: "succeeded"};
+  }}});
+  require.cache[sp] = m;
+}
+// Google identity for the checkout stock question: this process is "the project's own service account".
+const OWN_SA = "runtime@demo-teebox.iam.gserviceaccount.com";
+const idTokens = {good: {email: OWN_SA, email_verified: true}, stranger: {email: "someone@else.iam.gserviceaccount.com", email_verified: true}};
+gal.GoogleAuth.prototype.getCredentials = async function() { return {client_email: OWN_SA}; };
+gal.OAuth2Client.prototype.verifyIdToken = async function({idToken, audience}) {
+  if (!idTokens[idToken] || audience !== process.env.STORE_STOCK_URL) throw new Error("bad token");
+  return {getPayload: () => idTokens[idToken]};
+};
+let stockToken = "good";
+gal.GoogleAuth.prototype.getIdTokenClient = async function() {
+  return {request: async ({url, data}) => {
+    const r = await realFetch(url, {method: "POST", headers: {"authorization": "Bearer " + stockToken, "content-type": "application/json"}, body: JSON.stringify(data)});
+    if (!r.ok) throw Object.assign(new Error("http " + r.status), {code: r.status});
+    return {data: await r.json()};
+  }};
+};
+
 require(path.join(FN, "index.js")); // initializes firebase-admin, as in prod
+const moneyFn = require(path.join(FN, "doubleSaleRefund.js"));
+const storeStock = require(path.join(FN, "lib/storeStockCheck.js"));
 const S = require(path.join(FN, "shopifySync.js"));
 const config = require(path.join(FN, "lib/shopify/config"));
 const registry = require(path.join(FN, "lib/shopify/registry"));
@@ -149,8 +180,10 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   const app = express();
   app.all("/shopifyAuth/*", (q, r) => S.shopifyAuth(q, r));
   app.post("/shopifyWebhook", express.raw({type: "*/*"}), (q, r) => { q.rawBody = q.body; return S.shopifyWebhook(q, r); });
+  app.post("/shopifyStockCheck", express.json(), (q, r) => S.shopifyStockCheck(q, r));
   const server = await new Promise((ok) => { const s = app.listen(0, "127.0.0.1", () => ok(s)); });
   const BASE = `http://127.0.0.1:${server.address().port}`;
+  process.env.STORE_STOCK_URL = `${BASE}/shopifyStockCheck`;
 
   const owner = await mkUser("owner", CONSENTED);
   const other = await mkUser("other", CONSENTED);
@@ -290,10 +323,29 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
       te && {code: te.code, m: te.message});
   check("the refused edits changed nothing", (await doc("listings/" + listingId)).ask === 229);
 
-  // ── Double sale: alert only (owner + seller email, opsAlert), no refund ──────
-  // An order as checkout would have written it (the payment code itself is not run here).
-  await db.doc("orders/pi_e2e_double_sale").set({listingId, quantity: 1, amountCents: 22900, status: "paid",
-    fulfillmentStatus: "awaiting_seller_shipment", livemode: false, createdAt: admin.firestore.Timestamp.now()});
+  // ── 2026-12-11 checkout stock question: checkout's client -> shopifyStockCheck (HTTP) -> Shopify ──
+  const stockBefore = shop.stock; const callsSC = shop.calls.length;
+  const stk1 = await storeStock.check(listingId, {quantity: 1});
+  check("stock check: in stock on Shopify -> ok, one read, nothing written to Shopify", stk1.state === "ok" && shop.calls.length === callsSC + 1 &&
+      shop.calls.at(-1) === "TeeBoxItemState" && shop.stock === stockBefore, stk1);
+  shop.stock = 0;
+  const stk2 = await storeStock.check(listingId, {quantity: 1});
+  check("stock check: sold out on Shopify -> gone (checkout refuses the sale)", stk2.state === "gone" && stk2.why === "shopify_sold_out", stk2);
+  shop.stock = stockBefore;
+  const stk3 = await storeStock.check("not_a_shopify_listing", {quantity: 1});
+  check("stock check: a listing not from Shopify is skipped without a Shopify call", stk3.state === "skip" && shop.calls.length === callsSC + 2, stk3);
+  stockToken = "stranger";
+  const stk4 = await storeStock.check(listingId, {quantity: 1});
+  check("stock check: a caller that is not TeeBox's own service account is refused (and checkout fails open)", stk4.state === "error" && shop.calls.length === callsSC + 2, stk4);
+  const anon = await realFetch(`${BASE}/shopifyStockCheck`, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({listingId})});
+  check("stock check: no token -> 401", anon.status === 401, anon.status);
+  stockToken = "good";
+
+  // ── Double sale (2026-12-11): alert, second stock read, automatic refund, unit put back, outcome emails ──
+  // An order as checkout would have written it (the checkout code itself is not run here).
+  const buyer = await mkUser("buyer");
+  await db.doc("orders/pi_e2e_double_sale").set({listingId, sellerId: owner, buyerId: buyer, quantity: 1, amountCents: 22900, status: "paid",
+    fulfillmentStatus: "awaiting_seller_shipment", livemode: true, createdAt: admin.firestore.Timestamp.now()});
   const orderBefore = JSON.stringify(await doc("orders/pi_e2e_double_sale"));
   shop.stock = 0; // the last unit sold on Shopify meanwhile
   const b2 = await snap("listings/" + listingId);
@@ -301,27 +353,113 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   await db.doc("listings/" + listingId).update({quantitySold: sold2});
   await S.shopifyOnListingSold.run(ev({listingId}, b2, await snap("listings/" + listingId)));
   const incId = `${listingId}_${sold2}`;
-  const inc = await snap(`shopifyDoubleSales/${incId}`);
+  const incPath = `shopifyDoubleSales/${incId}`;
+  const inc = await snap(incPath);
   check("double sale: one incident record, keyed by listing and sold count", inc.exists && inc.data().status === "detected" &&
-      inc.data().shortfallUnits === 1 && inc.data().sellerId === owner, inc.exists && inc.data());
+      inc.data().shortfallUnits === 1 && inc.data().sellerId === owner && inc.data().open === true, inc.exists && inc.data());
+  check("double sale: TeeBox's decrease took Shopify below zero", shop.stock === -1, shop.stock);
   const ownerEmail = (await admin.auth().getUser(owner)).email;
   const n0 = sent.length;
   await S.shopifyDoubleSaleAlert.run({id: crypto.randomUUID(), params: {incidentId: incId}, data: inc});
   const ds = sent.slice(n0).filter((m) => m.template === "ShopifyDoubleSale");
-  check("double sale: the ops address and the seller are emailed", ds.some((m) => m.to === ownerEmail) &&
+  check("double sale: the ops address and the seller are emailed at once", ds.some((m) => m.to === ownerEmail) &&
       ds.some((m) => /@teeboxmarket\.com$/.test(m.to)) && ds.length >= 2, ds);
-  await S.shopifyDoubleSaleAlert.run({id: crypto.randomUUID(), params: {incidentId: incId}, data: await snap(`shopifyDoubleSales/${incId}`)});
+  await S.shopifyDoubleSaleAlert.run({id: crypto.randomUUID(), params: {incidentId: incId}, data: await snap(incPath)});
   check("double sale: a repeated trigger sends nothing more", sent.filter((m) => m.template === "ShopifyDoubleSale").length === ds.length);
-  const incDone = await doc(`shopifyDoubleSales/${incId}`);
+  const incDone = await doc(incPath);
   check("double sale: record alerted, names the TeeBox order", incDone.status === "alerted" && incDone.opsAlertAtMs > 0 &&
       (incDone.teeboxOrderIds || []).includes("pi_e2e_double_sale"), incDone);
   // 2026-12-05 (11): the Shopify side is the imported product (title, product id, SKU), never a Shopify order id.
-  check("double sale: both emails name the TeeBox order and the Shopify product title, product id and SKU",
+  check("double sale: both first emails name the TeeBox order and the Shopify product, and say nothing is refunded yet",
       ds.every((m) => /pi_e2e_double_sale/.test(m.text) && /TaylorMade Qi10 Driver/.test(m.text) && /Product ID 1\b/.test(m.text) &&
-        /SKU QI10/.test(m.text) && !/Shopify order/i.test(m.text)) &&
+        /SKU QI10/.test(m.text) && !/Shopify order/i.test(m.text) && /Nothing has been cancelled or refunded yet/.test(m.text)) &&
       incDone.shopifyProductId === "1" && incDone.shopifyVariantSku === "QI10", ds.map((m) => m.text.slice(0, 900)));
-  check("double sale: the order is unchanged and nothing was refunded", JSON.stringify(await doc("orders/pi_e2e_double_sale")) === orderBefore &&
-      (await db.collection("refunds").get()).empty);
+
+  // The worker and the refund function, run the way Firestore would run them (on each write of the record).
+  process.env.STRIPE_SECRET_KEY = "sk_test_e2e_stub"; // read by the fake only
+  const worker = async (before) => S.shopifyDoubleSaleWorker.run(ev({incidentId: incId}, before || await snap(incPath), await snap(incPath)));
+  const money = async () => { const x = await snap(incPath); return moneyFn.doubleSaleRefund.run(ev({incidentId: incId}, x, x)); };
+  await worker(); await money();
+  check("double sale: inside the wait nothing is re-read and nothing is refunded", !(await doc(incPath)).confirmState && refundCalls.length === 0 &&
+      JSON.stringify(await doc("orders/pi_e2e_double_sale")) === orderBefore && (await db.collection("refunds").get()).empty);
+  await db.doc(incPath).update({detectedAtMs: Date.now() - 200000}); // the wait is over
+  const reads0 = shop.stateIds.length;
+  await worker();
+  const c1 = await doc(incPath);
+  check("double sale: the second read of Shopify confirms it (still below zero)", c1.confirmState === "confirmed" && c1.confirmShortfall === 1 &&
+      c1.confirmAvailable === -1 && shop.stateIds.length === reads0 + 1, c1);
+  check("double sale: the Shopify worker itself refunds nothing", refundCalls.length === 0 && JSON.stringify(await doc("orders/pi_e2e_double_sale")) === orderBefore);
+  const lBefore = await snap("listings/" + listingId);
+  await money();
+  const o2 = await doc("orders/pi_e2e_double_sale"); const lAfter = await doc("listings/" + listingId); const r2 = await doc(incPath);
+  check("double sale: ONE refund request, for the whole order, with the seller button's own key", refundCalls.length === 1 &&
+      refundCalls[0].key === "refund_pi_e2e_double_sale" && refundCalls[0].p.payment_intent === "pi_e2e_double_sale" && refundCalls[0].p.amount === undefined &&
+      refundCalls[0].p.refund_application_fee === true && refundCalls[0].p.reverse_transfer === true, refundCalls);
+  check("double sale: the order is refunded in full and never offered for relist", o2.status === "refunded" && o2.refunded === true &&
+      o2.fulfillmentStatus === "refunded" && o2.refundedAmountCents === 22900 && o2.relistOffer === "na" && o2.refundedBy === "system_double_sale", o2);
+  check("double sale: the listing is off sale as sold on Shopify", lAfter.status === "removed" && lAfter.removedReason === "sold_on_shopify" &&
+      lAfter.removedVia === "shopify" && lAfter.quantitySold === sold2 - 1, {s: lAfter.status, r: lAfter.removedReason, sold: lAfter.quantitySold});
+  const rdoc = await doc("refunds/re_pi_e2e_double_sale");
+  check("double sale: the buyer's refund record is written once (it sends the buyer's refund email)", rdoc && rdoc.orderId === "pi_e2e_double_sale" &&
+      rdoc.buyerId === buyer && rdoc.amountCents === 22900 && rdoc.fullRefund === true && rdoc.actor === "system" &&
+      (await db.collection("refunds").get()).size === 1, rdoc);
+  check("double sale: record says refunded, unit still to put back, one of today's 3 used", r2.refundState === "refunded" && r2.cancelledOrderId === "pi_e2e_double_sale" &&
+      r2.undoState === "pending" && (await db.collection("shopifyDoubleSaleCaps").get()).docs.map((d) => d.data().count).join() === "1", r2);
+  // The listing write above (sold count down) reaches the sold hook, as in prod.
+  const adj0 = shop.adjust.length;
+  await S.shopifyOnListingSold.run(ev({listingId}, lBefore, await snap("listings/" + listingId)));
+  const itemAfter = await doc(itemPath);
+  check("double sale: the sync's sold count follows the refund down (no Shopify write from the hook)", itemAfter.teeboxSoldSynced === sold2 - 1 &&
+      itemAfter.soldEpoch === 1 && shop.adjust.length === adj0, {synced: itemAfter.teeboxSoldSynced, epoch: itemAfter.soldEpoch});
+  const n1 = sent.length;
+  await worker();
+  check("double sale: the unit TeeBox took off Shopify is put back, once, to zero", shop.stock === 0 && shop.adjust.length === adj0 + 1 &&
+      shop.adjust.at(-1).delta === 1 && shop.adjust.at(-1).key === `teebox-undo-${incId}`, {stock: shop.stock, adjust: shop.adjust.slice(-2)});
+  const out = sent.slice(n1).filter((m) => m.template === "ShopifyDoubleSale");
+  const sellerOut = out.find((m) => m.to === ownerEmail);
+  check("double sale: the seller is told the order was cancelled and refunded, not to ship, and that the unit was put back",
+      sellerOut && sellerOut.subject === "TeeBox order cancelled: please don't ship it" && /do not ship the TeeBox order/.test(sellerOut.text) &&
+      /refunded the buyer in full \( ?\$229\.00 ?\)/.test(sellerOut.text) && /pi_e2e_double_sale/.test(sellerOut.text) &&
+      /put back the 1 unit TeeBox had taken off your Shopify stock/.test(sellerOut.text) && !/back on sale\?/i.test(sellerOut.text), sellerOut);
+  check("double sale: ops gets the outcome too", out.some((m) => /@teeboxmarket\.com$/.test(m.to) && /^Double sale refunded/.test(m.subject)), out.map((m) => m.subject));
+  const r3 = await doc(incPath);
+  check("double sale: incident closed", r3.open === false && r3.undoState === "done" && r3.outcomeStage === "refunded" && r3.outcomeDoneAtMs > 0, r3);
+  // Everything again: nothing more happens anywhere.
+  const n2 = sent.length; const adj1 = shop.adjust.length;
+  await worker(); await money(); await worker(); await S.shopifyReconcile.run({}); await money();
+  check("double sale: repeats refund nothing more, write nothing more to Shopify, email nothing more", refundCalls.length === 1 && shop.adjust.length === adj1 &&
+      shop.stock === 0 && sent.slice(n2).filter((m) => m.template === "ShopifyDoubleSale").length === 0 && (await db.collection("refunds").get()).size === 1);
+  // The seller's own refund button afterwards answers "already refunded" (same order, same key): never a second payout.
+  const btn = await require(path.join(FN, "index.js")).refundOrder.run({data: {orderId: "pi_e2e_double_sale"}, auth: {uid: owner, token: {}}, rawRequest: {}});
+  check("double sale: the seller's Refund button afterwards finds it already refunded and pays nothing", btn.alreadyRefunded === true &&
+      btn.relistOffer === "na" && refundCalls.length === 1, btn);
+  const relistAns = await require(path.join(FN, "index.js")).refundOrder.run({data: {orderId: "pi_e2e_double_sale", relist: true}, auth: {uid: owner, token: {}}, rawRequest: {}});
+  check("double sale: 'put it back on sale' is not available for this order", relistAns.result === "unchanged" &&
+      (await doc("listings/" + listingId)).status === "removed", relistAns);
+
+  // A second incident over the $500 limit: alert, no refund.
+  await db.doc("orders/pi_e2e_big").set({listingId, sellerId: owner, buyerId: buyer, quantity: 1, amountCents: 50001, status: "paid",
+    fulfillmentStatus: "awaiting_seller_shipment", livemode: true, createdAt: admin.firestore.Timestamp.now()});
+  const bigId = `${listingId}_big`;
+  await db.doc(`shopifyDoubleSales/${bigId}`).set({...r3, open: true, confirmState: "confirmed", confirmShortfall: 1, refundState: null, cancelledOrderId: null,
+    capDay: null, undoState: null, outcomeDoneAtMs: null, outcomeSellerEmailAtMs: null, outcomeOpsEmailAtMs: null, outcomeStage: null});
+  const bigSnap = await snap(`shopifyDoubleSales/${bigId}`);
+  await moneyFn.doubleSaleRefund.run(ev({incidentId: bigId}, bigSnap, bigSnap));
+  const bigRec = await doc(`shopifyDoubleSales/${bigId}`);
+  const n3 = sent.length;
+  await S.shopifyDoubleSaleWorker.run(ev({incidentId: bigId}, bigSnap, await snap(`shopifyDoubleSales/${bigId}`)));
+  const bigOut = sent.slice(n3).filter((m) => m.template === "ShopifyDoubleSale");
+  check("double sale over $500: not refunded, order untouched, marked for a manual decision", bigRec.refundState === "manual_required" &&
+      bigRec.manualReason === "over_order_cap" && refundCalls.length === 1 && (await doc("orders/pi_e2e_big")).status === "paid", bigRec);
+  check("double sale over $500: ops and the seller are told a person will decide", bigOut.some((m) => /NEEDS YOU/.test(m.subject) && /over the \$500 automatic limit/.test(m.text)) &&
+      bigOut.some((m) => m.to === ownerEmail && /ship the TeeBox order yet/.test(m.text) && /Nothing has been cancelled or refunded/.test(m.text)), bigOut.map((m) => [m.to, m.subject]));
+
+  // Put the test listing back on sale for the sections below (test set-up only; TeeBox itself never relists it).
+  await db.doc("orders/pi_e2e_big").delete();
+  shop.stock = 3;
+  await db.doc("listings/" + listingId).update({status: "active", removedReason: admin.firestore.FieldValue.delete(),
+    removedVia: admin.firestore.FieldValue.delete(), removedAt: admin.firestore.FieldValue.delete()});
+  await db.doc(itemPath).update({state: "live"});
 
   // ── Disconnect "end" -> listing off sale ────────────────────────────────────
   await db.doc(`shopifyConnections/${SHOP}`).update({counts: {live: 1}});
@@ -402,8 +540,14 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
 
   check("no request left this machine", blocked.length === 0, blocked);
   const orders = await db.collection("orders").get();
-  check("nothing about orders or payments was written (only the seeded order, unchanged)", orders.size === 1 &&
-      orders.docs[0].id === "pi_e2e_double_sale" && JSON.stringify(orders.docs[0].data()) === orderBefore);
+  // 2026-12-11: the ONLY order or payment write in the whole run is the double-sale refund above:
+  // one order, changed only in its refund fields, one refund record, one request to the (fake) processor.
+  const REFUND_FIELDS = ["refundId", "refundedAt", "refundedAmountCents", "refunded", "status", "fulfillmentStatus", "relistOffer", "refundedBy", "doubleSaleIncidentId"];
+  const rest = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k]) => !REFUND_FIELDS.includes(k))));
+  check("the only order or payment write was the one double-sale refund (one order, refund fields only, one processor call)", orders.size === 1 &&
+      orders.docs[0].id === "pi_e2e_double_sale" && rest(orders.docs[0].data()) === rest(JSON.parse(orderBefore)) &&
+      Object.keys(orders.docs[0].data()).every((k) => k in JSON.parse(orderBefore) || REFUND_FIELDS.includes(k)) &&
+      refundCalls.length === 1 && (await db.collection("refunds").get()).size === 1);
   server.close();
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);

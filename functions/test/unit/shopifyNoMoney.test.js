@@ -25,7 +25,8 @@ const EXTRA = [
 // Phases 2 to 4: listings are touched only by the sync (edits and ends through
 // lib/listingEdit.js) and read by the sold hook (quantitySold only). Creates go
 // through lib/listingCreateWithPhotos.js, never a direct write.
-const LISTING_FILES = ["lib/shopify/syncCore.js", "lib/shopify/soldSync.js"];
+// stockCheck.js (2026-12-11, checkout's stock question) reads quantitySold only, like the sold hook.
+const LISTING_FILES = ["lib/shopify/syncCore.js", "lib/shopify/soldSync.js", "lib/shopify/stockCheck.js"];
 const LISTINGS_RE = /collection\(\s*["']listings["']|doc\(\s*[`"']listings\//;
 
 const FILES = ["shopifySync.js", ...readdirSync(path.join(FN, "lib", "shopify")).filter((f) => f.endsWith(".js")).map((f) => `lib/shopify/${f}`)];
@@ -46,14 +47,35 @@ for (const f of FILES) {
   });
 }
 
-test("no double-sale refund function exists (design section 5 is not approved)", () => {
-  assert.equal(existsSync(path.join(FN, "shopifyDoubleSale.js")), false);
-  assert.equal(existsSync(path.join(FN, "lib", "doubleSaleCore.js")), false);
+// 2026-12-11 (founder): a CONFIRMED double sale refunds the TeeBox buyer
+// automatically. That money code lives in doubleSaleRefund.js +
+// lib/doubleSaleCore.js, outside every Shopify file (the scan above still
+// covers all of lib/shopify/ and shopifySync.js), behind fixed limits.
+test("the double-sale refund lives outside the Shopify files, behind the $500 and 3-a-day limits", () => {
+  assert.equal(existsSync(path.join(FN, "lib", "shopify", "doubleSaleCore.js")), false);
+  assert.equal(existsSync(path.join(FN, "doubleSaleRefund.js")), true);
+  const core = require(path.join(FN, "lib/doubleSaleCore.js"));
+  assert.equal(core.ORDER_CAP_CENTS, 50000);
+  assert.equal(core.DAILY_CAP, 3);
+  for (const f of FILES) {
+    const code = readFileSync(path.join(FN, f), "utf8");
+    assert.ok(!/doubleSaleCore|doubleSaleRefund/.test(code.replace(/\/\/.*$/gm, "")), `${f} reaches the refund code`);
+  }
+  // The refund code calls no Shopify API and never requires a Shopify file.
+  for (const f of ["doubleSaleRefund.js", "lib/doubleSaleCore.js"]) {
+    const code = readFileSync(path.join(FN, f), "utf8");
+    assert.ok(!/require\(\s*["'][^"']*shopify[^"']*["']\s*\)/i.test(code), `${f} requires a Shopify file`);
+  }
+  // The only caller of the processor's refund in that path uses the seller button's own key.
+  const code = readFileSync(path.join(FN, "lib/doubleSaleCore.js"), "utf8");
+  assert.equal([...code.matchAll(/refunds\.create\(/g)].length, 1);
+  assert.match(code, /idempotencyKey: `refund_\$\{orderId\}`/);
 });
 
 const PILOT = ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport",
   "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker",
-  "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyRevokeWorker"];
+  "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyStockCheck",
+  "shopifyRevokeWorker"];
 
 test("functions/index.js exports the pilot's Shopify functions by name, on one line", () => {
   const index = readFileSync(path.join(FN, "index.js"), "utf8");
@@ -64,9 +86,9 @@ test("functions/index.js exports the pilot's Shopify functions by name, on one l
 
 test("index.js loads with the Shopify exports and nothing else from shopifySync", () => {
   const m = require(path.join(FN, "shopifySync.js"));
-  assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyDoubleSaleAlert", "shopifyEventWorker",
+  assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyEventWorker",
     "shopifyGetStatus", "shopifyImportWorker", "shopifyListItems", "shopifyOnListingSold", "shopifyPublishItems", "shopifyPublishWorker", "shopifyReconcile",
-    "shopifyRevokeWorker", "shopifySaveReview", "shopifySetItem", "shopifyStartImport", "shopifyWebhook"]);
+    "shopifyRevokeWorker", "shopifySaveReview", "shopifySetItem", "shopifyStartImport", "shopifyStockCheck", "shopifyWebhook"]);
   const index = require(path.join(FN, "index.js"));
   assert.deepEqual(Object.keys(m).sort(), [...PILOT].sort(), "every Shopify function is in the pilot list");
   for (const k of PILOT) assert.equal(typeof index[k], "function", k);
@@ -80,7 +102,7 @@ test("the sold hook reads quantitySold only from the listing and never writes a 
   assert.ok(!/tx\.(set|update)\([^)]*listings/.test(code));
 });
 
-test("TeeBox writes to Shopify only a stock DECREASE, its own webhook subscriptions, and its own uninstall", () => {
+test("TeeBox writes to Shopify only a stock DECREASE (plus the bounded put-back after a refunded double sale), its own webhook subscriptions, and its own uninstall", () => {
   const api = readFileSync(path.join(FN, "lib/shopify/shopApi.js"), "utf8").split("\n").map((l) => l.replace(/^\s*\/\/.*$/, "")).join("\n");
   const mutations = [...api.matchAll(/mutation \w+[^{]*\{\s*(\w+)/g)].map((x) => x[1]).sort();
   assert.deepEqual(mutations, ["appUninstall", "inventoryAdjustQuantities", "webhookSubscriptionCreate", "webhookSubscriptionDelete"]);
@@ -88,6 +110,13 @@ test("TeeBox writes to Shopify only a stock DECREASE, its own webhook subscripti
   const i = adjustInput({inventoryItemGid: "gid://shopify/InventoryItem/1", locationGid: "gid://shopify/Location/2", units: 2, changeFrom: 5, listingId: "L"});
   assert.equal(i.changes[0].delta, -2);
   for (const bad of [0, -1, 1.5]) assert.throws(() => adjustInput({inventoryItemGid: "x", locationGid: "y", units: bad, changeFrom: 1, listingId: "L"}));
+  // 2026-12-11: the one increase. Bounded, keyed once per incident, and called from one place only.
+  const {restoreInput, restoreKey, MAX_RESTORE_UNITS} = require(path.join(FN, "lib/shopify/shopApi.js"));
+  assert.equal(restoreInput({inventoryItemGid: "x", locationGid: "y", units: 1, changeFrom: -1, listingId: "L"}).changes[0].delta, 1);
+  for (const bad of [0, -1, 1.5, MAX_RESTORE_UNITS + 1]) assert.throws(() => restoreInput({inventoryItemGid: "x", locationGid: "y", units: bad, changeFrom: 0, listingId: "L"}));
+  assert.equal(restoreKey("L_1"), "teebox-undo-L_1");
+  const callers = FILES.filter((f) => f !== "lib/shopify/shopApi.js" && /restoreStock\(/.test(readFileSync(path.join(FN, f), "utf8")));
+  assert.deepEqual(callers, ["lib/shopify/doubleSaleConfirm.js"]);
   for (const f of FILES) {
     const code = readFileSync(path.join(FN, f), "utf8");
     if (f !== "lib/shopify/shopApi.js") assert.ok(!/\bmutation\s+\w+\s*[({]/.test(code), `${f} has a GraphQL mutation`);
@@ -96,7 +125,7 @@ test("TeeBox writes to Shopify only a stock DECREASE, its own webhook subscripti
 
 // 2026-12-05: the double-sale ALERT reads orders to name the TeeBox order in
 // the email. It must never write one, never touch the payment processor, and
-// never refund (founder: alert only, money path untouched).
+// never refund (the refund is lib/doubleSaleCore.js; this file only reports it).
 test("the double-sale alert reads orders only, and has no money code", () => {
   const code = readFileSync(path.join(FN, "lib/doubleSaleAlert.js"), "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "")

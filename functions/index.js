@@ -693,6 +693,7 @@ exports.createPaymentIntent = onRequest(
           cat: listing.cat || "",
           // 2026-12-09: {itemId, url} for Bay Golf eBay imports, null for every other listing.
           ebay: require("./lib/ebaySource").ebaySource(listing),
+          storeSynced: listing.source === "shopify", // 2026-12-11: stock lives in the seller's own store
           // 2026-11-21: what the box classifier reads (clubs ship in one of
           // three boxes; see lib/shippingParcels.js).
           shipListing: {cat: listing.cat || "", specs: listing.specs || {},
@@ -759,6 +760,22 @@ exports.createPaymentIntent = onRequest(
           logger.error("createPaymentIntent: rollback failed", rollbackErr);
         }
       };
+
+      // ── 2026-12-11 store sync: still in stock in the seller's own store? ──
+      // Runs ONLY for listings published by store sync (source "shopify"). Before any PaymentIntent exists:
+      //   the store has too few units   -> hold released, sale refused (409); the sync takes the listing down
+      //   slow (> 2.5 s) or any error   -> FAIL OPEN: sale goes ahead, logged (same rule as the eBay check)
+      if (reservation.storeSynced) {
+        const sv = await require("./lib/storeStockCheck").check(listingId, {quantity: qty, timeoutMs: 2500});
+        if (sv.state === "gone") {
+          await rollbackReservation();
+          logger.warn("createPaymentIntent: refused, item sold in the seller's store", {listingId, why: sv.why || null});
+          return res.status(409).json({error: "Sorry, this item just sold.", code: "sold_elsewhere"});
+        }
+        if (sv.state === "error") {
+          logger.warn("createPaymentIntent: store stock check failed, sale allowed (fail open)", {listingId, why: sv.why || null});
+        }
+      }
 
       // ── 2026-12-09 Bay Golf: still for sale on eBay? ──
       // Runs ONLY for listings with an eBay source item number (lib/ebaySource returns null for every other
@@ -8653,7 +8670,9 @@ Object.assign(exports, require("./bulkListings"));
 // shop not in config/shopifySync.testShops and any account not in testUids
 // (lib/shopify/config.js). Exported by name, never the whole module. Secrets:
 // SHOPIFY_TOKEN_KEY and RESEND_API_KEY (see shopifySync.js). No payment code.
-{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyRevokeWorker"]) exports[k] = s[k]; }
+{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyStockCheck", "shopifyRevokeWorker"]) exports[k] = s[k]; }
+// 2026-12-11: a confirmed double sale on a store-synced listing refunds the TeeBox buyer (lib/doubleSaleCore.js).
+exports.doubleSaleRefund = require("./doubleSaleRefund").doubleSaleRefund;
 // Turns the Seller API off at $100 of cloud spend. See budgetGuard.js.
 Object.assign(exports, require("./budgetGuard"));
 Object.assign(exports, require("./photoGapAudit"));

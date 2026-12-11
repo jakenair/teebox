@@ -10,9 +10,19 @@
 // If Shopify had fewer units than TeeBox sold (a double sale), this records
 // doubleSaleSuspected on the item and creates shopifyDoubleSales/{listingId}_{sold}
 // (deterministic id: one record per incident, design 5.6). Creating that record
-// is the hand-off to shopifyDoubleSaleAlert, which only ALERTS (owner + seller
-// email, opsAlert). Section 5 (automatic cancel and refund) is NOT built and
-// must not be.
+// is the hand-off: shopifyDoubleSaleAlert emails the founder and the seller,
+// shopifyDoubleSaleWorker re-reads Shopify a few minutes later
+// (lib/shopify/doubleSaleConfirm.js), and the refund itself is decided and made
+// OUTSIDE the Shopify files (founder, 2026-12-11). Nothing in
+// this file touches an order or a payment.
+//
+// 2026-12-11 fixes:
+//  - a push that fails (Shopify down, lease busy, sync unavailable) is flagged
+//    soldPushPending and retried by reconcile (retryPendingPushes); before, it
+//    was never tried again.
+//  - when the sold count goes DOWN (a refund), teeboxSoldSynced follows it and
+//    soldEpoch goes up, so the next sale is pushed (new idempotency key) and a
+//    sold-out item whose listing may come back is checked by reconcile again.
 
 const config = require("./config");
 const shopApi = require("./shopApi");
@@ -48,7 +58,18 @@ async function leaseItem(deps, ref, holder) {
 }
 
 /** shopifyDoubleSales/{id} id for one incident: the listing and its sold count. */
-function doubleSaleId(listingId, sold) { return `${listingId}_${sold}`; }
+function doubleSaleId(listingId, sold, epoch) {
+  const e = Math.max(0, Math.trunc(Number(epoch) || 0));
+  return `${listingId}_${sold}` + (e ? `_e${e}` : "");
+}
+
+/** Did this listing write give units back (a refund)? Pure; quantitySold only. */
+function soldDecreased(before, after) {
+  if (!after || after.source !== "shopify") return false;
+  const b = Math.max(0, Number(before && before.quantitySold) || 0);
+  const a = Math.max(0, Number(after.quantitySold) || 0);
+  return a < b;
+}
 
 /**
  * The double-sale record (design 5.6, alert-only fields). Pure. Holds ids and
@@ -56,14 +77,14 @@ function doubleSaleId(listingId, sold) { return `${listingId}_${sold}`; }
  */
 function doubleSaleRecord({listingId, sold, item, itemId, available, units, nowMs, at}) {
   const snap = (item && item.snapshot) || {};
-  return {id: doubleSaleId(listingId, sold), data: {
+  return {id: doubleSaleId(listingId, sold, item && item.soldEpoch), data: {
     listingId, itemId, shopDomain: item.shopDomain, sellerId: item.uid, soldCount: sold,
     productGid: item.productGid || null, variantGid: item.variantGid || null, inventoryItemGid: item.inventoryItemGid || null,
     productTitle: String(snap.productTitle || "").slice(0, 200), variantTitle: String(snap.variantTitle || "").slice(0, 120),
     sku: String(snap.sku || "").slice(0, 80),
     detectedBy: "listing_trigger", detectedAtMs: nowMs, detectedAt: at,
     shopifyAvailable: available, teeboxUnsyncedUnits: units, shortfallUnits: Math.max(0, units - Math.max(0, available)),
-    status: "detected",
+    status: "detected", open: true,
   }};
 }
 
@@ -89,7 +110,11 @@ async function pushSold(deps, listingId) {
   const ref = deps.db.doc(`shopifyItems/${itemId}`);
   const holder = deps.holder || "sold";
   const item = await leaseItem(deps, ref, holder);
-  if (!item) return "busy";
+  if (!item) {
+    // Another worker holds the item. Flag it so reconcile pushes this sale (no lease needed for a flag).
+    await ref.update({soldPushPending: true}).catch(() => {});
+    return "busy";
+  }
   const release = (fields) => ref.update({lease: null, updatedAt: deps.serverNow(), ...fields});
   if (item.listingId !== listingId || item.shopDomain !== shopDomain) { await release({}); return "not_synced"; }
 
@@ -100,12 +125,17 @@ async function pushSold(deps, listingId) {
   // A paused sync still lowers Shopify stock (pausing stops TeeBox listing
   // changes, not the protection against selling the same unit twice).
   if (!connectionUsable(ctx, deps.flags) || ctx.connection.uid !== item.uid) {
-    await release({lastError: "sold_sync_unavailable"}); return "unavailable";
+    await release({lastError: "sold_sync_unavailable", soldPushPending: true}); return "unavailable";
   }
   const sold = Math.max(0, Number(lsnap.exists && lsnap.data().quantitySold) || 0); // the ONLY listing field read
   const synced = Math.max(0, Number(item.teeboxSoldSynced) || 0);
   const units = sold - synced;
-  if (units <= 0) { await release({}); return "up_to_date"; }
+  const epoch = Math.max(0, Number(item.soldEpoch) || 0);
+  if (units <= 0) {
+    // sold below synced: a refund gave units back and the decrease hook was missed. Follow it down.
+    await release({soldPushPending: false, ...(units < 0 ? {teeboxSoldSynced: sold, soldEpoch: epoch + 1} : {})});
+    return "up_to_date";
+  }
 
   for (let attempt = 0; attempt <= MAX_STALE_RETRIES; attempt++) {
     let s; let r;
@@ -115,9 +145,9 @@ async function pushSold(deps, listingId) {
         await release({lastError: "shopify_item_missing", soldSyncBlocked: true}); return "item_missing";
       }
       r = await shopApi.decrementStock(deps, {shop: shopDomain, inventoryItemGid: item.inventoryItemGid,
-        locationGid: ctx.connection.locationGid, units, changeFrom: s.available, listingId, quantitySold: sold});
+        locationGid: ctx.connection.locationGid, units, changeFrom: s.available, listingId, quantitySold: sold, epoch});
     } catch (e) {
-      await release({lastError: String((e && e.code) || "shopify_error").slice(0, 60)}); return "retry";
+      await release({lastError: String((e && e.code) || "shopify_error").slice(0, 60), soldPushPending: true}); return "retry";
     }
     if (r.ok) {
       const oversold = s.available < units;
@@ -131,7 +161,7 @@ async function pushSold(deps, listingId) {
           if (deps.log) deps.log.error("shopify: double-sale record failed", {listingId, error: String((e && e.code) || "unexpected")});
         }
       }
-      await release({teeboxSoldSynced: sold, lastError: null, soldSyncBlocked: false, lastAvailable: s.available - units,
+      await release({teeboxSoldSynced: sold, lastError: null, soldSyncBlocked: false, soldPushPending: false, lastAvailable: s.available - units,
         ...(oversold ? {doubleSaleSuspected: true, doubleSaleAtMs: deps.now(), doubleSaleSold: sold, doubleSaleAvailable: s.available,
           doubleSaleUnits: units, doubleSaleRecordPending: recordFailed} : {})});
       await deps.db.collection("shopifySyncLog").add({shopDomain, itemId, listingId, direction: "teebox_to_shopify",
@@ -139,10 +169,10 @@ async function pushSold(deps, listingId) {
         expireAt: deps.at(deps.now() + config.SYNC_LOG_TTL_DAYS * 86400000)}).catch(() => {});
       return oversold ? "decremented_oversold" : "decremented";
     }
-    if (!r.stale) { await release({lastError: String(r.code || "adjust_refused").slice(0, 60)}); return "refused"; }
+    if (!r.stale) { await release({lastError: String(r.code || "adjust_refused").slice(0, 60), soldPushPending: true}); return "refused"; }
     // Stale: Shopify's count moved between our read and the write. Read again.
   }
-  await release({lastError: "adjust_stale"});
+  await release({lastError: "adjust_stale", soldPushPending: true});
   return "retry";
 }
 
@@ -164,5 +194,52 @@ async function retryPendingRecords(deps, shop) {
   return made;
 }
 
-module.exports = {shouldPush, soldIncreased, pushSold, MAX_STALE_RETRIES, doubleSaleId, doubleSaleRecord, recordDoubleSale,
+/**
+ * Reconcile sweep (2026-12-11): sales whose Shopify decrease failed or was
+ * skipped (soldPushPending). Bounded; pushSold is safe to repeat.
+ */
+async function retryPendingPushes(deps, shop, {max = 20} = {}) {
+  const q = await deps.db.collection("shopifyItems").where("shopDomain", "==", shop).where("soldPushPending", "==", true).get();
+  const out = [];
+  for (const d of q.docs.slice(0, max)) {
+    const it = d.data();
+    if (!it.listingId) { await d.ref.update({soldPushPending: false}); continue; }
+    out.push(await pushSold(deps, it.listingId));
+  }
+  return out;
+}
+
+/**
+ * The listing's sold count went down (a refund). Lower teeboxSoldSynced with
+ * it and start a new epoch, so the next sale is pushed with a fresh key; and
+ * put an "ended" item back under reconcile's eye when `revive` (the listing was
+ * not taken down by Shopify sync), so a relisted listing follows Shopify again.
+ * @return {Promise<string>}
+ */
+async function noteSoldDecrease(deps, listingId, {revive = false} = {}) {
+  const link = await deps.db.doc(`shopifyLinks/${listingId}`).get();
+  if (!link.exists) return "not_synced";
+  const ref = deps.db.doc(`shopifyItems/${link.data().itemId}`);
+  const lref = deps.db.doc(`listings/${listingId}`);
+  return deps.db.runTransaction(async (tx) => {
+    const [is, lsnap] = [await tx.get(ref), await tx.get(lref)];
+    if (!is.exists || is.data().listingId !== listingId) return "not_synced";
+    const it = is.data();
+    const sold = Math.max(0, Number(lsnap.exists && lsnap.data().quantitySold) || 0);
+    const synced = Math.max(0, Number(it.teeboxSoldSynced) || 0);
+    const u = {};
+    if (sold < synced) { u.teeboxSoldSynced = sold; u.soldEpoch = Math.max(0, Number(it.soldEpoch) || 0) + 1; }
+    if (revive && it.state === "ended" && !it.listingRemovedBySeller) u.state = "live";
+    if (!Object.keys(u).length) return "unchanged";
+    tx.update(ref, {...u, updatedAt: deps.serverNow()});
+    return u.state ? "lowered_revived" : "lowered";
+  });
+}
+
+/** May an ended item be looked at again after a refund? Not when Shopify sync itself took the listing down. Pure. */
+function revivable(after) {
+  return !!after && !(after.status === "removed" && after.removedVia === "shopify");
+}
+
+module.exports = {soldDecreased, noteSoldDecrease, revivable, retryPendingPushes, shouldPush, soldIncreased, pushSold, MAX_STALE_RETRIES, doubleSaleId, doubleSaleRecord, recordDoubleSale,
   retryPendingRecords};

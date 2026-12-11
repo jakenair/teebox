@@ -36,6 +36,14 @@ global.fetch = async (u, o = {}) => {
   }
   throw new Error("e2e: blocked " + url.hostname);
 };
+// 2026-12-11: the seller-store stock question (Shopify-synced listings). The answer is scripted per listing;
+// the real call (lib/storeStockCheck -> shopifyStockCheck -> Shopify) is covered by shopify.e2e.cjs.
+const STORE = {mode: {}, calls: []};
+stub(path.join(FN, "lib/storeStockCheck.js"), {check: async (id, o) => {
+  STORE.calls.push({id, o});
+  const m = STORE.mode[id] || "ok";
+  return m === "gone" ? {state: "gone", why: "shopify_sold_out"} : m === "error" ? {state: "error", why: "timeout"} : {state: "ok", available: 1};
+}});
 const fns = require(path.join(FN, "index.js"));
 const admin = require("firebase-admin"); const db = admin.firestore();
 const BG = "lH4T9H5Ox2ep4mEMmMsSC40f5HS2";
@@ -104,6 +112,25 @@ const L = (sellerId, o) => ({title: "QA wedge", brand: "PowerBilt", cat: "access
   // already sold on TeeBox: the normal refusal, no eBay call
   const c = EBAY.calls.length; await db.doc("listings/b6").set(L(BG, {ebaySourceItemId: "318901649940", status: "sold", quantitySold: 1}));
   r = await buy("b6"); assert.equal(r.s, 409); assert.match(r.b.error, /not available/); assert.equal(EBAY.calls.length, c); ok("sold on TeeBox: normal refusal, no eBay call");
+
+  // ── 2026-12-11: listings published by Shopify sync ask the seller's store before any PaymentIntent ──
+  const before0 = STORE.calls.length;
+  assert.equal(before0, 0, "no store question for any listing above (none came from Shopify sync)");
+  ok("listings not from Shopify sync: 0 store stock questions");
+  await db.doc("listings/s1").set(L("otherSeller", {source: "shopify"}));
+  let pis = PIS.length; r = await buy("s1");
+  assert.equal(r.s, 200, JSON.stringify(r.b)); assert.deepEqual(STORE.calls, [{id: "s1", o: {quantity: 1, timeoutMs: 2500}}]); assert.equal(PIS.length, pis + 1);
+  ok("Shopify listing in stock: 1 question, sale proceeds");
+  STORE.mode.s2 = "gone"; await db.doc("listings/s2").set(L("otherSeller", {source: "shopify"}));
+  pis = PIS.length; r = await buy("s2");
+  assert.equal(r.s, 409); assert.deepEqual(r.b, {error: "Sorry, this item just sold.", code: "sold_elsewhere"}); assert.equal(PIS.length, pis, "no PaymentIntent");
+  l = await get("listings/s2");
+  assert.deepEqual([l.status, l.quantityReserved || 0, l.pendingBuyer, l.pendingPaymentIntentId], ["active", 0, undefined, undefined]);
+  ok("Shopify listing sold out in the seller's store: 409 'this item just sold', hold released, no PaymentIntent");
+  STORE.mode.s3 = "error"; await db.doc("listings/s3").set(L("otherSeller", {source: "shopify"}));
+  pis = PIS.length; r = await buy("s3");
+  assert.equal(r.s, 200, JSON.stringify(r.b)); assert.equal(PIS.length, pis + 1);
+  ok("store question fails or times out: sale allowed (fail open)");
   console.log(`\nALL ${n} PASSED`);
   process.exit(0);
 })().catch((e) => { console.error("FAIL", e); process.exit(1); });

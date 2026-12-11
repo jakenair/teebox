@@ -26,6 +26,9 @@ const ITEM_LEASE_MS = 60000;
 const RECONCILE_BATCH = 50; // items per page
 const RECONCILE_MAX_PER_RUN = 250; // items per shop per run (about 1 Admin API read each); the cursor resumes the rest
 const REMOVED_VIA = "shopify";
+// The two "parked" removedReason values the seller's order tools write
+// (kept in step by test/unit/shopifyDoubleSale.test.js).
+const PARKED_REASONS = ["refunded_relist_pending", "refunded_not_relisted"];
 
 /**
  * What the listing should become, given Shopify's state. Pure.
@@ -36,6 +39,9 @@ const REMOVED_VIA = "shopify";
 function plan(l, item, s, {currency, nowMs = 0}) {
   const status = (l && l.status) || "missing";
   if (!l) return {kind: "ended_by_seller", reason: "listing_missing"};
+  // 2026-12-11: parked by a refund (waiting for the seller's "put it back on sale?" answer).
+  // Not the seller ending it: the item stays under sync, so a relisted listing follows Shopify again.
+  if (status === "removed" && PARKED_REASONS.includes(l.removedReason)) return {kind: "none"};
   if (status === "removed") return l.removedVia === REMOVED_VIA ? {kind: "none"} : {kind: "ended_by_seller", reason: "removed_in_teebox"};
   if (status !== "pending" && edit.LOCKED.includes(status)) return {kind: "sold_out"};
   if (!s.exists) return {kind: "end", reason: "shopify_removed"};
@@ -306,4 +312,4 @@ async function takeListingsOffSale(deps, shop, reason) {
 }
 
 module.exports = {plan, syncItem, endForShopify, editForShopify, itemsForEvent, processEvent, reconcileShop, takeListingsOffSale,
-  checkWebhooks, REMOVED_VIA, RECONCILE_BATCH, RECONCILE_MAX_PER_RUN};
+  checkWebhooks, REMOVED_VIA, PARKED_REASONS, RECONCILE_BATCH, RECONCILE_MAX_PER_RUN};
