@@ -7746,26 +7746,42 @@ window.saveShippingSettings = saveShippingSettings;
 // backend. We rely on the server to enforce the actual permission gate
 // (sellerId match + status check) but mirror the obvious cases in the UI
 // so we don't fire an unwinnable call.
-async function refundOrder(orderId) {
+const _refundsInFlight = new Set();
+async function refundOrder(orderId, btn) {
   if (!orderId || !window.CURRENT_USER) return;
+  // Double-tap guard (2026-12-10): one refund call per order at a time, and
+  // the button is off from the first tap until the call settles.
+  if (_refundsInFlight.has(orderId)) return;
   if (!confirm('Are you sure? Refunding cannot be undone.')) return;
+  _refundsInFlight.add(orderId);
+  const btnLabel = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Refunding…'; }
   try {
     const { getFunctions, httpsCallable } =
       await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
     const fns = getFunctions();
     const fn = httpsCallable(fns, 'refundOrder');
-    await fn({ orderId });
-    if (window.showToast) showToast('Refund issued. The buyer has been notified.', 'success');
+    const res = (await fn({ orderId })).data || {};
+    if (window.showToast) {
+      showToast(res.alreadyRefunded ? 'This order was already refunded.'
+        : 'Refund issued. The buyer has been notified.', 'success');
+    }
     // Re-pull the seller's shop data so the row flips to "Refunded" and the
     // Refund button disappears without a hard reload.
     if (typeof loadShopData === 'function') {
       try { await loadShopData(); } catch (_e) {}
     }
+    // "Put this item back on sale?" (js/refund-relist.js). A full refund takes
+    // the listing off sale; only an explicit Yes there relists it.
+    if (res.relistOffer === 'pending' && window.tbRefundRelist) window.tbRefundRelist.ask(orderId);
   } catch (e) {
     console.error('refundOrder failed:', e);
     const msg = (e && (e.message || e.details)) || 'Could not refund this order.';
     if (window.showToast) showToast(msg, 'error');
     else alert(msg);
+    if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = btnLabel; }
+  } finally {
+    _refundsInFlight.delete(orderId);
   }
 }
 window.refundOrder = refundOrder;
@@ -15048,7 +15064,7 @@ A['open-shipping-settings']  = () => { if (!window.requireAuth('to manage shippi
 A['save-shipping-settings']  = () => { if (!window.requireAuth('to save shipping settings')) return; saveShippingSettings(); };
 A['confirm-ship']            = () => { if (!window.requireAuth('to confirm shipment')) return; confirmShip(); };
 A['confirm-delivery']        = (el) => { if (!window.requireAuth('to confirm delivery')) return; confirmDelivery(el.dataset.orderId); };
-A['refund-order']            = (el) => { if (!window.requireAuth('to refund this order')) return; refundOrder(el.dataset.orderId); };
+A['refund-order']            = (el) => { if (!window.requireAuth('to refund this order')) return; refundOrder(el.dataset.orderId, el); };
 A['report-problem']          = (el) => { if (!window.requireAuth('to report a problem with this order')) return; openDispute(el.dataset.orderId); };
 // Order-level messaging — both reuse the existing buyer↔seller thread for
 // the listing (no second thread per order). Buyer side → openChatForListing;
