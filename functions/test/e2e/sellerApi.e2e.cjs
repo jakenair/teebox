@@ -241,9 +241,10 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
       r.status === 403 && r.body.error.code === "seller_consent_required" && /tick both boxes yourself/.test(r.body.error.message) &&
       (await listingsOf(s3)).length === 0, r.body);
   r = await api("POST", "/v1/listings", {pk: acme.key, ck: c2.key, body: DRIVER()});
-  // 2026-12-02 (r452): a seller without payouts lists live; checkout refuses the sale until payouts are set up.
-  check("3n seller without payouts -> 201 and live (r452: listings are live before payouts)", r.status === 201 &&
-      r.body.listing.status === "active" && r.body.listing.quantity_available === 1, r.body);
+  // 2026-12-07 (founder, f7b2a72): no listing is live before its seller can take payment. It is created,
+  // waits as awaiting_payouts with nothing available, and goes live when payouts are set up. (Was "live", r452.)
+  check("3n seller without payouts -> 201, created but awaiting_payouts with nothing for sale (2026-12-07 rule)", r.status === 201 &&
+      r.body.listing.status === "awaiting_payouts" && r.body.listing.quantity_available === 0, r.body);
   const L2id = r.body.listing.id;
 
   // Real wiring for a real public photo (SSRF-guarded fetcher)
