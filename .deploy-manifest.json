@@ -871,6 +871,11 @@
     "at": "2026-12-11",
     "region": "us-central1"
   },
+  "shopifyEventWorker": {
+    "sha": "0d899b135d2040a5c152c442c77a6cc36468350e",
+    "at": "2026-12-11",
+    "region": "us-central1"
+  },
   "shopifyGetStatus": {
     "sha": "696642758c6cedeca18911ab0f714ad25841febd",
     "at": "2026-12-11",
@@ -902,14 +907,9 @@
     "region": "us-central1"
   },
   "shopifyReconcile": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
+    "sha": "0d899b135d2040a5c152c442c77a6cc36468350e",
     "at": "2026-12-11",
-    "region": "us-central1",
-    "flags": {
-      "secrets": [
-        "SMOKE_ALERT_WEBHOOK"
-      ]
-    }
+    "region": "us-central1"
   },
   "shopifyRevokeWorker": {
     "sha": "696642758c6cedeca18911ab0f714ad25841febd",
@@ -937,8 +937,8 @@
     "region": "us-central1"
   },
   "shopifyWebhook": {
-    "sha": "76f55e37de5bc21c861f77d5d94950ebb0b35165",
-    "at": "2026-12-03",
+    "sha": "0d899b135d2040a5c152c442c77a6cc36468350e",
+    "at": "2026-12-11",
     "region": "us-central1"
   },
   "smokeProUpgrade": {
