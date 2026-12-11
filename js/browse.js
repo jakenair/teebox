@@ -54,7 +54,7 @@
   };
   const CONDITIONS = [['New with Tags', 'New'], ['Like New', 'Like New'], ['Very Good', 'Very Good'], ['Good', 'Good'], ['Fair', 'Fair']];
   const HANDS = [['RH', 'Right-handed'], ['LH', 'Left-handed']];
-  const FLEXES = [['L', 'Ladies'], ['A', 'Senior'], ['R', 'Regular'], ['S', 'Stiff'], ['X', 'X-Stiff'], ['TX', 'Tour X']];
+  const FLEXES = [['L', 'Ladies'], ['A', 'Senior'], ['R', 'Regular'], ['S', 'Stiff'], ['X', 'X-Stiff']];
   const SHAFTS = [['Steel', 'Steel'], ['Graphite', 'Graphite']];
   const KIND_SET = { cond: 'conditions', hand: 'hands', flex: 'flexes', shaft: 'shafts' };
   const KIND_OPTS = { cond: CONDITIONS, hand: HANDS, flex: FLEXES, shaft: SHAFTS };
@@ -79,7 +79,13 @@
   const loftOn = (f) => !!f.loft && (SPEC_FILTERS[f.cat] || []).includes('loft');
   function filtered(f) {
     if (typeof window.applyFilters !== 'function') return [];
-    const out = window.applyFilters(window.PRODUCTS || [], f);
+    let out = window.applyFilters(window.PRODUCTS || [], f);
+    // Headcovers have their own tile, so the Accessories tile leaves them out
+    // (whatever the Headcovers tile shows, minus nothing else).
+    if (f.cat === 'accessories' && !f.q) {
+      const hc = new Set(window.applyFilters(window.PRODUCTS || [], blank('headcovers')).map((p) => String(p.id)));
+      if (hc.size) out = out.filter((p) => !hc.has(String(p.id)));
+    }
     return loftOn(f) ? out.filter((p) => loftOf(p) === f.loft) : out;
   }
   let bf = blank('all');
@@ -213,12 +219,20 @@
     $('browseLoft').innerHTML = '<option value="">Any loft</option>' +
       loftRows.map(([v, n]) => `<option value="${esc(v)}"${v === bf.loft ? ' selected' : ''}>${esc(loftLabel(v))}${exact && n ? ` (${n})` : ''}</option>`).join('');
     // Brands present in this category, most listings first.
-    const counts = new Map();
-    base.forEach((p) => { const b = String(p.brand || '').trim(); if (b) counts.set(b, (counts.get(b) || 0) + 1); });
-    const brands = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    if (bf.brand && !counts.has(bf.brand)) brands.unshift([bf.brand, 0]);
+    // One entry per brand whatever the capitals ("RAM" / "Ram": the filter
+    // itself ignores case), shown in its most common spelling.
+    const groups = new Map();
+    base.forEach((p) => {
+      const b = String(p.brand || '').trim(); if (!b) return;
+      const g = groups.get(b.toLowerCase()) || { n: 0, spell: new Map() };
+      g.n++; g.spell.set(b, (g.spell.get(b) || 0) + 1); groups.set(b.toLowerCase(), g);
+    });
+    const brands = [...groups.values()].map((g) => [[...g.spell.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0], g.n])
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const sameBrand = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+    if (bf.brand && !brands.some(([b]) => sameBrand(b, bf.brand))) brands.unshift([bf.brand, 0]);
     $('browseBrand').innerHTML = '<option value="">Any brand</option>' +
-      brands.map(([b, n]) => `<option value="${esc(b)}"${b === bf.brand ? ' selected' : ''}>${esc(b)}${n ? ` (${n})` : ''}</option>`).join('');
+      brands.map(([b, n]) => `<option value="${esc(b)}"${sameBrand(b, bf.brand) ? ' selected' : ''}>${esc(b)}${exact && n ? ` (${n})` : ''}</option>`).join('');
   }
 
   function money(n) { return '$' + Number(n).toLocaleString(); }
