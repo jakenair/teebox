@@ -131,9 +131,25 @@ for FN in "$@"; do
   fi
 done
 
+# FIXED EGRESS IP (2026-12-05, founder-approved): the functions that call a
+# shop's Shopify Admin API must leave Google from ONE static IP, 136.65.88.108
+# (address teebox-shopify-egress), because Shopify rejects Admin API calls from
+# IPs outside the app's allowlist (403). They use Direct VPC egress on network
+# teebox-egress / subnet teebox-egress-uc1, all traffic, through Cloud NAT
+# teebox-egress-nat. The setting lives on the function (serviceConfig), so it
+# is passed again on every deploy of these functions. Add a function here only
+# if its code calls https://{shop}.myshopify.com/admin/... ; do NOT add the rest
+# of TeeBox (Stripe, Resend, Shippo stay on Google's shared egress).
+SHOPIFY_EGRESS_FNS=" shopifyAuth shopifyImportWorker shopifyReconcile shopifyOnListingSold shopifyEventWorker shopifyRevokeWorker "
+EGRESS_FLAGS=(--network=teebox-egress --subnet=teebox-egress-uc1 --direct-vpc-egress=all)
+
 for FN in "$@"; do
   REGION="$(awk -v f="$FN" '$1==f{print $2}' "$REGION_MAP")"
-  CMD=(gcloud functions deploy "$FN" --source=./functions --region="$REGION" --gen2 --project="$PROJECT" --quiet ${EXTRA[@]+"${EXTRA[@]}"})
+  # Per-function flags: the overrides passed on the command line, plus the
+  # fixed egress IP for the functions that call Shopify's Admin API.
+  FN_EXTRA=(${EXTRA[@]+"${EXTRA[@]}"})
+  case "$SHOPIFY_EGRESS_FNS" in *" $FN "*) FN_EXTRA+=("${EGRESS_FLAGS[@]}"); echo "  (Shopify Admin API function: keeping the fixed egress IP)";; esac
+  CMD=(gcloud functions deploy "$FN" --source=./functions --region="$REGION" --gen2 --project="$PROJECT" --quiet ${FN_EXTRA[@]+"${FN_EXTRA[@]}"})
   # what the manifest records besides sha/at/region: only the overrides passed
   FLAGS_JSON="$(MEM="$MEM" CPU="$CPU" RETRY="$RETRY" SEC="$(IFS=,; echo "${SECRETS[*]+"${SECRETS[*]}"}")" node -e '
     const e=process.env, f={};
@@ -146,7 +162,7 @@ for FN in "$@"; do
     echo "    manifest: \"$FN\": {sha: ${SHA:0:7}…, at: $(date -u +%F), region: $REGION${FLAGS_JSON:+, flags: $FLAGS_JSON}}"
     continue
   fi
-  echo "→ deploying $FN @ ${SHA:0:7} to $REGION ${EXTRA[*]+"${EXTRA[*]}"}"
+  echo "→ deploying $FN @ ${SHA:0:7} to $REGION ${FN_EXTRA[*]+"${FN_EXTRA[*]}"}"
   "${CMD[@]}"
   # stamp the manifest (node for safe JSON edit; region recorded so drift
   # checks and future readers can see where this actually landed; flags only

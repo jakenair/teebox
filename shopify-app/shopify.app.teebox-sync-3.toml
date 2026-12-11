@@ -1,0 +1,24 @@
+# TeeBox Shopify sync app config (pushed with `shopify app deploy`).
+# Values mirror functions/lib/shopify/config.js; change both together.
+client_id = "4373f9a32582d0778ae0170575afc54e"
+name = "teebox-sync-3"
+application_url = "https://us-central1-teebox-market.cloudfunctions.net/shopifyAuth/start"
+embedded = false
+
+[access_scopes]
+# Minimum scopes (owner decision). No orders, no customers.
+scopes = "read_products,read_inventory,write_inventory,read_locations"
+
+[auth]
+redirect_urls = [ "https://us-central1-teebox-market.cloudfunctions.net/shopifyAuth/callback" ]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "https://us-central1-teebox-market.cloudfunctions.net/shopifyWebhook"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+  uri = "https://us-central1-teebox-market.cloudfunctions.net/shopifyWebhook"

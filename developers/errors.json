@@ -32,6 +32,7 @@
   {"status": 409, "code": "listing_expired", "fix": "The seller can renew it in TeeBox."},
   {"status": 409, "code": "listing_under_review", "fix": "TeeBox is reviewing it. Try again later."},
   {"status": 409, "code": "listing_not_active", "fix": "Sandbox sell only: the listing must be active."},
+  {"status": 409, "code": "managed_in_shopify", "fix": "Price and stock for this listing follow the seller's Shopify store. Change them in Shopify; other fields can still be edited."},
   {"status": 409, "code": "request_in_progress", "fix": "The first request with this Idempotency-Key is still running. Retry in a few seconds."},
   {"status": 413, "code": "payload_too_large", "fix": "Send a smaller body; see Limits."},
   {"status": 415, "code": "unsupported_media_type", "fix": "Send JSON with Content-Type: application/json."},

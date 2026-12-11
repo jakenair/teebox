@@ -494,7 +494,7 @@
             }
           },
           "409": {
-            "description": "Codes: checkout_in_progress, listing_sold, listing_ended, listing_expired, listing_under_review, listing_not_active, request_in_progress",
+            "description": "Codes: checkout_in_progress, listing_sold, listing_ended, listing_expired, listing_under_review, listing_not_active, managed_in_shopify, request_in_progress",
             "content": {
               "application/json": {
                 "schema": {
@@ -749,7 +749,7 @@
             }
           },
           "409": {
-            "description": "Codes: checkout_in_progress, listing_sold, listing_ended, listing_expired, listing_under_review, listing_not_active, request_in_progress",
+            "description": "Codes: checkout_in_progress, listing_sold, listing_ended, listing_expired, listing_under_review, listing_not_active, managed_in_shopify, request_in_progress",
             "content": {
               "application/json": {
                 "schema": {
@@ -888,7 +888,7 @@
             }
           },
           "409": {
-            "description": "Codes: checkout_in_progress, listing_sold, listing_ended, listing_expired, listing_under_review, listing_not_active, request_in_progress",
+            "description": "Codes: checkout_in_progress, listing_sold, listing_ended, listing_expired, listing_under_review, listing_not_active, managed_in_shopify, request_in_progress",
             "content": {
               "application/json": {
                 "schema": {
@@ -1032,7 +1032,7 @@
             }
           },
           "409": {
-            "description": "Codes: checkout_in_progress, listing_sold, listing_ended, listing_expired, listing_under_review, listing_not_active, request_in_progress",
+            "description": "Codes: checkout_in_progress, listing_sold, listing_ended, listing_expired, listing_under_review, listing_not_active, managed_in_shopify, request_in_progress",
             "content": {
               "application/json": {
                 "schema": {
@@ -1474,6 +1474,7 @@
                   "listing_expired",
                   "listing_under_review",
                   "listing_not_active",
+                  "managed_in_shopify",
                   "request_in_progress",
                   "payload_too_large",
                   "unsupported_media_type",

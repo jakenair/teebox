@@ -13,6 +13,8 @@ const FILES = [
   "lib/bulkUploadCore.js",
   "lib/bulkLiveSummary.js",
   "lib/listingCreate.js",
+  "lib/listingCreateWithPhotos.js", // shared create (seller API, Shopify sync)
+  "lib/listingEdit.js", // shared edit and end (seller API, Shopify sync)
   "lib/listingSchema.js",
   "lib/photoFetch.js",
   "sellerApi.js", // Phase 2a (checked once it exists)
