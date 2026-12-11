@@ -88,7 +88,7 @@ const TRANSACTIONAL_CATEGORIES = new Set([CATEGORIES.TRANSACTIONAL]);
  */
 const SUPPRESSION_ENFORCED_TEMPLATES = new Set([
   // order lifecycle
-  "OrderPlacedBuyer", "OrderPlacedSeller", "LabelCreated", "OrderShipped",
+  "OrderPlacedBuyer", "OrderPlacedSeller", "OrderPlacedSellerEbay", "LabelCreated", "OrderShipped",
   "OrderOutForDelivery", "DeliveredBuyer", "DeliveredSeller", "RefundIssued",
   "DisputeOpenedBuyer", "DisputeOpenedSeller", "ShipReminder",
   // welcome

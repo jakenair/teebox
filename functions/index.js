@@ -132,6 +132,9 @@ const {FLAT_SHIPPING_CENTS} = require("./shippoIntegration")._internal;
 // r421 guest checkout: same secret name the shippo callables declare; a
 // second defineSecret of one name is the documented way to share it.
 const SHIPPO_KEY_FOR_GUEST = defineSecret("SHIPPO_API_KEY");
+// 2026-12-09: Bay Golf eBay imports are re-checked on eBay at checkout (createPaymentIntent, fail open).
+const EBAY_APP_ID = defineSecret("EBAY_APP_ID");
+const EBAY_CERT_ID = defineSecret("EBAY_CERT_ID");
 
 /**
  * r421 guest shipping price. Flat categories need no address. Live-rate
@@ -289,7 +292,9 @@ exports.createPaymentIntent = onRequest(
       require("./metaCapi")._internal.META_CAPI_TOKEN,
       // r421 guest checkout: live-rate (clubs/bags) guests are quoted from
       // the address at create time, so this function needs the Shippo key.
-      SHIPPO_KEY_FOR_GUEST],
+      SHIPPO_KEY_FOR_GUEST,
+      // 2026-12-09: eBay re-check for Bay Golf imports (only listings with an eBay source item number).
+      EBAY_APP_ID, EBAY_CERT_ID],
     cors: ALLOWED_ORIGINS,
     // Sizing — this is the critical hot path for revenue. Keep one warm
     // instance to eliminate cold-start checkout drop-off at peak.
@@ -686,6 +691,8 @@ exports.createPaymentIntent = onRequest(
           sellerId: listing.sellerId,
           title: listing.title || "Listing",
           cat: listing.cat || "",
+          // 2026-12-09: {itemId, url} for Bay Golf eBay imports, null for every other listing.
+          ebay: require("./lib/ebaySource").ebaySource(listing),
           // 2026-11-21: what the box classifier reads (clubs ship in one of
           // three boxes; see lib/shippingParcels.js).
           shipListing: {cat: listing.cat || "", specs: listing.specs || {},
@@ -752,6 +759,53 @@ exports.createPaymentIntent = onRequest(
           logger.error("createPaymentIntent: rollback failed", rollbackErr);
         }
       };
+
+      // ── 2026-12-09 Bay Golf: still for sale on eBay? ──
+      // Runs ONLY for listings with an eBay source item number (lib/ebaySource returns null for every other
+      // seller and listing, so this block is skipped for them). Before any PaymentIntent exists:
+      //   gone on eBay (sold / ended / 404) -> listing removed ("seller_sold_elsewhere"), sale refused (409)
+      //   eBay slow (> 2 s) or erroring     -> FAIL OPEN: sale goes ahead, logged + ops alert (Jake 12-09)
+      if (reservation.ebay) {
+        let ebayKeys = {};
+        try {
+          ebayKeys = {appId: EBAY_APP_ID.value(), certId: EBAY_CERT_ID.value()};
+        } catch (_e) { /* keys not bound -> checkItem returns error -> fail open */ }
+        const ev = await require("./lib/ebayBrowse").checkItem(reservation.ebay.itemId, {...ebayKeys, timeoutMs: 2000});
+        // Shared eBay call counter (the sync reads it to leave room for checkout; checkout never reads it).
+        void require("./lib/baygolfSync").countCalls(db, admin.firestore.FieldValue, 1, "checkout"); // never awaited: no added latency
+        if (ev.state === "gone") {
+          try {
+            await db.runTransaction(async (tx) => {
+              const snap = await tx.get(listingRef);
+              if (!snap.exists) return;
+              const cur = snap.data();
+              if (cur.status === "sold" || Number(cur.quantitySold || 0) > 0) return; // a paid sale is never touched
+              const FV = admin.firestore.FieldValue;
+              tx.update(listingRef, {status: "removed", removedReason: "seller_sold_elsewhere",
+                removedAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+                pendingBuyer: FV.delete(), pendingUntil: FV.delete(), pendingPaymentIntentId: FV.delete(),
+                quantityReserved: 0, ebayGone: {why: String(ev.why || ""), via: "checkout", at: FV.serverTimestamp()}});
+            });
+          } catch (goneErr) {
+            logger.error("createPaymentIntent: eBay-gone removal failed; releasing hold", goneErr);
+            await rollbackReservation();
+          }
+          logger.warn("createPaymentIntent: refused, item sold on eBay",
+              {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why});
+          return res.status(409).json({error: "Sorry, this item just sold.", code: "sold_elsewhere"});
+        }
+        if (ev.state === "error") {
+          logger.error("createPaymentIntent: eBay check failed, sale allowed (fail open)",
+              {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why});
+          try {
+            await Promise.race([
+              opsAlert("warn", "Bay Golf eBay check failed at checkout (sale allowed)",
+                  {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why}),
+              new Promise((r) => setTimeout(r, 800)),
+            ]);
+          } catch (_e) { /* alerting must never block a sale */ }
+        }
+      }
 
       if (!stripeAccountId || !stripeChargesEnabled) {
         await rollbackReservation();
@@ -6316,9 +6370,63 @@ exports.refundOrder = onCall(
     if (isCallerAdmin && !isCallerSeller) {
       requireFreshAdminAuth(request);
     }
+    const {relist} = request.data || {};
+    const refundRelist = require("./lib/refundRelist");
+    const FV = admin.firestore.FieldValue;
+    const applyListing = (tx, ref, r) => {
+      const u = {...r.set};
+      for (const f of r.del) u[f] = FV.delete();
+      if (Object.keys(u).length) tx.update(ref, u);
+    };
+    // What a repeat call gets back: the refund that already happened, never
+    // an error (double-tap, retry after a dropped connection).
+    const alreadyRefunded = (o) => ({
+      alreadyRefunded: true,
+      refundId: o.refundId || null,
+      status: "succeeded",
+      amountCents: Number(o.refundedAmountCents || orderAmountCentsOf(o)),
+      fullRefund: true,
+      relistOffer: o.relistOffer || "na",
+    });
+    const orderAmountCentsOf = (o) => Number(o.amountCents ||
+        Math.round(Number(o.amount || 0) * 100));
+
+    // ── "Put this item back on sale?" — the seller's answer after a full
+    // refund. No Stripe call. Only an order whose refund left the question
+    // open can be answered; anything else is refused or a no-op.
+    if (typeof relist === "boolean") {
+      if (!pre.refunded) {
+        throw new HttpsError(
+          "failed-precondition", "Refund the order before choosing.");
+      }
+      return db.runTransaction(async (tx) => {
+        const oSnap = await tx.get(orderRef);
+        const o = oSnap.data() || {};
+        // "no" can still become "yes" later (a seller cannot reactivate a
+        // removed listing any other way); "yes" and "na" are final.
+        if (o.relistOffer !== "pending" && o.relistOffer !== "no") {
+          return {relistOffer: o.relistOffer || "na", result: "unchanged"};
+        }
+        const lRef = o.listingId ?
+          db.collection("listings").doc(o.listingId) : null;
+        const lSnap = lRef ? await tx.get(lRef) : null;
+        const d = refundRelist.decide(
+            lSnap && lSnap.exists ? lSnap.data() : null,
+            Math.max(1, Number(o.quantity || 1)), orderId, relist);
+        if (lRef && lSnap && lSnap.exists) applyListing(tx, lRef, d);
+        const answer = relist && d.result === "relisted" ? "yes" : "no";
+        tx.update(orderRef, {
+          relistOffer: answer,
+          relistResult: d.result,
+          relistDecidedAt: FV.serverTimestamp(),
+          relistDecidedBy: request.auth.uid,
+        });
+        return {relistOffer: answer, result: d.result};
+      });
+    }
+
     if (pre.refunded && !Number.isFinite(Number(amount))) {
-      throw new HttpsError(
-        "failed-precondition", "Order is already refunded.");
+      return alreadyRefunded(pre);
     }
 
     // Optional partial-refund amount in cents. Must be > 0, must not
@@ -6369,6 +6477,23 @@ exports.refundOrder = onCall(
           (refundAmountCents != null ? `_${refundAmountCents}` : ""),
       });
     } catch (stripeErr) {
+      // A second tap while the first call is still at Stripe: Stripe answers
+      // 409 idempotency_key_in_use. That is not a failure. Wait for the first
+      // call to finish and answer with its result.
+      if (stripeErr && stripeErr.code === "idempotency_key_in_use") {
+        for (let i = 0; i < 12; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          const again = await orderRef.get();
+          const o = again.exists ? again.data() : {};
+          if (o.refunded || (o.refundId && refundAmountCents != null)) {
+            logger.info(`refundOrder: duplicate call for ${orderId}, first one finished`);
+            return {...alreadyRefunded(o), fullRefund: o.refunded === true};
+          }
+        }
+        logger.warn(`refundOrder: duplicate call for ${orderId}, first one still running`);
+        return {alreadyRefunded: true, inProgress: true, refundId: null,
+          status: "pending", fullRefund: refundAmountCents == null, relistOffer: "na"};
+      }
       logger.error("refundOrder: Stripe API failed", stripeErr);
       throw new HttpsError("internal",
           `Refund failed: ${stripeErr.message || "unknown"}`);
@@ -6389,6 +6514,7 @@ exports.refundOrder = onCall(
     //   (b) bounded-RETRIED (3×) so a transient Firestore failure self-heals,
     //   (c) on final failure, writes a detectable refundReconcileNeeded marker
     //       and surfaces the error — never a silent drift.
+    let relistOffer = "na";
     let mirrored = false;
     let lastMirrorErr = null;
     for (let attempt = 1; attempt <= 3 && !mirrored; attempt++) {
@@ -6402,7 +6528,10 @@ exports.refundOrder = onCall(
           // IDEMPOTENCY GUARD: if this exact Stripe refund is already mirrored,
           // a prior attempt committed — re-running would double-decrement
           // quantitySold. No-op.
-          if (order.refundId === refund.id) return;
+          if (order.refundId === refund.id) {
+            relistOffer = order.relistOffer || "na";
+            return;
+          }
           const qty = Math.max(1, Number(order.quantity || 1));
           const listingId = order.listingId;
           let listingSnap = null;
@@ -6425,30 +6554,22 @@ exports.refundOrder = onCall(
           } else {
             orderUpdate.partiallyRefunded = true;
           }
-          tx.update(orderRef, orderUpdate);
 
-          // Only restore inventory on a FULL refund — partial refunds keep
-          // the unit "sold" from the listing's perspective.
-          if (isFullRefund && listingRef && listingSnap && listingSnap.exists) {
-            const listing = listingSnap.data();
-            const totalQty = Math.max(1, Number(listing.quantity || 1));
-            const curSold = Math.max(0, Number(listing.quantitySold || 0));
-            const nextSold = Math.max(0, curSold - qty);
-            // Only flip status back to active if there's remaining sellable
-            // inventory. Listings that were `removed` / `expired` stay in
-            // whatever terminal state they were in.
-            const remaining = totalQty - nextSold;
-            const update = {
-              quantitySold: nextSold,
-              soldAt: admin.firestore.FieldValue.delete(),
-              soldTo: admin.firestore.FieldValue.delete(),
-              orderId: admin.firestore.FieldValue.delete(),
-            };
-            if (listing.status === "sold" && remaining > 0) {
-              update.status = "active";
+          // Full refund only — a partial refund keeps the unit sold. What
+          // happens to the listing (and whether the seller is asked) is
+          // lib/refundRelist.
+          if (isFullRefund) {
+            let offer = "na";
+            if (listingRef && listingSnap && listingSnap.exists) {
+              const r = refundRelist.afterFullRefund(
+                  listingSnap.data(), qty, orderId);
+              applyListing(tx, listingRef, r);
+              offer = r.offer;
             }
-            tx.update(listingRef, update);
+            orderUpdate.relistOffer = offer;
+            relistOffer = offer;
           }
+          tx.update(orderRef, orderUpdate);
         });
         mirrored = true;
       } catch (mirrorErr) {
@@ -6581,6 +6702,7 @@ exports.refundOrder = onCall(
       status: refund.status,
       amountCents: refund.amount,
       fullRefund: isFullRefund,
+      relistOffer,
     };
   },
 );
@@ -8827,3 +8949,5 @@ async function writePassportPhotoVariants(bucket, objName, roundRef, baseSharp) 
 const baygolfGuard = require("./baygolfGuard");
 exports.baygolfGuardOnCreate = baygolfGuard.baygolfGuardOnCreate;
 exports.baygolfGuardHourly = baygolfGuard.baygolfGuardHourly;
+// 2026-12-09: Bay Golf eBay sync (hot every 3 h, rest daily; removes listings sold/ended on eBay).
+exports.baygolfEbaySync = require("./baygolfEbaySync").baygolfEbaySync;

@@ -90,6 +90,40 @@ function postEvents(token, events) {
 }
 
 /**
+ * POST with bounded retries (2026-12-10). A dropped connection, a timeout, a
+ * 429 or a 5xx is retried; a 4xx is Meta refusing the event and is not.
+ * The same payload (same event_id) goes out each time, so a retry that lands
+ * twice is deduplicated by Meta.
+ * @param {function(): Promise<{ok: boolean, status: number, body: string}>} post
+ * @param {{delaysMs?: number[], sleep?: function(number): Promise<void>, budgetMs?: number, now?: function(): number}} [o]
+ * @return {Promise<{ok: boolean, status: number, body: string, attempts: number}>}
+ */
+async function postWithRetry(post, o = {}) {
+  const delays = o.delaysMs || [1000, 3000];
+  const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const now = o.now || Date.now;
+  const started = now();
+  let res = {ok: false, status: 0, body: "not sent"};
+  for (let attempt = 1; attempt <= delays.length + 1; attempt++) {
+    try {
+      res = await post();
+    } catch (e) {
+      res = {ok: false, status: 0, body: String((e && e.message) || e)};
+    }
+    const retryable = !res.ok && (res.status === 0 || res.status === 429 || res.status >= 500);
+    if (!retryable || attempt > delays.length) return {...res, attempts: attempt};
+    // No new attempt once the time budget is spent (the live function keeps a
+    // 30 s limit; a third 10 s timeout in a row would run past it).
+    if (o.budgetMs && now() - started + delays[attempt - 1] > o.budgetMs) return {...res, attempts: attempt};
+    await sleep(delays[attempt - 1]);
+  }
+  return {...res, attempts: delays.length + 1};
+}
+
+/** Where each order's server Purchase outcome is recorded (no triggers listen here). */
+const PURCHASE_SENDS = "capiPurchaseSends";
+
+/**
  * Normalise an email the way Meta requires before hashing: trim, lowercase.
  * Meta rejects a hash computed over anything else, silently — the event is
  * accepted and simply never matches, so a formatting slip is invisible.
@@ -306,7 +340,7 @@ function buildPurchaseEvent({order, orderId, userData, cfg, now}) {
  * counts the sale twice and every ROAS number downstream is wrong.
  */
 exports.capiPurchaseOnOrderCreated = onDocumentCreated(
-    {document: "orders/{orderId}", ...LIGHT, secrets: [META_CAPI_TOKEN, tiktok.TIKTOK_EVENTS_API_TOKEN]},
+    {document: "orders/{orderId}", ...LIGHT, timeoutSeconds: 60, secrets: [META_CAPI_TOKEN, tiktok.TIKTOK_EVENTS_API_TOKEN]},
     async (event) => {
       const snap = event.data;
       if (!snap) return;
@@ -390,16 +424,43 @@ exports.capiPurchaseOnOrderCreated = onDocumentCreated(
       const eventId = ev.event_id;
       const valueDollars = ev.custom_data.value;
 
-      const res = await postEvents(token, [ev]);
+      // 2026-12-10: one record per order. A redelivered trigger finds "sent"
+      // and stops; a failed send is retried here and, if it still fails, is
+      // recorded and alerted instead of vanishing.
+      const sendRef = admin.firestore().collection(PURCHASE_SENDS).doc(String(orderId));
+      try {
+        const prior = await sendRef.get();
+        if (prior.exists && prior.get("status") === "sent") {
+          logger.info("capiPurchase: already sent - skipping", {orderId});
+          return;
+        }
+      } catch (_e) { /* a failed read must not block the send; event_id still dedupes */ }
+
+      const res = await postWithRetry(() => postEvents(token, [ev]), module.exports._internal.retryOptions || {budgetMs: 15000});
+      const record = {
+        status: res.ok ? "sent" : "failed", eventId, attempts: res.attempts, httpStatus: res.status,
+        valueDollars, test: !!gate.testEventCode, at: admin.firestore.FieldValue.serverTimestamp(),
+        ...(res.ok ? {} : {error: String(res.body || "").slice(0, 300)}),
+      };
+      try {
+        await sendRef.set(record, {merge: true});
+      } catch (e) {
+        logger.warn("capiPurchase: could not record the outcome", {orderId, error: String(e && e.message || e)});
+      }
       if (res.ok) {
         logger.info(
             `capiPurchase: sent event_id=${eventId} value=${valueDollars}`,
             {orderId, matchKeys: Object.keys(userData), gate: gate.reason,
-              platform: order.checkoutPlatform || null});
+              platform: order.checkoutPlatform || null, attempts: res.attempts});
       } else {
-        logger.warn(
-            `capiPurchase: Meta rejected ${res.status}`,
+        logger.error(
+            `capiPurchase: FAILED after ${res.attempts} attempt(s), status ${res.status}`,
             {orderId, body: res.body});
+        try {
+          await require("./opsAlert").opsAlert("warning",
+              "Meta did not receive a Purchase event (server copy)",
+              {orderId: String(orderId), eventId, attempts: res.attempts, status: res.status});
+        } catch (_e) { /* the alert is best-effort */ }
       }
     },
 );
@@ -463,6 +524,7 @@ function isProdSourceUrl(u) {
 const CAPI_RELAY_EVENTS = new Set([
   "AddToCart",
   "InitiateCheckout",
+  "AddPaymentInfo", // 2026-12-10: payment form completed (card details valid), before Pay
   "CompleteRegistration",
   "ListItem", // Meta dataset switch: ListingCreated renamed, carries source
   "ListingStarted", // r386: top of the seller funnel; custom event, auth-only
@@ -474,7 +536,7 @@ const CAPI_RELAY_EVENTS = new Set([
 // signed in when they look at a listing. These carry no identity
 // beyond Meta's own cookies + IP/UA, which is all a guest pixel hit has too.
 // 2026-11-25: guests check out now, so their buy-intent events count too.
-const CAPI_ANON_EVENTS = new Set(["ViewContent", "PageView", "EngagedView", "AddToCart", "InitiateCheckout"]);
+const CAPI_ANON_EVENTS = new Set(["ViewContent", "PageView", "EngagedView", "AddToCart", "InitiateCheckout", "AddPaymentInfo"]);
 const CAPI_MAX_VALUE = 100000; // $100k — far above any real listing
 
 exports.capiRelay = onCall(
@@ -788,4 +850,4 @@ async function sendServerInitiateCheckout(p) {
   }
 }
 
-module.exports._internal = {isProdSourceUrl, buildUserData, hashEmail, hashPhone, hashExternalId, PIXEL_ID, GRAPH_VERSION, CAPI_RELAY_EVENTS, CAPI_ANON_EVENTS, claimOnce, buildPurchaseEvent, purchaseSkipReason, purchaseValueDollars, initiateCheckoutSkipReason, buildInitiateCheckoutEvent, sendServerInitiateCheckout, META_CAPI_TOKEN};
+module.exports._internal = {postWithRetry, PURCHASE_SENDS, retryOptions: undefined, isProdSourceUrl, buildUserData, hashEmail, hashPhone, hashExternalId, PIXEL_ID, GRAPH_VERSION, CAPI_RELAY_EVENTS, CAPI_ANON_EVENTS, claimOnce, buildPurchaseEvent, purchaseSkipReason, purchaseValueDollars, initiateCheckoutSkipReason, buildInitiateCheckoutEvent, sendServerInitiateCheckout, META_CAPI_TOKEN};

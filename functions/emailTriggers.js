@@ -410,7 +410,9 @@ exports.onOrderCreatedEmail = onDocumentCreated(
         return;
       }
       const {buyer, seller, listing} = await loadOrderParties(order);
-      const ctx = {order, buyer, seller, listing};
+      // 2026-12-09: Bay Golf eBay imports get the "end it on eBay" seller email (null for everyone else).
+      const ebay = require("./lib/ebaySource").ebaySource(listing);
+      const ctx = {order, buyer, seller, listing, ...(ebay ? {ebay} : {})};
       const buyerPending = !start.done.buyer;
       // r421 guest checkout: one-time claim link (raw token lives only in
       // this email; Firestore keeps its hash). Tapping it proves the guest
@@ -455,7 +457,7 @@ exports.onOrderCreatedEmail = onDocumentCreated(
         {role: "buyer", uid: buyer.uid || order.buyerId,
           docEmail: buyer.email, template: "OrderPlacedBuyer"},
         {role: "seller", uid: seller.uid || order.sellerId,
-          docEmail: seller.email, template: "OrderPlacedSeller"},
+          docEmail: seller.email, template: ebay ? "OrderPlacedSellerEbay" : "OrderPlacedSeller"},
       ].filter((r) => !start.done[r.role]);
       const outcomes = await Promise.all(recipients.map(async (r) => {
         try {

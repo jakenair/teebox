@@ -45,10 +45,10 @@ test("relay allowlist: ListingStarted is relayed (auth-only), Purchase never, an
   assert.ok(M.CAPI_RELAY_EVENTS.has("ListingStarted"));
   assert.ok(!M.CAPI_ANON_EVENTS.has("ListingStarted"));
   assert.ok(!M.CAPI_RELAY_EVENTS.has("Purchase"));
-  assert.deepEqual([...M.CAPI_ANON_EVENTS].sort(), ["AddToCart", "EngagedView", "InitiateCheckout", "PageView", "ViewContent"]);
+  assert.deepEqual([...M.CAPI_ANON_EVENTS].sort(), ["AddPaymentInfo", "AddToCart", "EngagedView", "InitiateCheckout", "PageView", "ViewContent"]);
   for (const e of ["Purchase", "CompleteRegistration", "ListItem"]) assert.ok(!M.CAPI_ANON_EVENTS.has(e), e);
   for (const e of M.CAPI_ANON_EVENTS) assert.ok(M.CAPI_RELAY_EVENTS.has(e), e + " must also be in the relay set");
-  assert.deepEqual([...M.CAPI_RELAY_EVENTS].sort(), ["AddToCart", "CompleteRegistration", "EngagedView", "InitiateCheckout", "ListItem", "ListingStarted", "PageView", "ViewContent"]);
+  assert.deepEqual([...M.CAPI_RELAY_EVENTS].sort(), ["AddPaymentInfo", "AddToCart", "CompleteRegistration", "EngagedView", "InitiateCheckout", "ListItem", "ListingStarted", "PageView", "ViewContent"]);
 });
 
 test("claimOnce: first call per uid claims, every later call is refused (r387 CompleteRegistration gate)", async () => {
@@ -96,4 +96,26 @@ test("purchaseSkipReason: paid+live sends; pending, and Stripe TEST-mode never s
   assert.equal(M.purchaseSkipReason({...paidOrder, livemode: undefined}), "");
   assert.equal(M.purchaseSkipReason({...paidOrder, capiOptOut: true}), "opted-out");
   assert.equal(M.purchaseSkipReason(null), "not-paid");
+});
+
+test("postWithRetry: retries network errors, 429 and 5xx; never a 4xx; stops on success", async () => {
+  const run = async (seq) => { let i = 0; const waits = []; const r = await M.postWithRetry(async () => seq[Math.min(i++, seq.length - 1)], {delaysMs: [10, 20], sleep: async (ms) => { waits.push(ms); }}); return {r, calls: i, waits}; };
+  let x = await run([{ok: true, status: 200, body: "{}"}]);
+  assert.deepEqual([x.r.ok, x.r.attempts, x.calls, x.waits], [true, 1, 1, []]);
+  x = await run([{ok: false, status: 0, body: "timeout"}, {ok: false, status: 503, body: ""}, {ok: true, status: 200, body: "{}"}]);
+  assert.deepEqual([x.r.ok, x.r.attempts, x.calls, x.waits], [true, 3, 3, [10, 20]]);
+  x = await run([{ok: false, status: 500, body: "boom"}]);
+  assert.deepEqual([x.r.ok, x.r.status, x.r.attempts, x.calls], [false, 500, 3, 3]);
+  x = await run([{ok: false, status: 429, body: ""}, {ok: true, status: 200, body: ""}]);
+  assert.deepEqual([x.r.ok, x.r.attempts], [true, 2]);
+  x = await run([{ok: false, status: 400, body: "bad event"}]);
+  assert.deepEqual([x.r.ok, x.r.attempts, x.calls, x.waits], [false, 1, 1, []]);
+  let n = 0; const thrown = await M.postWithRetry(async () => { if (n++ === 0) throw new Error("socket hang up"); return {ok: true, status: 200, body: ""}; }, {delaysMs: [1], sleep: async () => {}});
+  assert.deepEqual([thrown.ok, thrown.attempts], [true, 2]);
+});
+
+test("postWithRetry: stops retrying once the time budget is spent", async () => {
+  let clock = 0; let calls = 0;
+  const r = await M.postWithRetry(async () => { calls++; clock += 10000; return {ok: false, status: 0, body: "timeout"}; }, {delaysMs: [1000, 3000], sleep: async (ms) => { clock += ms; }, budgetMs: 15000, now: () => clock});
+  assert.deepEqual([r.ok, r.attempts, calls], [false, 2, 2]);
 });
