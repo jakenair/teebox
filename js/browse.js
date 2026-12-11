@@ -2,8 +2,8 @@
 //
 // Bottom-nav Browse (and "Browse all categories" in the desktop Shop menu)
 // opens #browsePage: a search bar, then 12 category tiles. A tile opens that
-// category's results with filters (price, condition, brand, hand, flex,
-// shaft material) and a sort, shown as removable chips.
+// category's results with filters (price, condition, brand, loft, hand,
+// flex, shaft material) and a sort, shown as removable chips.
 //
 // Reuses the app script's pipeline rather than copying it:
 //   • applyFilters(list, filter) — the home feed's filter + sort, given this
@@ -48,8 +48,8 @@
   // dexterity on every club; flex on all but putters; shaftType on iron sets,
   // single irons and shafts only).
   const SPEC_FILTERS = {
-    driver: ['hand', 'flex'], fairway: ['hand', 'flex'], hybrid: ['hand', 'flex'],
-    irons: ['hand', 'flex', 'shaft'], wedge: ['hand', 'flex'], putter: ['hand'],
+    driver: ['loft', 'hand', 'flex'], fairway: ['loft', 'hand', 'flex'], hybrid: ['loft', 'hand', 'flex'],
+    irons: ['hand', 'flex', 'shaft'], wedge: ['loft', 'hand', 'flex'], putter: ['hand'],
     'shafts-grips': ['flex', 'shaft'], vintage: ['hand', 'flex', 'shaft'], all: ['hand', 'flex', 'shaft'],
   };
   const CONDITIONS = [['New with Tags', 'New'], ['Like New', 'Like New'], ['Very Good', 'Very Good'], ['Good', 'Good'], ['Fair', 'Fair']];
@@ -59,8 +59,29 @@
   const KIND_SET = { cond: 'conditions', hand: 'hands', flex: 'flexes', shaft: 'shafts' };
   const KIND_OPTS = { cond: CONDITIONS, hand: HANDS, flex: FLEXES, shaft: SHAFTS };
 
-  const blank = (cat, q) => ({ cat: cat || 'all', q: q || null, sort: 'newest', min: null, max: null, brand: null,
+  const blank = (cat, q) => ({ cat: cat || 'all', q: q || null, sort: 'newest', min: null, max: null, brand: null, loft: null,
     conditions: new Set(), hands: new Set(), flexes: new Set(), shafts: new Set() });
+
+  // Loft (2026-12-11). Listings store specs.loft as text: "10.5°", "56°" or
+  // "Other" (vintage / unknown). The menu offers the listing form's lofts for
+  // the open category (assets/listing-specs.json: [from, to, step]) plus any
+  // other loft a listing there carries, and the match is exact. The app
+  // script's applyFilters knows nothing about loft, so this page narrows its
+  // result here; every list on this page goes through filtered().
+  const loftOf = (p) => {
+    const raw = String((p && p.specs && p.specs.loft) == null ? '' : p.specs.loft).trim();
+    if (!raw) return '';
+    const n = parseFloat(raw);
+    return Number.isFinite(n) ? String(n) : (/^other$/i.test(raw) ? 'Other' : '');
+  };
+  const LOFT_RANGE = { driver: [7, 13, 0.5], fairway: [13, 21, 0.5], hybrid: [16, 28, 0.5], wedge: [40, 64, 1] };
+  const loftLabel = (v) => (v === 'Other' ? 'Other' : v + '°');
+  const loftOn = (f) => !!f.loft && (SPEC_FILTERS[f.cat] || []).includes('loft');
+  function filtered(f) {
+    if (typeof window.applyFilters !== 'function') return [];
+    const out = window.applyFilters(window.PRODUCTS || [], f);
+    return loftOn(f) ? out.filter((p) => loftOf(p) === f.loft) : out;
+  }
   let bf = blank('all');
   let list = []; let shown = 0; let fetching = false;
   // Pages of listings (60 each) this page may fetch on its own before asking
@@ -160,10 +181,7 @@
   }
 
   // Base list for the brand menu: this category / search, no other filters.
-  function baseList() {
-    if (typeof window.applyFilters !== 'function') return [];
-    return window.applyFilters(window.PRODUCTS || [], blank(bf.cat, bf.q));
-  }
+  function baseList() { return filtered(blank(bf.cat, bf.q)); }
 
   function pillsHtml(kind) {
     const set = bf[KIND_SET[kind]];
@@ -180,9 +198,23 @@
     $('browseGroupHand').hidden = !specs.includes('hand');
     $('browseGroupFlex').hidden = !specs.includes('flex');
     $('browseGroupShaft').hidden = !specs.includes('shaft');
+    $('browseGroupLoft').hidden = !specs.includes('loft');
+    const base = baseList();
+    // Lofts present in this category, low to high, "Other" last.
+    // Counts only once every listing is loaded; before that they would be
+    // counts of the pages fetched so far.
+    const lofts = new Map();
+    const range = LOFT_RANGE[bf.cat];
+    if (range) { for (let v = range[0]; v <= range[1] + 1e-9; v += range[2]) lofts.set(String(v), 0); lofts.set('Other', 0); }
+    if (specs.includes('loft')) base.forEach((p) => { const v = loftOf(p); if (v) lofts.set(v, (lofts.get(v) || 0) + 1); });
+    if (loftOn(bf) && !lofts.has(bf.loft)) lofts.set(bf.loft, 0);
+    const exact = !moreRemote();
+    const loftRows = [...lofts.entries()].sort((a, b) => (a[0] === 'Other') - (b[0] === 'Other') || parseFloat(a[0]) - parseFloat(b[0]));
+    $('browseLoft').innerHTML = '<option value="">Any loft</option>' +
+      loftRows.map(([v, n]) => `<option value="${esc(v)}"${v === bf.loft ? ' selected' : ''}>${esc(loftLabel(v))}${exact && n ? ` (${n})` : ''}</option>`).join('');
     // Brands present in this category, most listings first.
     const counts = new Map();
-    baseList().forEach((p) => { const b = String(p.brand || '').trim(); if (b) counts.set(b, (counts.get(b) || 0) + 1); });
+    base.forEach((p) => { const b = String(p.brand || '').trim(); if (b) counts.set(b, (counts.get(b) || 0) + 1); });
     const brands = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     if (bf.brand && !counts.has(bf.brand)) brands.unshift([bf.brand, 0]);
     $('browseBrand').innerHTML = '<option value="">Any brand</option>' +
@@ -202,6 +234,7 @@
       bf[KIND_SET[kind]].forEach((v) => chips.push([kind, v, kind === 'flex' ? `${opts.get(v) || v} flex` : (kind === 'shaft' ? `${v} shaft` : (opts.get(v) || v))]));
     }
     if (bf.brand) chips.push(['brand', '', bf.brand]);
+    if (loftOn(bf)) chips.push(['loft', '', `${loftLabel(bf.loft)} loft`]);
     return chips;
   }
 
@@ -273,7 +306,7 @@
         budget--;
         const added = await window.fetchMoreListings();
         if (!(added > 0)) continue;
-        const fresh = window.applyFilters(window.PRODUCTS || [], bf);
+        const fresh = filtered(bf);
         if (priceSort()) {
           // A price sort has no "later" end: a cheaper match from the next
           // page belongs above cards already shown. Take the full re-sorted
@@ -331,7 +364,7 @@
   function renderResults() {
     budget = BUDGET;
     renderChips();
-    list = typeof window.applyFilters === 'function' ? window.applyFilters(window.PRODUCTS || [], bf) : [];
+    list = filtered(bf);
     shown = 0;
     $('browseGrid').innerHTML = '';
     $('browseEmpty').hidden = true;
@@ -372,6 +405,7 @@
     const k = el.dataset.kind, v = el.dataset.val;
     if (k === 'price') { bf.min = null; bf.max = null; $('browseMin').value = ''; $('browseMax').value = ''; }
     else if (k === 'brand') bf.brand = null;
+    else if (k === 'loft') bf.loft = null;
     else if (KIND_SET[k]) bf[KIND_SET[k]].delete(v);
     rerender();
   };
@@ -407,6 +441,7 @@
     $('browseMin').addEventListener('input', onPrice);
     $('browseMax').addEventListener('input', onPrice);
     $('browseBrand').addEventListener('change', (e) => { bf.brand = e.target.value || null; renderResults(); });
+    $('browseLoft').addEventListener('change', (e) => { bf.loft = e.target.value || null; renderResults(); });
     $('browseSort').addEventListener('change', (e) => { bf.sort = e.target.value; renderResults(); });
     $('browseSearchForm').addEventListener('submit', (e) => {
       e.preventDefault();
