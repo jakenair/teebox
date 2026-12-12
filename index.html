@@ -9618,15 +9618,6 @@ window.tbEvent = function (name, surface) {
         Ships within 3 business days · tracked
       </div>
 
-      <!-- Dispute-window callout (r185 de-brand) -->
-      <div style="background:var(--green-50);border:1px solid var(--green-200);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:flex-start;">
-        <span data-ico="shield" style="color:var(--green-700);flex-shrink:0;margin-top:1px;"></span>
-        <div style="font-size:12.5px;color:var(--green-700);line-height:1.45;">
-          <strong style="display:block;font-size:13px;margin-bottom:2px;color:var(--green-700);">7-Day Dispute Window</strong>
-          If your item never ships, never arrives, or arrives not as described, open a dispute within 7 days of delivery. TeeBox reviews every case and works with the seller; refunds are issued through Stripe at TeeBox's discretion. <a href="/refunds.html" target="_blank" rel="noopener" style="color:var(--green-700);text-decoration:underline;font-weight:600;">How disputes work</a>
-        </div>
-      </div>
-
       <!-- Stripe Address Element — captures shipping address.
            Required: privacy.html promises we collect shipping addresses,
            and the backend reads pi.shipping in handlePaymentSucceeded. -->
@@ -9659,6 +9650,20 @@ window.tbEvent = function (name, surface) {
         </div>
         <div id="payment-element" style="min-height:48px;"></div>
         <div id="card-errors" role="alert" aria-live="polite" style="color:var(--red-500);font-size:13px;margin-top:8px;min-height:18px;"></div>
+      </div>
+
+      <!-- 2026-12-12: the mobile number inside Stripe's form belongs to its optional
+           saved checkout (Link). Say so, right under the form. -->
+      <p id="payPhoneNote" style="font-size:12.5px;color:var(--gray-600);line-height:1.45;margin:-2px 0 12px;">No phone number needed. The mobile number is only for Stripe's optional saved checkout: untick &ldquo;Save my information&rdquo; and it goes away.</p>
+
+      <!-- Dispute-window callout (r185 de-brand). 2026-12-12: moved below the
+           address and card forms so they come first. -->
+      <div style="background:var(--green-50);border:1px solid var(--green-200);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:flex-start;">
+        <span data-ico="shield" style="color:var(--green-700);flex-shrink:0;margin-top:1px;"></span>
+        <div style="font-size:12.5px;color:var(--green-700);line-height:1.45;">
+          <strong style="display:block;font-size:13px;margin-bottom:2px;color:var(--green-700);">7-Day Dispute Window</strong>
+          If your item never ships, never arrives, or arrives not as described, open a dispute within 7 days of delivery. TeeBox reviews every case and works with the seller; refunds are issued through Stripe at TeeBox's discretion. <a href="/refunds.html" target="_blank" rel="noopener" style="color:var(--green-700);text-decoration:underline;font-weight:600;">How disputes work</a>
+        </div>
       </div>
 
       <!-- PCI / "card details never stored" reassurance -->
