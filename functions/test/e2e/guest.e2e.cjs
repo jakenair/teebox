@@ -53,13 +53,18 @@ global.fetch = async (u, o) => {
   const url = new URL(typeof u === "string" ? u : u.url);
   if (["127.0.0.1", "localhost"].includes(url.hostname)) return realFetch(u, o);
   if (url.hostname === "api.goshippo.com" && url.pathname === "/shipments/") {
-    return new Response(JSON.stringify({rates: [{object_id: "r1", amount: "14.20", provider: "USPS",
+    // Shortest trip (to the seller's own ZIP, the "Shipping from" figure) is cheaper than anywhere else.
+    let toZip = ""; try { toZip = String(JSON.parse(o.body).address_to.zip || ""); } catch (_e) { toZip = ""; }
+    return new Response(JSON.stringify({rates: [{object_id: "r1", amount: toZip === "78701" ? "9.85" : "14.20", provider: "USPS", estimated_days: 3,
       servicelevel: {name: "Ground Advantage", token: "usps_ground_advantage"}}]}), {status: 200, headers: {"Content-Type": "application/json"}});
   }
   throw new Error("harness: blocked " + url.hostname);
 };
 
 const fns = require(path.join(FN, "index.js"));
+// 2026-12-11: sendEmail refuses reserved domains (.test) since the 12-07 bounce work, which
+// silenced every email check here. These are recording fakes, so the DNS check is off for this run.
+require(path.join(FN, "lib/email.js")).__setDomainCheckForTests(null);
 const admin = require(path.join(FN, "node_modules/firebase-admin"));
 const G = require(path.join(FN, "lib/guestCheckout.js"));
 const db = admin.firestore();
@@ -208,6 +213,8 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   await mkListing("gHat", {sellerId: seller.uid, title: "QA Titleist Hat", brand: "Titleist", cat: "apparel", ask: 25});
   await mkListing("gDriver", {sellerId: seller.uid, title: "QA TaylorMade Qi10 Driver", brand: "TaylorMade", cat: "clubs", ask: 300});
   await mkListing("gUnready", {sellerId: unready.uid, title: "QA Shirt (seller not set up)", brand: "FootJoy", cat: "apparel", ask: 30});
+  await mkListing("gHybrid", {sellerId: seller.uid, title: "QA Nike Covert Hybrid", brand: "Nike", cat: "clubs", ask: 59.99});
+  await mkListing("gPutter", {sellerId: seller.uid, title: "QA Scotty Cameron Putter", brand: "Titleist", cat: "clubs", ask: 150});
   await mkListing("gSigned", {sellerId: seller.uid, title: "QA Glove", brand: "FootJoy", cat: "accessories", ask: 20});
   await mkListing("gSigned2", {sellerId: seller.uid, title: "QA Towel", brand: "Titleist", cat: "accessories", ask: 18});
 
@@ -301,6 +308,87 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   await Zt.page.waitForTimeout(1500);
   check("rollout: ?guestco=1 → guest checkout on for that session", await Zt.page.evaluate(() => window.tbGuestCheckoutEligible() && sessionStorage.getItem("tb_guestco") === "1"));
   await db.doc("config/features").set({guestCheckout: true});
+
+  // 0b. 2026-12-11 shipping up front: a club shows "Shipping from $X" on the listing, and guest
+  // checkout asks for the ZIP first and shows the full total before the address.
+  {
+    const Zc = await newCtx({...M, extraHTTPHeaders: {"x-test-ip": "203.0.113.77"}});
+    const st = () => Zc.page.evaluate(() => window.__guestCheckoutState());
+    const txt = (sel) => Zc.page.evaluate((x) => { const e = document.querySelector(x); return e ? e.textContent.trim() : null; }, sel);
+    const vis = (sel) => Zc.page.evaluate((x) => { const e = document.querySelector(x); return !!e && !e.hidden && getComputedStyle(e).display !== "none"; }, sel);
+    await boot(Zc.page, "?listing=gHybrid");
+    await Zc.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
+    await Zc.page.waitForFunction(() => /Shipping from/.test(document.getElementById("detailShipNote").textContent), null, {timeout: 15000}).catch(() => {});
+    const note = await txt("#detailShipNote");
+    check("listing (club): 'Shipping from $9.85' shown before any ZIP", /Shipping from \$9\.85/.test(note) && !/protection/.test(note.split("Your ZIP")[0]), note);
+    check("listing (club): ZIP box still there for the exact price", await vis("#detailShipNote form.ship-est"));
+    await Zc.page.evaluate(() => document.getElementById("detailShipNote").scrollIntoView({block: "center"}));
+    await Zc.page.waitForTimeout(400);
+    await shot(Zc.page, "S1-listing-club-shipping-from-390");
+    const piB = S.calls.filter((c) => c.op === "pi.create").length;
+    await Zc.page.click("#detailBuyNowBtn");
+    await Zc.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
+    await Zc.page.waitForTimeout(400);
+    let g = await st();
+    check("checkout (club): ZIP asked first, address form not shown yet", g.zipFirst && !g.addrShown && await vis("#guestZipRow") && !(await vis("#checkoutShipRow")), g);
+    check("checkout (club): shipping says Enter ZIP, Pay says Enter your ZIP", (await txt("#checkoutShipPrice")) === "Enter ZIP" && /Enter your ZIP/.test(await txt("#payBtn")), [await txt("#checkoutShipPrice"), await txt("#payBtn")]);
+    await shot(Zc.page, "S2-checkout-club-zip-first-390");
+    await Zc.page.fill("#guestZip", "8020");
+    await Zc.page.waitForTimeout(200);
+    check("checkout (club): four digits price nothing", !(await st()).est);
+    await Zc.page.fill("#guestZip", "80202");
+    await Zc.page.waitForFunction(() => { const x = window.__guestCheckoutState(); return x && x.est; }, null, {timeout: 15000});
+    g = await st();
+    check("checkout (club): ZIP priced by the server: $14.20 to 80202", g.est.zip === "80202" && g.est.shippingCents === 1420, g.est);
+    check("checkout (club): total shown right away, $59.99 + $14.20 = $74.19", (await txt("#checkoutTotal")) === "$74.19" && (await txt("#checkoutShipPrice")) === "$14.20" && (await txt("#checkoutShipLabel")) === "Shipping to 80202",
+        [await txt("#checkoutShipLabel"), await txt("#checkoutShipPrice"), await txt("#checkoutTotal")]);
+    check("checkout (club): the total is stated beside the ZIP box, above the fold", (await txt("#guestZipNote")) === "Shipping to 80202: $14.20. Your total: $74.19." &&
+        await Zc.page.evaluate(() => { const r = document.getElementById("guestZipNote").getBoundingClientRect(); const f = document.querySelector("#checkoutBackdrop .modal-footer").getBoundingClientRect(); return r.bottom <= f.top && r.top >= 0; }), await txt("#guestZipNote"));
+    await shot(Zc.page, "S3-checkout-club-zip-priced-390");
+    check("checkout (club): address form appears after the ZIP, ZIP filled in", (await st()).addrShown && await vis("#checkoutShipRow") &&
+        await Zc.page.evaluate(() => { const a = window.__stripeStub.elements.slice(-1)[0].created.find((e) => e.type === "address"); return a && a.o.defaultValues && a.o.defaultValues.address.postal_code === "80202"; }));
+    check("checkout (club): ZIP remembered for the next listing", (await Zc.page.evaluate(() => localStorage.getItem("tb_ship_zip"))) === "80202");
+    check("checkout (club): no PaymentIntent and no hold yet", S.calls.filter((c) => c.op === "pi.create").length === piB && (await db.doc("listings/gHybrid").get()).data().status === "active");
+    await Zc.page.waitForFunction(() => { const x = window.__guestCheckoutState(); return x && x.addrComplete && x.quote && !x.quote.shippingPending; }, null, {timeout: 15000});
+    check("checkout (club): the address quote takes over, same price", (await st()).quote.shippingCents === 1420 && (await txt("#checkoutTotal")) === "$74.19" && (await txt("#checkoutShipLabel")) === "Shipping");
+    await Zc.page.fill("#stubEmail", "zip.first@example.test");
+    await Zc.page.check("#checkoutAge18Checkbox");
+    await Zc.page.waitForTimeout(200);
+    check("checkout (club): Pay shows the same total", (await txt("#payBtn")) === "Pay $74.19" && !(await Zc.page.isDisabled("#payBtn")), await txt("#payBtn"));
+    await shot(Zc.page, "S4-checkout-club-ready-390");
+    await Zc.page.click("#payBtn");
+    await Zc.page.waitForFunction(() => document.getElementById("orderConfirmBackdrop") && document.getElementById("orderConfirmBackdrop").classList.contains("open"), null, {timeout: 15000});
+    const zp = S.calls.filter((c) => c.op === "pi.create").slice(-1)[0];
+    check("checkout (club): charged exactly what was shown ($74.19)", zp && zp.p.metadata.listingId === "gHybrid" && zp.p.amount === 7419, zp && {amount: zp.p.amount});
+    // Next listing, same phone: the saved ZIP prices the listing and the checkout with no typing.
+    await boot(Zc.page, "?listing=gPutter");
+    await Zc.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
+    await Zc.page.waitForFunction(() => /to 80202/.test(document.getElementById("detailShipNote").textContent), null, {timeout: 15000}).catch(() => {});
+    const note2 = await txt("#detailShipNote");
+    check("listing (saved ZIP): exact price with protection, + $16.08 to 80202", /\+ \$16\.08 shipping \+ protection to 80202/.test(note2), note2);
+    await Zc.page.evaluate(() => document.getElementById("detailShipNote").scrollIntoView({block: "center"}));
+    await Zc.page.waitForTimeout(400);
+    await shot(Zc.page, "S5-listing-club-saved-zip-390");
+    await Zc.page.click("#detailBuyNowBtn");
+    await Zc.page.waitForFunction(() => { const x = window.__guestCheckoutState && window.__guestCheckoutState(); return x && x.mounted && x.est; }, null, {timeout: 15000});
+    check("checkout (saved ZIP): total there on open, $150 + $14.20 + $1.88 = $166.08", (await txt("#checkoutTotal")) === "$166.08", await txt("#checkoutTotal"));
+    await Zc.page.waitForTimeout(600);
+    await shot(Zc.page, "S6-checkout-club-saved-zip-390");
+    check("shipping up front: no page errors", Zc.errors.length === 0, Zc.errors.slice(0, 3));
+    // ZIP price unavailable: the buyer still gets the address form.
+    const Zf = await newCtx({...M, extraHTTPHeaders: {"x-test-ip": "203.0.113.78"}});
+    await Zf.page.route("**/getShippingEstimate", (r) => r.fulfill({status: 500, contentType: "application/json", body: JSON.stringify({error: {status: "INTERNAL", message: "INTERNAL"}})}));
+    await boot(Zf.page, "?listing=gPutter");
+    await Zf.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
+    await Zf.page.click("#detailBuyNowBtn");
+    await Zf.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
+    await Zf.page.fill("#guestZip", "80202");
+    await Zf.page.waitForFunction(() => window.__guestCheckoutState().addrShown, null, {timeout: 15000});
+    await Zf.page.waitForFunction(() => { const x = window.__guestCheckoutState(); return x.quote && !x.quote.shippingPending; }, null, {timeout: 15000});
+    check("checkout (ZIP price down): address form shown anyway and the address quote prices it", (await Zf.page.evaluate(() => document.getElementById("checkoutTotal").textContent)) === "$166.08" &&
+        /couldn’t price that ZIP/.test(await Zf.page.evaluate(() => document.getElementById("guestZipNote").textContent)));
+    await Zf.ctx.close(); await Zc.ctx.close();
+  }
 
   // 1. Guest on mobile web: Buy → guest sheet, no sign-up wall, no hold
   const A = await newCtx(M);

@@ -37,5 +37,12 @@ test("a picture for every club box, a guide for every parcel category", () => {
   for (const k of ["clubs", ...Object.keys(P.CATEGORY_PARCELS)]) assert.equal(C.GUIDES[k].length, 3, k);
 });
 test("estimate line", () => {
-  assert.match(C.estimateText({totalCents: 4120, protectionCents: 250, zip: "90001", from: "2026-12-01", to: "2026-12-04"}), /^≈ \$41\.20 shipping \+ protection to 90001 · est\. delivery Dec 1 to Dec 4$/);
+  assert.match(C.estimateText({totalCents: 4120, protectionCents: 250, zip: "90001", from: "2026-12-01", to: "2026-12-04"}), /^\+ \$41\.20 shipping \+ protection to 90001 · est\. delivery Dec 1 to Dec 4$/);
+});
+test("before a ZIP: 'Shipping from' line; every category without a flat price is carrier-rated", () => {
+  assert.equal(C.floorText({totalCents: 1357, protectionCents: 0}), "Shipping from $13.57");
+  assert.equal(C.floorText({totalCents: 1732, protectionCents: 375}), "Shipping from $17.32 with protection");
+  global.window = undefined;
+  for (const cat of ["clubs", "bags", "shafts"]) assert.equal(C.isLive({cat}), true, cat);
+  assert.equal(C.isLive({}), false);
 });

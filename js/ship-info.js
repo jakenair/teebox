@@ -39,38 +39,51 @@
   const savedZip = () => { try { return localStorage.getItem(ZIP_KEY) || ''; } catch (_e) { return ''; } };
   const keepZip = (z) => { try { localStorage.setItem(ZIP_KEY, z); } catch (_e) { /* private mode */ } };
   const LINK = '<a class="ship-how" href="/shipping/">How shipping works</a>';
-  const isLive = (p) => ['clubs', 'bags'].includes(String(p && p.cat || '').toLowerCase());
+  // Priced by carrier rate: every category without a flat price (clubs, bags, shafts...).
+  const flatTier = (p) => (w.FLAT_SHIPPING_DOLLARS_BY_CAT || {})[String(p && p.cat || '').toLowerCase()];
+  const isLive = (p) => !!(p && p.cat) && !Number.isFinite(flatTier(p));
   let seq = 0;
   function estimateText(e) {
     const what = Number(e.protectionCents) > 0 ? 'shipping + protection' : 'shipping';
-    return '≈ ' + usd(e.totalCents) + ' ' + what + ' to ' + e.zip + ' · est. delivery ' + niceDay(e.from) + (e.to && e.to !== e.from ? ' to ' + niceDay(e.to) : '');
+    return '+ ' + usd(e.totalCents) + ' ' + what + ' to ' + e.zip + ' · est. delivery ' + niceDay(e.from) + (e.to && e.to !== e.from ? ' to ' + niceDay(e.to) : '');
   }
-  async function fetchEstimate(listingId, zip) {
+  /** Before a ZIP: the least shipping can cost on this listing (a real quote over the shortest trip). */
+  function floorText(f) {
+    return 'Shipping from ' + usd(f.totalCents) + (Number(f.protectionCents) > 0 ? ' with protection' : '');
+  }
+  async function callEstimate(data) {
     const { getFunctions, httpsCallable } = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js');
-    const r = await httpsCallable(getFunctions(), 'getShippingEstimate')({ listingId: listingId, zip: zip });
-    return r.data;
+    return (await httpsCallable(getFunctions(), 'getShippingEstimate')(data)).data;
+  }
+  const fetchEstimate = (listingId, zip, quantity) => callEstimate({ listingId: listingId, zip: zip, quantity: quantity || 1 });
+  const floors = {};
+  function fetchFloor(listingId) {
+    if (!floors[listingId]) floors[listingId] = callEstimate({ listingId: listingId, floor: true }).catch((e) => { delete floors[listingId]; throw e; });
+    return floors[listingId];
   }
   /** Fill the line under the price on a listing. */
   function mountEstimate(p, el) {
     if (!el) return;
     const my = ++seq;
-    const tier = (w.FLAT_SHIPPING_DOLLARS_BY_CAT || {})[String(p.cat || '').toLowerCase()];
+    const tier = flatTier(p);
     if (Number.isFinite(tier)) { el.innerHTML = '+ $' + tier + ' shipping' + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; return; }
     if (!isLive(p) || typeof p.id !== 'string') { el.innerHTML = 'Shipping calculated at checkout · ' + LINK; return; }
-    el.innerHTML = '<div class="ship-est-out" role="status" aria-live="polite"></div>' +
-      '<form class="ship-est"><label for="shipEstZip">Shipping estimate</label><input id="shipEstZip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="ZIP code" /><button type="submit">Estimate</button></form>' + LINK;
+    el.innerHTML = '<div class="ship-est-out" role="status" aria-live="polite"><span class="ship-est-wait">Shipping depends on your ZIP</span></div>' +
+      '<form class="ship-est"><label for="shipEstZip">Your ZIP for the exact price</label><input id="shipEstZip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="ZIP code" /><button type="submit">Get price</button></form>' + LINK;
     const form = el.querySelector('form'), input = el.querySelector('input'), out = el.querySelector('.ship-est-out'), btn = el.querySelector('button');
+    let exact = false;
     async function go(zip) {
-      btn.disabled = true; out.textContent = 'Getting an estimate…';
+      btn.disabled = true;
+      if (!exact && !out.querySelector('strong')) out.textContent = 'Getting the price…';
       try {
         const e = await fetchEstimate(p.id, zip);
         if (my !== seq) return;
-        keepZip(zip);
+        keepZip(zip); exact = true;
         out.innerHTML = '<strong>' + esc(estimateText(e)) + '</strong>';
       } catch (err) {
         if (my !== seq) return;
         const m = String(err && err.message || '');
-        out.textContent = (!m || /internal/i.test(m)) ? 'No estimate right now. You’ll see the exact price at checkout.' : m;
+        if (!out.querySelector('strong')) out.textContent = (!m || /internal/i.test(m)) ? 'No price right now. You’ll see the exact price at checkout.' : m;
       } finally { if (my === seq) btn.disabled = false; }
     }
     form.addEventListener('submit', (ev) => {
@@ -80,7 +93,12 @@
       go(z);
     });
     const z = savedZip();
-    if (/^\d{5}$/.test(z)) { input.value = z; setTimeout(() => { if (my === seq && el.isConnected) go(z); }, 900); }
+    if (/^\d{5}$/.test(z)) { input.value = z; setTimeout(() => { if (my === seq && el.isConnected) go(z); }, 900); return; }
+    // No ZIP yet: show what shipping starts at, straight away.
+    fetchFloor(p.id).then((f) => {
+      if (my !== seq || exact || !el.isConnected || !f || !(Number(f.totalCents) > 0)) return;
+      out.innerHTML = '<strong>' + esc(floorText(f)) + '</strong>';
+    }).catch(() => { /* the ZIP box still works */ });
   }
 
   // ── Orders ─────────────────────────────────────────────────────────
@@ -180,7 +198,7 @@
     document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-ship-qr]'); if (b) { e.preventDefault(); qrLabel(b); } });
   }
 
-  const api = { mountEstimate, estimateText, totalsHtml, timelineHtml, sellerHtml, packingHtml, boxSvg, shipByDate, isBusinessDay, holidays, GUIDES };
+  const api = { mountEstimate, estimateText, floorText, fetchEstimate, fetchFloor, savedZip, keepZip, isLive, totalsHtml, timelineHtml, sellerHtml, packingHtml, boxSvg, shipByDate, isBusinessDay, holidays, GUIDES };
   w.TBShip = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

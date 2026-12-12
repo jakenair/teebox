@@ -29,6 +29,20 @@ const L = (o) => ({title: "Irons", cat: "clubs", ask: 200, status: "active", sel
   await db.doc("listings/listE1").update({"specs.shipBox": "full"}); await a("listE1"); assert.equal(calls, 2); ok("box change: new quote");
   await a("listE1", {nowMs: now + 25 * 36e5}); assert.equal(calls, 3); ok("a day later: new quote");
   for (const [id, code] of [["listE2", "failed-precondition"], ["listE3", "not-found"], ["nothere1", "not-found"]]) { await assert.rejects(a(id), (x) => x.code === code); } ok("flat items, hidden and missing listings refused");
+  // 2026-12-11: quantity, shafts, and the "Shipping from" figure (quote to the seller's own ZIP)
+  await db.doc("listings/listE1").update({ask: 90, quantity: 3}); e = await a("listE1", {quantity: 2});
+  assert.deepEqual([e.shippingCents, e.protectionCents], [3870, 225]); ok("quantity 2: protection on the item total (2 x $90)");
+  await db.doc("listings/listSh1").set(L({cat: "shafts", ask: 60, specs: {}})); e = await a("listSh1"); assert.equal(e.totalCents, 3870); ok("shafts get an estimate too (no flat price)");
+  await db.doc("users/s1").set({shippingFrom: {name: "Shop", street1: "1 Main St", city: "Austin", state: "TX", zip: "78701-1234", country: "US"}});
+  let fcalls = 0; const fq = async (_d, _l, to) => { fcalls++; assert.deepEqual(to, {zip: "78701", country: "US"}); return {shippingCents: 1357, estimatedDays: 2}; };
+  const f = (id, o) => X.floor(db, {listingId: id, ip: "3.3.3.3", nowMs: now, ...o}, fq);
+  await db.doc("listings/listF1").set(L({ask: 90})); await db.doc("listings/listF2").set(L({ask: 300}));
+  let fl = await f("listF1"); assert.deepEqual(fl, {floor: true, shippingCents: 1357, protectionCents: 0, totalCents: 1357}); ok("floor: carrier quote to the seller's own ZIP, nothing about the seller returned");
+  fl = await f("listF2"); assert.deepEqual([fl.totalCents, fl.protectionCents, fcalls], [1732, 375, 1]); ok("floor: one quote per seller ZIP and box; protection per listing");
+  await db.doc("listings/listF3").set(L({specs: {shipBox: "full"}})); await f("listF3"); assert.equal(fcalls, 2); ok("floor: another box size is another quote");
+  await f("listF1", {nowMs: now + 8 * 864e5}); assert.equal(fcalls, 3); ok("floor: refreshed after a week");
+  await db.doc("listings/listF4").set(L({sellerId: "nobody"}));
+  for (const [id, code] of [["listE2", "failed-precondition"], ["listE3", "not-found"], ["listF4", "failed-precondition"]]) { await assert.rejects(f(id), (x) => x.code === code); } ok("floor: flat items, hidden listings and sellers without an address refused");
   let limited = 0; for (let i = 0; i < 25; i++) { await db.doc("listings/rl" + i + "xxxxx").set(L()); try { await a("rl" + i + "xxxxx", {ip: "2.2.2.2"}); } catch (x) { if (x.code === "resource-exhausted") limited++; } }
   assert.equal(limited, 5); ok("rate limited per IP");
   // tracking

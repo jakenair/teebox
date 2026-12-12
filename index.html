@@ -1738,6 +1738,14 @@ window.tbEvent = function (name, surface) {
   .guest-co-rows { margin-bottom: 14px; }
   .guest-co-label { font-size: 12px; font-weight: 700; color: var(--gray-700); text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 8px; }
   .guest-co-note { font-size: 12px; color: var(--gray-500); margin: 6px 0 0; line-height: 1.45; }
+  /* 2026-12-11 ZIP first in guest checkout */
+  .guest-zip-row { margin-bottom: 14px; }
+  .guest-zip-line { display: flex; gap: 8px; }
+  .guest-zip-line input { flex: 1 1 auto; min-width: 0; min-height: 48px; padding: 0 12px; border: 1.5px solid var(--gray-200); border-radius: var(--radius-md); font: inherit; font-size: 16px; background: var(--white); color: var(--gray-900); }
+  .guest-zip-line input:focus { outline: none; border-color: var(--green-700); }
+  .guest-zip-line button { flex: 0 0 auto; min-height: 48px; padding: 0 16px; border: 0; border-radius: var(--radius-md); background: var(--green-700); color: var(--white); font: inherit; font-weight: 600; cursor: pointer; }
+  .guest-zip-line button:disabled { opacity: .5; cursor: default; }
+  .guest-zip-row.priced .guest-co-note { color: var(--gray-900); font-weight: 600; }
   .guest-iab { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--gray-200); border-radius: var(--radius-md); background: var(--gray-50); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .guest-iab-text { font-size: 12.5px; color: var(--gray-700); flex: 1 1 auto; }
   .guest-iab-btn { border: 1px solid var(--green-700); color: var(--green-700); background: var(--white); border-radius: 50px; padding: 7px 14px; font: 600 13px/1.2 var(--font-body); cursor: pointer; }
@@ -3302,6 +3310,7 @@ window.tbEvent = function (name, surface) {
     body.guest-checkout #checkoutBackdrop .modal-body { display: flex; flex-direction: column; }
     body.guest-checkout #checkoutBackdrop .modal-body > * { flex-shrink: 0; }
     body.guest-checkout #checkoutBackdrop #guestCoRows { order: -1; }
+    body.guest-checkout #checkoutBackdrop #guestZipRow { order: -2; }
   }
 
   /* PRODUCT DETAIL MODAL */
@@ -9553,6 +9562,16 @@ window.tbEvent = function (name, surface) {
       <button class="modal-close" data-action="close-checkout-direct" aria-label="Close" data-ico="close"></button>
     </div>
     <div class="modal-body">
+      <!-- 2026-12-11 ZIP first (guest, carrier-rate items: clubs, bags, shafts):
+           shipping and the full total before the rest of the address. -->
+      <div class="modal-input-row guest-zip-row" id="guestZipRow" hidden>
+        <label class="guest-co-label" for="guestZip">Your ZIP code</label>
+        <div class="guest-zip-line">
+          <input id="guestZip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="ZIP code" />
+          <button type="button" id="guestZipBtn" data-action="guest-zip">Show my total</button>
+        </div>
+        <p class="guest-co-note" id="guestZipNote" role="status" aria-live="polite"></p>
+      </div>
       <div class="modal-product">
         <div class="modal-emoji placeholder-art" id="checkoutEmoji" style="border-radius:8px"></div>
         <div class="modal-info">
