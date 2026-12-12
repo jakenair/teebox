@@ -167,11 +167,17 @@
   function renderGuestTotals() {
     if (!G) return;
     const q = G.quote || {};
+    // ZIP first: until the full address is priced, the ZIP price stands in
+    // (same engine, same box). The address quote replaces it, and Pay only
+    // ever uses the address quote.
+    const est = (q.shippingPending && G.est) ? G.est : null;
     const shipEl = $('checkoutShipPrice');
-    if (shipEl) shipEl.textContent = q.shippingPending ? (G.addrComplete ? 'Calculating…' : 'Enter address') : fmtC(q.shippingCents || 0);
-    if (window.renderShipBreakdown) window.renderShipBreakdown(q.shippingPending ? null : q, fmtC);
+    if (shipEl) shipEl.textContent = est ? fmtC(est.shippingCents) : q.shippingPending ? (G.addrComplete ? 'Calculating…' : (G.zipFirst ? 'Enter ZIP' : 'Enter address')) : fmtC(q.shippingCents || 0);
+    const lbl = $('checkoutShipLabel');
+    if (lbl) lbl.textContent = est ? 'Shipping to ' + est.zip : 'Shipping';
+    if (window.renderShipBreakdown) window.renderShipBreakdown(est || (q.shippingPending ? null : q), fmtC);
     const totalEl = $('checkoutTotal');
-    if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = fmtC(q.itemCents + (q.shippingPending ? 0 : (q.shippingCents || 0)));
+    if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = fmtC(q.itemCents + (est ? est.shippingCents : q.shippingPending ? 0 : (q.shippingCents || 0)));
     updatePayButton();
   }
 
@@ -183,6 +189,7 @@
     const age = $('checkoutAge18Checkbox');
     if (G.busy) { btn.disabled = true; return; }
     if (!G.mounted) { btn.disabled = true; btn.textContent = 'Loading…'; return; }
+    if (G.zipFirst && !G.addrShown) { btn.disabled = true; btn.textContent = 'Enter your ZIP'; return; }
     if (!G.emailOk) { btn.disabled = true; btn.textContent = 'Enter your email'; return; }
     if (!G.addrComplete) { btn.disabled = true; btn.textContent = 'Enter shipping address'; return; }
     if (q.shippingPending || G.quoting) { btn.disabled = true; btn.textContent = 'Getting shipping rate…'; return; }
@@ -223,6 +230,76 @@
     }
   }
 
+  // The Stripe address form. zip (ZIP-first) prefills its postal code.
+  function showAddress(zip) {
+    if (!G || G.addrShown || !G.elements) return;
+    const mine = G;
+    G.addrShown = true;
+    const sr = $('checkoutShipRow'); if (sr) sr.style.display = '';
+    const opts = { mode: 'shipping', allowedCountries: ['US'] };
+    if (/^\d{5}$/.test(String(zip || ''))) opts.defaultValues = { address: { postal_code: zip, country: 'US' } };
+    addressElement = G.elements.create('address', opts);
+    addressElement.mount('#address-element');
+    addressElement.on('change', (ev) => {
+      if (G !== mine) return;
+      G.addrComplete = !!ev.complete;
+      G.addr = ev.complete ? addrPayload(ev.value) : null;
+      if (G.quote && G.quote.shippingMethod !== 'flat' && G.addrComplete) {
+        clearTimeout(G.qT); G.qT = setTimeout(() => requote(G.addr), 350);
+      } else if (G.quote && G.quote.shippingMethod !== 'flat' && !G.addrComplete) {
+        G.quote = Object.assign({}, G.quote, { shippingPending: true });
+      }
+      renderGuestTotals();
+    });
+  }
+
+  const ZIP_HINT = 'Shipping on this item depends on where it’s going. Enter your ZIP to see your full total.';
+  function openZipFirst() {
+    const row = $('guestZipRow'), input = $('guestZip'), note = $('guestZipNote');
+    if (!row || !input) { G.zipFirst = false; return showAddress(null); }
+    row.hidden = false; row.classList.remove('priced');
+    if (note) note.textContent = ZIP_HINT;
+    const sr = $('checkoutShipRow'); if (sr) sr.style.display = 'none';
+    const saved = (window.TBShip.savedZip && window.TBShip.savedZip()) || '';
+    input.value = /^\d{5}$/.test(saved) ? saved : '';
+    window.coEvent && window.coEvent('zip_step_shown', { saved: !!input.value });
+    if (input.value) applyZip(true); // the ZIP they priced on the listing: total straight away
+  }
+
+  async function applyZip(auto) {
+    if (!G || !G.zipFirst || G.zipBusy) return;
+    const mine = G;
+    const row = $('guestZipRow'), input = $('guestZip'), note = $('guestZipNote'), btn = $('guestZipBtn');
+    const zip = String((input && input.value) || '').trim();
+    if (!/^\d{5}$/.test(zip)) { if (note) note.textContent = 'Enter a 5-digit ZIP code.'; if (!auto && input) input.focus(); return; }
+    G.zipBusy = true; if (btn) btn.disabled = true;
+    if (note) note.textContent = 'Getting your shipping price…';
+    try {
+      const e = await window.TBShip.fetchEstimate(String(G.product.id), zip, Number(G.product.__qty || 1));
+      if (G !== mine) return;
+      G.est = { zip: zip, shippingCents: e.totalCents, carrierCents: e.shippingCents, protectionCents: e.protectionCents };
+      try { window.TBShip.keepZip(zip); } catch (_e) {}
+      if (row) row.classList.add('priced');
+      // The total sits in this line too: on a phone the totals box is below the fold.
+      const item = G.quote && Number.isFinite(G.quote.itemCents) ? G.quote.itemCents : null;
+      if (note) note.textContent = 'Shipping to ' + zip + ': ' + fmtC(e.totalCents) + '.' + (item != null ? ' Your total: ' + fmtC(item + e.totalCents) + '.' : '');
+      window.coEvent && window.coEvent('zip_priced', { auto: !!auto });
+    } catch (err) {
+      if (G !== mine) return;
+      G.est = null;
+      if (row) row.classList.remove('priced');
+      const m = String((err && err.message) || '');
+      if (note) note.textContent = /too many/i.test(m) ? m : 'We couldn’t price that ZIP just now. Add your address below and the shipping price will appear.';
+      window.coEvent && window.coEvent('zip_price_failed', { reason: m.slice(0, 60) });
+    } finally {
+      if (G === mine) {
+        G.zipBusy = false; if (btn) btn.disabled = false;
+        showAddress(zip); // priced or not, never leave the buyer without a way forward
+        renderGuestTotals();
+      }
+    }
+  }
+
   // Called by openCheckout (index.html) in place of mountPaymentElement.
   window.mountGuestCheckout = async function mountGuestCheckout(product) {
     const mine = G = { product, quote: null, quoteSeq: 0, emailOk: false, email: '', addrComplete: false, mounted: false };
@@ -233,7 +310,6 @@
     const iab = window.tbInAppBrowser();
     const ih = $('guestIabHint'); if (ih) ih.hidden = !iab;
     const ihl = $('guestIabBtnLabel'); if (ihl) ihl.textContent = isIOS(navigator.userAgent) ? 'Open in Safari' : 'Open in browser';
-    const sr = $('checkoutShipRow'); if (sr) sr.style.display = '';
     const ce = $('card-errors'); if (ce) ce.style.display = '';
     updatePayButton();
 
@@ -270,19 +346,10 @@
     });
     G.emailEl = emailEl;
 
-    addressElement = G.elements.create('address', { mode: 'shipping', allowedCountries: ['US'] });
-    addressElement.mount('#address-element');
-    addressElement.on('change', (ev) => {
-      if (G !== mine) return;
-      G.addrComplete = !!ev.complete;
-      G.addr = ev.complete ? addrPayload(ev.value) : null;
-      if (G.quote && G.quote.shippingMethod !== 'flat' && G.addrComplete) {
-        clearTimeout(G.qT); G.qT = setTimeout(() => requote(G.addr), 350);
-      } else if (G.quote && G.quote.shippingMethod !== 'flat' && !G.addrComplete) {
-        G.quote = Object.assign({}, G.quote, { shippingPending: true });
-      }
-      renderGuestTotals();
-    });
+    // Carrier-rate items ask for the ZIP first; the address form appears once
+    // the ZIP is priced (or could not be), with the ZIP already filled in.
+    G.zipFirst = q.shippingMethod !== 'flat' && !!q.shippingPending && !!(window.TBShip && window.TBShip.fetchEstimate);
+    if (G.zipFirst) openZipFirst(); else showAddress(null);
 
     paymentElement = G.elements.create('payment', {
       layout: { type: 'tabs', defaultCollapsed: false },
@@ -413,6 +480,9 @@
       document.body.classList.remove('guest-checkout');
       const rows = $('guestCoRows'); if (rows) rows.hidden = true;
       const ih = $('guestIabHint'); if (ih) ih.hidden = true;
+      const zr = $('guestZipRow'); if (zr) { zr.hidden = true; zr.classList.remove('priced'); }
+      const sl = $('checkoutShipLabel'); if (sl) sl.textContent = 'Shipping';
+      if (was) { const sr = $('checkoutShipRow'); if (sr) sr.style.display = ''; }
       if (was && was.emailEl) { try { was.emailEl.unmount(); } catch (_e) {} }
       if (was) { const ar = $('checkoutAgeRow'); if (ar) ar.style.display = 'none'; }
       return orig.apply(this, arguments);
@@ -426,11 +496,22 @@
   document.addEventListener('change', (e) => {
     if (G && e.target && e.target.id === 'checkoutAge18Checkbox') updatePayButton();
   });
+  document.addEventListener('keydown', (e) => {
+    if (G && e.key === 'Enter' && e.target && e.target.id === 'guestZip') { e.preventDefault(); applyZip(false); }
+  });
+  // Five digits typed: price it without making them find the button.
+  document.addEventListener('input', (e) => {
+    if (!G || !e.target || e.target.id !== 'guestZip') return;
+    const v = String(e.target.value || '').replace(/\D/g, '').slice(0, 5);
+    if (v !== e.target.value) e.target.value = v;
+    if (v.length === 5 && !(G.est && G.est.zip === v)) applyZip(true);
+  });
 
   function bind() {
     const A = window.__actions;
     if (!A) return false;
     A['guest-pay'] = () => { guestPay(); };
+    A['guest-zip'] = () => { applyZip(false); };
     A['iab-open-browser'] = () => openInBrowser();
     A['iab-copy-link'] = () => {
       const url = currentDeepLink();
@@ -441,5 +522,5 @@
   if (!bind()) document.addEventListener('DOMContentLoaded', bind);
 
   // Test hook (no behaviour): lets the local e2e read state.
-  window.__guestCheckoutState = () => (G ? { mounted: G.mounted, emailOk: G.emailOk, addrComplete: G.addrComplete, quote: G.quote } : null);
+  window.__guestCheckoutState = () => (G ? { mounted: G.mounted, emailOk: G.emailOk, addrComplete: G.addrComplete, quote: G.quote, zipFirst: !!G.zipFirst, est: G.est || null, addrShown: !!G.addrShown } : null);
 })();
