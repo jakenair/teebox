@@ -356,6 +356,13 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     await Zc.page.waitForTimeout(200);
     check("checkout (club): Pay shows the same total", (await txt("#payBtn")) === "Pay $74.19" && !(await Zc.page.isDisabled("#payBtn")), await txt("#payBtn"));
     await shot(Zc.page, "S4-checkout-club-ready-390");
+    // 2026-12-12 cleanup: the address and card forms come before the dispute notice, and the phone note sits under the card form.
+    check("checkout: address and card forms are above the dispute notice", await Zc.page.evaluate(() => { const top = (e) => e.getBoundingClientRect().top; const d = [...document.querySelectorAll("#checkoutBackdrop .modal-body strong")].find((e) => /7-Day Dispute Window/.test(e.textContent)); const a = document.getElementById("checkoutShipRow"), c = document.getElementById("payment-element"), n = document.getElementById("payPhoneNote"); return !!d && top(a) < top(c) && top(c) < top(n) && top(n) < top(d); }));
+    check("checkout: says the mobile number is optional", /No phone number needed/.test(await txt("#payPhoneNote")) && await vis("#payPhoneNote"), await txt("#payPhoneNote"));
+    await Zc.page.evaluate(() => document.getElementById("checkoutShipRow").scrollIntoView({block: "start"}));
+    await shot(Zc.page, "S7-checkout-forms-before-dispute-390");
+    await Zc.page.evaluate(() => document.getElementById("payPhoneNote").scrollIntoView({block: "start"}));
+    await shot(Zc.page, "S8-checkout-phone-note-and-dispute-390");
     await Zc.page.click("#payBtn");
     await Zc.page.waitForFunction(() => document.getElementById("orderConfirmBackdrop") && document.getElementById("orderConfirmBackdrop").classList.contains("open"), null, {timeout: 15000});
     const zp = S.calls.filter((c) => c.op === "pi.create").slice(-1)[0];
