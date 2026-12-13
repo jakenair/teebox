@@ -46,6 +46,23 @@ async function liveListing(db, listingId) {
   return l;
 }
 
+/**
+ * A shipping price that doesn't depend on where the buyer is: the seller's own
+ * flat or free shipping (2026-12-12), or TeeBox's flat price for the category.
+ * No rate limit: it reads the listing and its seller and calls no carrier.
+ * @return {Promise<object|null>} null when the price is a carrier rate
+ */
+async function knownPrice(db, listingId) {
+  const snap = await db.collection("listings").doc(listingId).get();
+  const l = snap.exists ? snap.data() : null;
+  if (!l || !["active", "pending"].includes(l.status)) throw new HttpsError("not-found", "This listing isn't available.");
+  const sq = await SI.sellerTermsQuote(db, l);
+  if (sq) return {sellerSet: true, terms: sq.terms, shippingCents: sq.shippingCents, protectionCents: 0, totalCents: sq.shippingCents};
+  const flat = SI.FLAT_SHIPPING_CENTS[String(l.cat || "").toLowerCase()];
+  if (Number.isFinite(flat)) return {flat: true, shippingCents: flat, protectionCents: 0, totalCents: flat};
+  return null;
+}
+
 /** One carrier quote behind the estimate rate limits. */
 async function limitedQuote(db, a, l, to, quote) {
   const [ip, all] = await Promise.all([guestRateLimit(db, FV, `est:${a.ip}`, LIMITS.ip, a.nowMs), guestRateLimit(db, FV, "est:all", LIMITS.all, a.nowMs)]);
@@ -114,6 +131,9 @@ exports.getShippingEstimate = onCall(
       if (!/^[A-Za-z0-9_-]{6,64}$/.test(listingId)) throw new HttpsError("invalid-argument", "listingId required.");
       const fwd = String((req.rawRequest && req.rawRequest.headers["x-forwarded-for"]) || "").split(",")[0].trim();
       const a = {listingId, ip: fwd || (req.rawRequest && req.rawRequest.ip) || "unknown", nowMs: Date.now()};
+      // 2026-12-12: a seller's own flat/free shipping, or a flat category, needs no ZIP and no carrier call.
+      const known = await knownPrice(admin.firestore(), listingId);
+      if (known) return known;
       // 2026-12-11: {floor: true} and no ZIP = the "Shipping from $X" figure for the listing page.
       if (d.floor === true && !zip) return floor(admin.firestore(), a, SI.carrierQuoteForListing);
       if (!/^\d{5}$/.test(zip)) throw new HttpsError("invalid-argument", "Enter a 5-digit ZIP code.");
@@ -277,4 +297,4 @@ exports.shipByReminders = onSchedule(
     async () => { logger.info("shipByReminders", await runReminders(admin.firestore(), Date.now(), sendReminder)); },
 );
 
-module.exports._internal = {estimate, floor, deliveryWindow, handleTracking, applyTracking, notifyTracking, runReminders, sendReminder, tokenOk};
+module.exports._internal = {estimate, floor, knownPrice, deliveryWindow, handleTracking, applyTracking, notifyTracking, runReminders, sendReminder, tokenOk};

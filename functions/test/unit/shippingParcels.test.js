@@ -136,7 +136,8 @@ test("withProtection adds protection to the shipping line and keeps the split", 
   assert.equal(q.insuredCents, 40000);
   assert.equal(q.shippingCents, 3254);
   assert.deepEqual(SI.shippingMetadata(q), {shippingCents: "3254", shippingCarrierCents: "2754",
-    shippingProtectionCents: "500", insuredValueCents: "40000", shippingParcelKey: "clubs:single"});
+    shippingProtectionCents: "500", insuredValueCents: "40000", shippingParcelKey: "clubs:single",
+    shippingBy: "teebox"}); // 2026-12-12: who ships; "seller" only for seller-set flat/free shipping
   const cheap = SI.withProtection({shippingCents: 1400, method: "flat", parcelKey: "shoes"}, 9000, SP.cleanConfig({}));
   assert.equal(cheap.shippingCents, 1400);
   assert.equal(cheap.protectionCents, 0);

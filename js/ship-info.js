@@ -61,12 +61,29 @@
     if (!floors[listingId]) floors[listingId] = callEstimate({ listingId: listingId, floor: true }).catch((e) => { delete floors[listingId]; throw e; });
     return floors[listingId];
   }
+  /** Seller-set shipping (2026-12-12): "Free shipping" or "+ $9.90 shipping". Empty when TeeBox prices it. */
+  function sellerTermsText(t) {
+    if (!t) return '';
+    const mode = t.mode || t.terms;
+    if (mode === 'free') return 'Free shipping';
+    const c = has(t.flatCents) ? Number(t.flatCents) : (has(t.shippingCents) ? Number(t.shippingCents) : NaN);
+    if (mode !== 'flat' || !(c >= 0)) return '';
+    return c === 0 ? 'Free shipping' : '+ ' + usd(c).replace(/\.00$/, '') + ' shipping';
+  }
   /** Fill the line under the price on a listing. */
   function mountEstimate(p, el) {
     if (!el) return;
     const my = ++seq;
+    // The seller's own flat or free shipping wins over every TeeBox price.
+    const sellerLine = (t) => { const txt = sellerTermsText(t); if (!txt) return false; el.innerHTML = '<strong class="ship-seller-terms">' + esc(txt) + '</strong> · ' + LINK; return true; };
+    if (sellerLine(p && p.shipping)) return;
     const tier = flatTier(p);
-    if (Number.isFinite(tier)) { el.innerHTML = '+ $' + tier + ' shipping' + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; return; }
+    if (Number.isFinite(tier)) {
+      el.innerHTML = '+ $' + tier + ' shipping' + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK;
+      // A shop default isn't on the listing itself: ask once, and correct the line if there is one.
+      if (typeof p.id === 'string') fetchFloor(p.id).then((f) => { if (my === seq && el.isConnected && f && f.sellerSet) sellerLine(f); }).catch(() => {});
+      return;
+    }
     if (!isLive(p) || typeof p.id !== 'string') { el.innerHTML = 'Shipping calculated at checkout · ' + LINK; return; }
     el.innerHTML = '<div class="ship-est-out" role="status" aria-live="polite"><span class="ship-est-wait">Shipping depends on your ZIP</span></div>' +
       '<form class="ship-est"><label for="shipEstZip">Your ZIP for the exact price</label><input id="shipEstZip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="ZIP code" /><button type="submit">Get price</button></form>' + LINK;
@@ -78,6 +95,7 @@
       try {
         const e = await fetchEstimate(p.id, zip);
         if (my !== seq) return;
+        if (e && e.sellerSet) { exact = true; sellerLine(e); return; }
         keepZip(zip); exact = true;
         out.innerHTML = '<strong>' + esc(estimateText(e)) + '</strong>';
       } catch (err) {
@@ -93,10 +111,13 @@
       go(z);
     });
     const z = savedZip();
+    // A saved ZIP gets the exact price (the answer also says if the seller set their own price).
     if (/^\d{5}$/.test(z)) { input.value = z; setTimeout(() => { if (my === seq && el.isConnected) go(z); }, 900); return; }
-    // No ZIP yet: show what shipping starts at, straight away.
+    // No ZIP yet: what shipping starts at, or the seller's own price, which needs no ZIP at all.
     fetchFloor(p.id).then((f) => {
-      if (my !== seq || exact || !el.isConnected || !f || !(Number(f.totalCents) > 0)) return;
+      if (my !== seq || exact || !el.isConnected || !f) return;
+      if (f.sellerSet) { exact = true; sellerLine(f); return; }
+      if (!(Number(f.totalCents) > 0)) return;
       out.innerHTML = '<strong>' + esc(floorText(f)) + '</strong>';
     }).catch(() => { /* the ZIP box still works */ });
   }
@@ -198,7 +219,7 @@
     document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-ship-qr]'); if (b) { e.preventDefault(); qrLabel(b); } });
   }
 
-  const api = { mountEstimate, estimateText, floorText, fetchEstimate, fetchFloor, savedZip, keepZip, isLive, totalsHtml, timelineHtml, sellerHtml, packingHtml, boxSvg, shipByDate, isBusinessDay, holidays, GUIDES };
+  const api = { mountEstimate, estimateText, floorText, sellerTermsText, fetchEstimate, fetchFloor, savedZip, keepZip, isLive, totalsHtml, timelineHtml, sellerHtml, packingHtml, boxSvg, shipByDate, isBusinessDay, holidays, GUIDES };
   w.TBShip = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

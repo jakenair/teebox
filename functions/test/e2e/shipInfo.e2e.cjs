@@ -45,6 +45,30 @@ const L = (o) => ({title: "Irons", cat: "clubs", ask: 200, status: "active", sel
   for (const [id, code] of [["listE2", "failed-precondition"], ["listE3", "not-found"], ["listF4", "failed-precondition"]]) { await assert.rejects(f(id), (x) => x.code === code); } ok("floor: flat items, hidden listings and sellers without an address refused");
   let limited = 0; for (let i = 0; i < 25; i++) { await db.doc("listings/rl" + i + "xxxxx").set(L()); try { await a("rl" + i + "xxxxx", {ip: "2.2.2.2"}); } catch (x) { if (x.code === "resource-exhausted") limited++; } }
   assert.equal(limited, 5); ok("rate limited per IP");
+  // 2026-12-12 seller-set shipping: a known price needs no ZIP and no carrier; settings; what the charge keeps
+  const SI = require("../../shippoIntegration")._internal; const SS = require("../../sellerShipping")._internal; const FVx = admin.firestore.FieldValue;
+  assert.equal(await X.knownPrice(db, "listF1"), null); ok("known price: none for a carrier-rate club with no seller terms");
+  assert.deepEqual(await X.knownPrice(db, "listE2"), {flat: true, shippingCents: 1400, protectionCents: 0, totalCents: 1400}); ok("known price: TeeBox flat price for shoes");
+  await assert.rejects(SS.setTerms(db, FVx, "s1", {scope: "shop", mode: "flat", flatCents: 50}), (x) => x.code === "invalid-argument"); ok("settings: a flat price under $1 is refused");
+  await assert.rejects(SS.setTerms(db, FVx, "intruder", {scope: "listing", listingId: "listF1", mode: "free"}), (x) => x.code === "permission-denied"); ok("settings: only the seller can change a listing");
+  await SS.setTerms(db, FVx, "s1", {scope: "shop", mode: "flat", flatCents: 990});
+  assert.deepEqual(await X.knownPrice(db, "listF1"), {sellerSet: true, terms: "flat", shippingCents: 990, protectionCents: 0, totalCents: 990}); ok("shop default $9.90: every listing of the shop, clubs included, no protection added");
+  assert.equal((await X.knownPrice(db, "listE2")).shippingCents, 990); ok("shop default also replaces the TeeBox flat price (shoes)");
+  await SS.setTerms(db, FVx, "s1", {scope: "listing", listingId: "listF2", mode: "free"});
+  assert.deepEqual(await X.knownPrice(db, "listF2"), {sellerSet: true, terms: "free", shippingCents: 0, protectionCents: 0, totalCents: 0}); ok("one listing set to free shipping");
+  await SS.setTerms(db, FVx, "s1", {scope: "listing", listingId: "listF3", mode: "carrier"});
+  assert.equal(await X.knownPrice(db, "listF3"), null); ok("one listing opted back to carrier rate");
+  await SS.setTerms(db, FVx, "s1", {scope: "listing", listingId: "listF2", mode: "default"});
+  assert.equal((await X.knownPrice(db, "listF2")).shippingCents, 990); ok("clearing a listing's terms brings the shop default back");
+  let q = await SI.quoteForListing(db, (await db.doc("listings/listF2").get()).data(), {zip: "90001"}, 30000);
+  assert.deepEqual([q.shippingCents, q.protectionCents, q.method, q.shippingBy, SI.platformShippingCents(q), SI.shippingMetadata(q).shippingBy], [990, 0, "flat", "seller", 0, "seller"]); ok("charge quote: buyer pays $9.90, platform keeps none of it, no carrier call");
+  q = await SI.flatQuoteForListing(db, (await db.doc("listings/listF3").get()).data(), 20000);
+  assert.equal(q, null); ok("carrier-rate listing still has no price before an address");
+  q = await SI.flatQuoteForListing(db, {cat: "shoes", sellerId: "nobody"}, 20000);
+  assert.deepEqual([q.shippingCents, q.protectionCents, SI.platformShippingCents(q), SI.shippingMetadata(q).shippingBy], [1650, 250, 1650, "teebox"]); ok("TeeBox-priced shipping unchanged: platform keeps it for the label");
+  await db.doc("listings/listF1").update({status: "pending", pendingUntil: TS.fromMillis(Date.now() + 6e5)});
+  await assert.rejects(SS.setTerms(db, FVx, "s1", {scope: "listing", listingId: "listF1", mode: "free"}), (x) => x.code === "failed-precondition"); ok("settings: not while the listing is being bought");
+  await db.doc("listings/listF1").update({status: "active"}); await db.doc("users/s1").update({shippingDefault: FVx.delete()});
   // tracking
   const order = (id, o) => db.doc("orders/" + id).set({buyerId: "b1", sellerId: "s1", listingId: "listE1", amount: 100, status: "paid", fulfillmentStatus: "awaiting_seller_shipment", livemode: true,
     trackingNumber: "9400TEST1", carrier: "USPS", shippoTransactionId: "tx1", createdAt: TS.fromMillis(now - 864e5), ...o});

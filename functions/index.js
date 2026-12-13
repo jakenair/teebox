@@ -698,7 +698,9 @@ exports.createPaymentIntent = onRequest(
           // three boxes; see lib/shippingParcels.js).
           shipListing: {cat: listing.cat || "", specs: listing.specs || {},
             specCategory: listing.specCategory || "", title: listing.title || "",
-            desc: listing.desc || "", sellerId: listing.sellerId},
+            desc: listing.desc || "", sellerId: listing.sellerId,
+            // 2026-12-12: the listing's own shipping terms, if the seller set any.
+            shipping: listing.shipping || null},
         };
       });
 
@@ -889,9 +891,9 @@ exports.createPaymentIntent = onRequest(
         shippingMethod = guestShip.method;
         shipQ = guestShip.q || null;
       } else if (shippingAware === true) {
-        const flatQ = Number.isFinite(FLAT_SHIPPING_CENTS[listingCat]) ?
-          await require("./shippoIntegration")._internal.flatQuoteForListing(db, shipListing, reservation.priceCents) :
-          null;
+        // 2026-12-12: always asked, because a seller's own flat/free terms price
+        // any category without an address (null = carrier rate, as before).
+        const flatQ = await require("./shippoIntegration")._internal.flatQuoteForListing(db, shipListing, reservation.priceCents);
         if (flatQ) {
           shippingCents = flatQ.shippingCents;
           shippingMethod = "flat";
@@ -911,6 +913,12 @@ exports.createPaymentIntent = onRequest(
             {listingId, buyerUid: buyerId});
       }
       const totalAmountCents = reservation.priceCents + shippingCents;
+      // 2026-12-12 seller-set shipping: when the seller priced shipping (flat
+      // or free) they ship on their own label, so the buyer's shipping goes to
+      // their payout and the platform keeps only its fee.
+      const sellerShips = !!(shipQ && shipQ.shippingBy === "seller");
+      const platformShippingCents = sellerShips ? 0 : shippingCents;
+      const sellerShippingCents = sellerShips ? shippingCents : 0;
 
       const stripeClient = stripe(stripeSecret.value());
 
@@ -959,7 +967,7 @@ exports.createPaymentIntent = onRequest(
             // Fee + shipping both stay with the platform: the destination
             // transfer to the seller = amount − application_fee =
             // item − fee. The shipping portion funds the prepaid label.
-            application_fee_amount: platformFeeCents + shippingCents,
+            application_fee_amount: platformFeeCents + platformShippingCents,
             transfer_data: {destination: stripeAccountId},
             // Charge the seller's account for any disputes/refunds rather
             // than the platform — keeps platform liability bounded.
@@ -970,7 +978,7 @@ exports.createPaymentIntent = onRequest(
               sellerId: reservation.sellerId || "",
               stripeAccountId,
               platformFeeCents: String(platformFeeCents),
-              sellerPayoutCents: String(sellerPayoutCents),
+              sellerPayoutCents: String(sellerPayoutCents + sellerShippingCents),
               quantity: String(reservation.qty),
               unitPriceCents: String(reservation.unitPriceCents),
               sellerTier,
@@ -1849,6 +1857,7 @@ async function handlePaymentSucceeded(pi, stripeClient) {
     shippingProtectionCents,
     insuredValueCents,
     shippingParcelKey,
+    shippingBy,
     offerId,
     guest,
     buyerEmail: guestBuyerEmail,
@@ -1970,6 +1979,9 @@ async function handlePaymentSucceeded(pi, stripeClient) {
         insuredValueCents: Number(insuredValueCents) || 0,
       } : {}),
       ...(shippingParcelKey ? {shippingParcelKey: String(shippingParcelKey)} : {}),
+      // 2026-12-12: "seller" = seller-set flat/free shipping. The buyer's
+      // shipping is in the seller's payout; they ship on their own label.
+      ...(shippingBy === "seller" ? {shippingBy: "seller"} : {}),
       unitPriceCents: Number(unitPriceCents) || orderItemCents,
       platformFeeCents: Number(platformFeeCents) || 0,
       sellerPayoutCents: Number(sellerPayoutCents) || 0,
@@ -8550,6 +8562,8 @@ Object.assign(exports, require("./passportLikeCount"));
 // hideUnonboardedListings (7-day auto-hide + self-heal relist). See the
 // file header for why there is no onUpdate trigger here.
 Object.assign(exports, require("./listFirst"));
+// 2026-12-12 seller-set shipping terms (setShippingTerms). NOT deployed.
+Object.assign(exports, require("./sellerShipping"));
 // completeAccountSetup (2026-10-19): idempotent server-side finish for new
 // accounts (name, users/profiles docs, verification email) so a client-side
 // timeout during sign-up never leaves a half-made account.

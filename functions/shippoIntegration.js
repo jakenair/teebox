@@ -71,6 +71,7 @@ const {OPS_ALERT_WEBHOOK} = require("./opsAlert");
 // checkout quote and the label (orders keep shippingParcelKey).
 // Definitions + the classifier live in lib/shippingParcels.js.
 const SP = require("./lib/shippingParcels");
+const ST = require("./lib/shippingTerms");
 const {sendEmail, RESEND_API_KEY} = require("./lib/email");
 
 // ─── Structure 2 (buyer-paid shipping) — flat tiers + live-rate categories ──
@@ -429,6 +430,14 @@ exports.createShippingLabel = onCall(
         throw new HttpsError(
             "permission-denied",
             "Only the seller of record can create a label.");
+      }
+
+      // 2026-12-12: the seller priced shipping themselves on this order and was
+      // paid the buyer's shipping, so there is no TeeBox-paid label for it.
+      if (order.shippingBy === "seller") {
+        throw new HttpsError("failed-precondition",
+            "You set your own shipping on this order. Ship it with your own label, then add the tracking number.",
+            {error: "seller_ships"});
       }
 
       // Idempotency — if a label already exists, return it instead of
@@ -917,8 +926,35 @@ exports.createShippingLabel = onCall(
 // itemCents = the order's item total (unit price x qty); protection
 // applies when it is over the config/shipping threshold.
 async function quoteForListing(db, listing, toAddr, itemCents) {
+  const sq = await sellerTermsQuote(db, listing);
+  if (sq) return sq;
   const q = await carrierQuoteForListing(db, listing, toAddr);
   return withProtection(q, itemCents, await SP.getShippingConfig(db));
+}
+
+// 2026-12-12 seller-set shipping (lib/shippingTerms.js). When the listing, or
+// its shop by default, prices shipping flat or free, that is the buyer's whole
+// shipping line: no address needed, no carrier call, no protection (the seller
+// ships on their own label). shippingBy "seller" tells the charge to pass the
+// shipping to the seller instead of keeping it for a TeeBox label.
+// `seller` may be passed when the caller already holds the users doc.
+async function sellerTermsQuote(db, listing, seller) {
+  let s = seller;
+  if (s === undefined && ST.needsShopDefault(listing) && listing && listing.sellerId) {
+    const snap = await db.collection("users").doc(String(listing.sellerId)).get();
+    s = snap.exists ? snap.data() : null;
+  }
+  const t = ST.resolve(listing, s);
+  if (!t) return null;
+  return {shippingCents: t.flatCents, carrierCents: t.flatCents, protectionCents: 0, insuredCents: 0,
+    method: "flat", shippingBy: "seller", terms: t.mode, termsSource: t.source, carrier: null, service: null,
+    category: String((listing && listing.cat) || "").toLowerCase(), parcelKey: SP.parcelForListing(listing).key};
+}
+
+// What the platform keeps out of the buyer's shipping to fund its own label:
+// all of it on TeeBox-priced shipping, none of it when the seller ships.
+function platformShippingCents(q) {
+  return q && q.shippingBy === "seller" ? 0 : Number((q && q.shippingCents) || 0);
 }
 
 function withProtection(q, itemCents, cfg) {
@@ -930,6 +966,8 @@ function withProtection(q, itemCents, cfg) {
 // Flat price (no address needed) for a flat-tier listing, with protection.
 // Returns null for live-rate categories.
 async function flatQuoteForListing(db, listing, itemCents) {
+  const sq = await sellerTermsQuote(db, listing);
+  if (sq) return sq;
   const cat = String((listing && listing.cat) || "").toLowerCase();
   const flat = FLAT_SHIPPING_CENTS[cat];
   if (!Number.isFinite(flat)) return null;
@@ -995,6 +1033,9 @@ function shippingMetadata(q) {
     shippingProtectionCents: String(q.protectionCents),
     insuredValueCents: String(q.insuredCents),
     shippingParcelKey: q.parcelKey || "",
+    // "seller" on seller-set flat/free shipping; empty (key removed) otherwise.
+    // Always sent ("teebox" or "seller"), so a re-price can never leave an old value behind.
+    shippingBy: q.shippingBy === "seller" ? "seller" : "teebox",
   };
 }
 
@@ -1109,7 +1150,7 @@ async function repriceCheckout(request) {
       const amountCents = itemCents + q.shippingCents;
       await stripeClient.paymentIntents.update(paymentIntentId, {
         amount: amountCents,
-        application_fee_amount: platformFeeCents + q.shippingCents,
+        application_fee_amount: platformFeeCents + platformShippingCents(q),
         // Attach the destination now (confirmPayment re-sends it from the
         // AddressElement at confirm — this is belt-and-braces so the
         // order's ship-to survives any confirm-path change).
@@ -1199,5 +1240,7 @@ module.exports._internal = {
   labelDeltaDoc,
   quoteShippingCents,
   carrierQuoteForListing,
+  sellerTermsQuote,
+  platformShippingCents,
   SHIPPO_API_KEY,
 };

@@ -18,6 +18,7 @@ const SHELL = [
   '/js/feed-rank.js?v=' + REV,
   '/js/app-main.js?v=' + REV,
   '/js/checkout-guest.js?v=' + REV,
+  '/js/seller-shipping.js?v=' + REV,
   '/js/grid-window.js?v=' + REV,
   '/js/browse.js?v=' + REV,
   '/js/pull-refresh.js?v=' + REV,

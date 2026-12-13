@@ -125,15 +125,13 @@ app.get(/.*/, (req, res) => {
         .replace("initializeAppCheck(app, {", "(window.__TB_TEST_EMU ? (() => {}) : initializeAppCheck)(app, {");
     const anchor = "const db = getFirestore(app);";
     if (!s.includes(anchor)) throw new Error("app-auth anchor missing");
-    body = s.replace(anchor, anchor + `
-  await (async () => { const E = window.__TB_TEST_EMU; if (!E) return;
-    const { connectAuthEmulator } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js");
-    const { connectFirestoreEmulator } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
-    const { connectFunctionsEmulator } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
-    connectAuthEmulator(auth, E.auth, { disableWarnings: true });
-    connectFirestoreEmulator(db, "127.0.0.1", E.fsPort);
-    connectFunctionsEmulator(getFunctions(app), "127.0.0.1", E.port);
-  })();`);
+    // 2026-12-12: static imports + a synchronous connect. The old awaited imports left a gap in
+    // which another script could use Firestore first ("Firestore has already been started", seen 2 runs in 7).
+    body = `import { connectAuthEmulator as __cae } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
+import { connectFirestoreEmulator as __cfe } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
+import { connectFunctionsEmulator as __cfn } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js";
+` + s.replace(anchor, anchor + `
+  { const E = window.__TB_TEST_EMU; if (E) { __cae(auth, E.auth, { disableWarnings: true }); __cfe(db, "127.0.0.1", E.fsPort); __cfn(getFunctions(app), "127.0.0.1", E.port); } }`);
   }
   res.type(TYPES[path.extname(p)] || "application/octet-stream").send(body);
 });
@@ -397,13 +395,103 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     await Zf.ctx.close(); await Zc.ctx.close();
   }
 
+  // 0c. 2026-12-12 seller-set shipping: a shop that ships its own way ($9.90 flat by default,
+  // free on one listing, carrier rate on another). The listing and checkout show it with no ZIP,
+  // the buyer's shipping goes to the seller, and TeeBox offers no label on that order.
+  {
+    const shop = await mkUser("seller-flat@example.test", {stripeAccountId: "acct_stub_flat", stripeChargesEnabled: true, shippingFrom: FROM,
+      shippingDefault: {mode: "flat", flatCents: 990}}, {displayName: "Flat Rate Golf", chargesReady: true});
+    await mkListing("gFlatClub", {sellerId: shop.uid, title: "QA Ping Eye2 7 Iron", brand: "Ping", cat: "clubs", ask: 24.65});
+    await mkListing("gFreeClub", {sellerId: shop.uid, title: "QA Odyssey Putter Free Ship", brand: "Odyssey", cat: "clubs", ask: 219.95, shipping: {mode: "free"}});
+    await mkListing("gFlatPolo", {sellerId: shop.uid, title: "QA Shop Polo", brand: "Nike", cat: "apparel", ask: 30});
+    await mkListing("gCarrierClub", {sellerId: shop.uid, title: "QA Shop Driver Carrier", brand: "Cobra", cat: "clubs", ask: 80, shipping: {mode: "carrier"}});
+    const Sc = await newCtx({...M, extraHTTPHeaders: {"x-test-ip": "203.0.113.90"}});
+    const txt = (sel) => Sc.page.evaluate((x) => { const e = document.querySelector(x); return e ? e.textContent.trim() : null; }, sel);
+    const vis = (sel) => Sc.page.evaluate((x) => { const e = document.querySelector(x); return !!e && !e.hidden && getComputedStyle(e).display !== "none"; }, sel);
+    const open = async (id, re) => { await boot(Sc.page, "?listing=" + id); await Sc.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
+      await Sc.page.waitForFunction((r) => new RegExp(r).test(document.getElementById("detailShipNote").textContent), re, {timeout: 15000}).catch(() => {}); return txt("#detailShipNote"); };
+    let note = await open("gFlatClub", "9\\.90");
+    check("seller shipping: club listing shows '+ $9.90 shipping', no ZIP box", /^\+ \$9\.90 shipping/.test(note) && !(await vis("#detailShipNote form.ship-est")), note);
+    console.log("INFO product object carries the listing's shipping field:", JSON.stringify(await Sc.page.evaluate(() => { const p = (window.PRODUCTS || []).find((x) => x.id === "gFreeClub"); return p ? (p.shipping || null) : "not in PRODUCTS"; })));
+    await Sc.page.evaluate(() => document.getElementById("detailShipNote").scrollIntoView({block: "center"})); await Sc.page.waitForTimeout(300);
+    await shot(Sc.page, "T1-listing-seller-flat-990-390");
+    const piB = S.calls.filter((c) => c.op === "pi.create").length;
+    await Sc.page.click("#detailBuyNowBtn");
+    await Sc.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
+    await Sc.page.waitForTimeout(500);
+    let g = await Sc.page.evaluate(() => window.__guestCheckoutState());
+    check("seller shipping: checkout opens with the full total, no ZIP step ($24.65 + $9.90 = $34.55)", !g.zipFirst && (await txt("#checkoutShipPrice")) === "$9.90" && (await txt("#checkoutTotal")) === "$34.55" && !(await vis("#guestZipRow")),
+        [g.zipFirst, await txt("#checkoutShipPrice"), await txt("#checkoutTotal")]);
+    await shot(Sc.page, "T2-checkout-seller-flat-390");
+    await Sc.page.waitForFunction(() => window.__guestCheckoutState().addrComplete, null, {timeout: 15000});
+    await Sc.page.fill("#stubEmail", "flat.buyer@example.test"); await Sc.page.check("#checkoutAge18Checkbox"); await Sc.page.waitForTimeout(200);
+    check("seller shipping: Pay shows $34.55", (await txt("#payBtn")) === "Pay $34.55", await txt("#payBtn"));
+    await Sc.page.click("#payBtn");
+    await Sc.page.waitForFunction(() => document.getElementById("orderConfirmBackdrop") && document.getElementById("orderConfirmBackdrop").classList.contains("open"), null, {timeout: 15000});
+    const fp = S.calls.filter((c) => c.op === "pi.create").slice(-1)[0];
+    check("seller shipping: one charge of $34.55", S.calls.filter((c) => c.op === "pi.create").length === piB + 1 && fp.p.amount === 3455, fp && fp.p.amount);
+    check("seller shipping: TeeBox keeps only its 8.5% fee ($2.10); the $9.90 goes to the seller", fp.p.application_fee_amount === 210 && fp.p.metadata.shippingBy === "seller" && fp.p.metadata.sellerPayoutCents === String(2465 - 210 + 990) && fp.p.metadata.shippingProtectionCents === "0",
+        {fee: fp.p.application_fee_amount, md: {by: fp.p.metadata.shippingBy, payout: fp.p.metadata.sellerPayoutCents, prot: fp.p.metadata.shippingProtectionCents}});
+    const fo = (await db.collection("orders").where("listingId", "==", "gFlatClub").get()).docs[0];
+    check("seller shipping: order says the seller ships, payout includes the shipping", !!fo && fo.data().shippingBy === "seller" && fo.data().shippingCents === 990 && fo.data().sellerPayoutCents === 3245, fo && {by: fo.data().shippingBy, ship: fo.data().shippingCents, payout: fo.data().sellerPayoutCents});
+    let refused = null;
+    try { await fns.createShippingLabel.run({auth: {uid: shop.uid, token: {email: "seller-flat@example.test", email_verified: true}}, data: {orderId: fo.id}, rawRequest: {headers: {}}}); } catch (e) { refused = e; }
+    check("seller shipping: no TeeBox label on that order (seller uses their own)", !!refused && refused.code === "failed-precondition" && /own label/.test(refused.message), refused && [refused.code, refused.message]);
+    // Free shipping on one listing; over $100, and still no protection line.
+    note = await open("gFreeClub", "Free shipping");
+    check("seller shipping: 'Free shipping' on the listing", /^Free shipping/.test(note), note);
+    await Sc.page.evaluate(() => document.getElementById("detailShipNote").scrollIntoView({block: "center"})); await Sc.page.waitForTimeout(300);
+    await shot(Sc.page, "T3-listing-seller-free-390");
+    let qf = await cpi({listingId: "gFreeClub", guest: true, quoteOnly: true, shippingAware: true}, {"x-test-ip": "203.0.113.91"});
+    check("seller shipping: free listing quotes $219.95 total, shipping $0, no protection", qf.status === 200 && qf.body.amountCents === 21995 && qf.body.shippingCents === 0 && qf.body.protectionCents === 0 && qf.body.shippingPending === false, qf.body);
+    // Shop default also covers a flat-price category; a listing can opt back to carrier rate.
+    note = await open("gFlatPolo", "9\\.90");
+    check("seller shipping: shop default replaces the $10 apparel price on the listing", /^\+ \$9\.90 shipping/.test(note), note);
+    qf = await cpi({listingId: "gFlatPolo", guest: true, quoteOnly: true, shippingAware: true}, {"x-test-ip": "203.0.113.91"});
+    check("seller shipping: polo quotes $30 + $9.90", qf.body.amountCents === 3990 && qf.body.shippingCents === 990, qf.body);
+    qf = await cpi({listingId: "gCarrierClub", guest: true, quoteOnly: true, shippingAware: true}, {"x-test-ip": "203.0.113.91"});
+    check("seller shipping: a listing set to carrier rate still waits for the address", qf.body.shippingPending === true && qf.body.shippingMethod === "live", qf.body);
+    note = await open("gCarrierClub", "Shipping from");
+    check("seller shipping: carrier-rate listing still shows 'Shipping from' and the ZIP box", /Shipping from \$9\.85/.test(note) && await vis("#detailShipNote form.ship-est"), note);
+    qf = await cpi({listingId: "gDriver", guest: true, quoteOnly: true, shippingAware: true}, {"x-test-ip": "203.0.113.91"});
+    check("seller shipping: another seller's club is untouched (carrier rate)", qf.body.shippingPending === true, qf.body);
+    check("seller shipping: no page errors", Sc.errors.length === 0, Sc.errors.slice(0, 3));
+    await Sc.ctx.close();
+    // The seller's settings panel: shows the saved default, saves a new one through the function.
+    const Ss = await newCtx({...M, extraHTTPHeaders: {"x-test-ip": "203.0.113.92"}});
+    await boot(Ss.page, "");
+    await Ss.page.evaluate(async () => { for (let i = 0; i < 50 && !window.__emuSignIn; i++) await new Promise((r) => setTimeout(r, 100)); });
+    const tokShop = await admin.auth().createCustomToken(shop.uid);
+    await Ss.page.evaluate(async (t) => { await window.signInWithCustomToken(window.__tbAuthForTest || (await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js")).getAuth(), t); }, tokShop);
+    await Ss.page.waitForFunction(() => window.CURRENT_USER, null, {timeout: 15000});
+    await Ss.page.evaluate(() => document.getElementById("shippingSettingsBackdrop").classList.add("open"));
+    await Ss.page.waitForFunction(() => document.getElementById("shopShipFlat").value === "9.90", null, {timeout: 15000}).catch(() => {});
+    const panel = () => Ss.page.evaluate(() => ({hidden: document.getElementById("shopShipPanel").hidden, mode: (document.querySelector('input[name="shopShipMode"]:checked') || {}).value, flat: document.getElementById("shopShipFlat").value, msg: document.getElementById("shopShipMsg").textContent}));
+    let pv = await panel();
+    check("seller settings: panel shows the saved default ($9.90 flat)", !pv.hidden && pv.mode === "flat" && pv.flat === "9.90", pv);
+    await Ss.page.evaluate(() => document.getElementById("shopShipPanel").scrollIntoView({block: "start"})); await Ss.page.waitForTimeout(500);
+    await shot(Ss.page, "T4-seller-settings-shipping-price-390");
+    await Ss.page.fill("#shopShipFlat", "0.50"); await Ss.page.click("#shopShipSaveBtn"); await Ss.page.waitForTimeout(300);
+    pv = await panel();
+    check("seller settings: a price under $1 is refused on the form, nothing saved", /from \$1 to \$150/.test(pv.msg) && (await db.doc("users/" + shop.uid).get()).data().shippingDefault.flatCents === 990, pv.msg);
+    await Ss.page.check('input[name="shopShipMode"][value="free"]'); await Ss.page.click("#shopShipSaveBtn");
+    await Ss.page.waitForFunction(() => /^Saved/.test(document.getElementById("shopShipMsg").textContent), null, {timeout: 15000}).catch(() => {});
+    const sd = (await db.doc("users/" + shop.uid).get()).data().shippingDefault;
+    check("seller settings: Free shipping saved through the function", sd && sd.mode === "free" && !("flatCents" in sd) && /free shipping/.test((await panel()).msg), [sd && sd.mode, (await panel()).msg]);
+    const direct = await Ss.page.evaluate(async (uid) => { try { const m = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js"); await m.updateDoc(m.doc(m.getFirestore(), "users", uid), {shippingDefault: {mode: "flat", flatCents: 100}}); return "written"; } catch (e) { return e.code || String(e); } }, shop.uid);
+    check("seller settings: the browser can't write the terms directly (rules)", direct === "permission-denied", direct);
+    check("seller settings: no page errors", Ss.errors.length === 0, Ss.errors.slice(0, 3));
+    await Ss.ctx.close();
+  }
+
   // 1. Guest on mobile web: Buy → guest sheet, no sign-up wall, no hold
   const A = await newCtx(M);
   await boot(A.page, "?listing=gPolo&utm_source=facebook&utm_campaign=catalog");
   await A.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
   const piBefore = S.calls.filter((c) => c.op === "pi.create").length;
   await A.page.click("#detailBuyNowBtn");
-  await A.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
+  await A.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000})
+      .catch(async (e) => { console.log("DIAG A", JSON.stringify({st: await A.page.evaluate(() => ({g: window.__guestCheckoutState && window.__guestCheckoutState(), elig: window.tbGuestCheckoutEligible && window.tbGuestCheckoutEligible(), auth: document.getElementById("authSheetBackdrop").classList.contains("open"), user: !!window.CURRENT_USER, co: document.getElementById("checkoutBackdrop") && document.getElementById("checkoutBackdrop").className})), errors: A.errors, nav: A.nav.slice(-6)})); throw e; });
   const authOpen = await A.page.evaluate(() => document.getElementById("authSheetBackdrop").classList.contains("open"));
   check("guest: Buy opens checkout, not the sign-up sheet", !authOpen && await A.page.evaluate(() => document.getElementById("checkoutBackdrop").classList.contains("open")));
   check("guest: email + age rows shown", await A.page.evaluate(() => !document.getElementById("guestCoRows").hidden && document.getElementById("checkoutAgeRow").style.display !== "none"));

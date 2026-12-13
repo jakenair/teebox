@@ -1508,6 +1508,14 @@ window.tbEvent = function (name, surface) {
   .order-stages .stage + .stage { position: relative; margin-left: 14px; }
   .order-stages .stage + .stage::before { content: '›'; position: absolute; left: -11px; top: 50%; transform: translateY(-52%); color: var(--gray-400); font-weight: 600; }
   .order-stages .stage.on { background: var(--green-600); color: var(--white); }
+  /* Seller-set shipping panel (js/seller-shipping.js) */
+  .shop-ship { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--gray-200); }
+  .shop-ship-title { font-family: var(--font-body); font-size: 15px; font-weight: 700; color: var(--gray-900); margin: 0 0 4px; }
+  .shop-ship-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1.5px solid var(--gray-200); border-radius: var(--radius-md); margin-bottom: 8px; font-size: 13.5px; line-height: 1.45; color: var(--gray-700); cursor: pointer; text-transform: none; letter-spacing: normal; font-weight: 400; }
+  .shop-ship-opt input[type="radio"] { width: 20px; height: 20px; margin: 2px 0 0; flex: 0 0 auto; accent-color: var(--green-700); }
+  .shop-ship-opt strong { color: var(--gray-900); }
+  .shop-ship-amt input { width: 72px; min-height: 36px; padding: 4px 8px; border: 1.5px solid var(--gray-200); border-radius: 8px; font: inherit; font-size: 16px; }
+  .ship-seller-terms { color: var(--gray-900); }
   /* Shipping transparency (js/ship-info.js) */
   .ship-how, .ship-links a { color: var(--green-700); text-decoration: underline; }
   .ship-est { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
@@ -7279,6 +7287,20 @@ window.tbEvent = function (name, surface) {
         <button class="btn-full ghost" data-action="close-info">Cancel</button>
         <button class="btn-full green" data-action="save-shipping-settings" id="shippingSettingsSaveBtn">Save</button>
       </div>
+      <!-- 2026-12-12 seller-set shipping (js/seller-shipping.js): the shop's
+           default shipping price. Saved on its own, by setShippingTerms. -->
+      <div class="shop-ship" id="shopShipPanel" hidden>
+        <h4 class="shop-ship-title">What buyers pay for shipping</h4>
+        <p class="info-meta" style="margin-bottom:10px">Applies to all your listings unless a listing has its own setting.</p>
+        <label class="shop-ship-opt"><input type="radio" name="shopShipMode" value="carrier" checked>
+          <span><strong>TeeBox shipping</strong><br>Buyers pay TeeBox's shipping price and you get a prepaid label.</span></label>
+        <label class="shop-ship-opt"><input type="radio" name="shopShipMode" value="flat">
+          <span><strong>My flat price</strong><br>Buyers pay <span class="shop-ship-amt">$<input id="shopShipFlat" type="text" inputmode="decimal" maxlength="6" placeholder="9.90" aria-label="Flat shipping price in dollars"></span> per order. It's added to your payout and you ship with your own label.</span></label>
+        <label class="shop-ship-opt"><input type="radio" name="shopShipMode" value="free">
+          <span><strong>Free shipping</strong><br>Buyers pay nothing for shipping. You ship with your own label at your cost.</span></label>
+        <div id="shopShipMsg" role="status" aria-live="polite" style="font-size:13px;margin-top:8px;min-height:18px"></div>
+        <button type="button" class="btn-full green" id="shopShipSaveBtn" style="margin-top:6px">Save shipping price</button>
+      </div>
     </div>
   </div>
 </div>
@@ -11015,6 +11037,7 @@ window.confirmPayment = async function() {
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
 <script defer src="/js/ship-info.js?v=r469"></script>
+<script defer src="/js/seller-shipping.js?v=r469"></script>
 <script defer fetchpriority="high" src="/js/app-main.js?v=r469"></script>
 <script defer src="/js/checkout-guest.js?v=r469"></script>
 <script defer src="/js/grid-window.js?v=r469"></script>
