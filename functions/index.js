@@ -834,10 +834,18 @@ exports.createPaymentIntent = onRequest(
         // publishing but not finishing payout setup — that's a cold-start health
         // signal worth paging on. Best-effort; never blocks the (already-safe)
         // refusal below.
-        await opsAlert("warn",
-            "createPaymentIntent: checkout on a non-charges-ready seller (list-first)",
-            {listingId, sellerId: reservation.sellerId || null,
-              buyerUid: buyerId, guest: isGuest});
+        // 2026-12-13: not for QA ids. The money gate buys its own test listing
+        // from a seller who can't take payment on every run, and each run
+        // paged as if it were a real buyer (Dec 3 - Dec 10).
+        const qaCheckout = require("./lib/testAccounts").isTestListingDoc({sellerId: reservation.sellerId}, listingId);
+        if (qaCheckout) {
+          logger.info("createPaymentIntent: non-charges-ready seller on a QA listing, no alert", {listingId});
+        } else {
+          await opsAlert("warn",
+              "createPaymentIntent: checkout on a non-charges-ready seller (list-first)",
+              {listingId, sellerId: reservation.sellerId || null,
+                buyerUid: buyerId, guest: isGuest});
+        }
         return res.status(409).json({error: "This seller is finishing payout setup, so this can't be bought yet.", code: "seller_not_ready"});
       }
 
