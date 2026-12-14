@@ -4855,6 +4855,27 @@ window.tbEvent = function (name, surface) {
   .shop-tile img { height: min(var(--shop-logo-h), calc(var(--shop-logo-maxw) / var(--r, 1.6))); width: auto; aspect-ratio: var(--r, 1.6); max-width: none; display: block; }
   .shop-tile-name { max-width: 180px; font-size: var(--text-body-sm); font-weight: 600; line-height: 1.3; text-align: center; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  /* Hover and keyboard focus (founder 2026-12-13): the logo under the cursor lifts a little, the others dim, and the
+     shop's name fades in just under it. No tile or box comes back: the shadow is a drop-shadow on the image, and the
+     name is drawn in the band's own bottom padding, so the band's height never changes. Mouse only (hover media
+     query): a tap on a phone is untouched. Reduced motion keeps the dim and the name and skips the lift. */
+  .shop-tile { position: relative; }
+  .shop-tile img { transition: transform 180ms ease, opacity 180ms ease, filter 180ms ease; }
+  .shop-tile:has(> img)::after { content: attr(aria-label); position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%);
+    font-family: var(--font-body); font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.01em; color: var(--gray-900); white-space: nowrap;
+    opacity: 0; transition: opacity 180ms ease; pointer-events: none; }
+  .shop-tile:focus-visible img { transform: scale(1.06); filter: drop-shadow(0 4px 6px rgba(28, 28, 24, 0.22)); }
+  .shop-tile:focus-visible::after { opacity: 1; }
+  .shops-rail:has(.shop-tile:focus-visible) .shop-tile:not(:focus-visible):not(:hover) img { opacity: 0.6; }
+  @media (hover: hover) and (pointer: fine) {
+    .shop-tile:hover img { transform: scale(1.06); filter: drop-shadow(0 4px 6px rgba(28, 28, 24, 0.22)); }
+    .shop-tile:hover::after { opacity: 1; }
+    .shops-rail:has(.shop-tile:hover) .shop-tile:not(:hover):not(:focus-visible) img { opacity: 0.6; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .shop-tile:hover img, .shop-tile:focus-visible img { transform: none; filter: none; }
+  }
+  @media (max-width: 720px) { .shop-tile:has(> img)::after { top: calc(100% + 1px); line-height: 13px; } }
   @media (max-width: 720px) {
     /* On the phone web home, main is a flex column and .section's auto side
        margins would let this row grow to its content's width. */
