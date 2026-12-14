@@ -97,6 +97,7 @@ function tileFor(shop) {
   // browser knows the width before the file arrives and the strip never jumps.
   img.width = Math.round(100 * (shop.ratio || 2));
   img.height = 100;
+  img.style.setProperty('--r', String(Math.round((shop.ratio || 2) * 1000) / 1000));
   // A logo that fails to load becomes the shop's name, never a broken image.
   img.addEventListener('error', () => nameFallback(a, shop.displayName), { once: true });
   img.src = shop.logoUrl;

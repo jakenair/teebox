@@ -4844,12 +4844,15 @@ window.tbEvent = function (name, surface) {
      the same gap; js/featured-shops.js sizes each from its own proportions. */
   #featuredShops { max-width: none; padding-left: 0; padding-right: 0; }
   #featuredShops .section-header { max-width: 1240px; margin-left: auto; margin-right: auto; padding: 0 2rem; box-sizing: border-box; }
-  .shops-rail { --shop-logo-h: 64px; --shop-gap: 64px; position: relative; display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  .shops-rail { --shop-logo-h: 64px; --shop-logo-maxw: 140px; --shop-gap: 64px; position: relative; display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
     gap: 24px var(--shop-gap); padding: 22px 2rem; background: var(--white); border-top: 1px solid var(--gray-200); border-bottom: 1px solid var(--gray-200); overflow: hidden; }
   .shop-tile { flex: none; display: flex; align-items: center; justify-content: center; height: var(--shop-logo-h);
     color: var(--gray-900); text-decoration: none; }
   .shop-tile:focus-visible { outline: 2px solid var(--gold-400); outline-offset: 4px; }
-  .shop-tile img { height: var(--shop-logo-h); width: auto; max-width: none; display: block; }
+  /* Even by eye, not by height alone (founder 2026-12-13): a logo is as tall as the band allows unless that would make
+     it wider than --shop-logo-maxw; a wide wordmark is capped at that width and comes in shorter. --r is the file's
+     width / height, set by js/featured-shops.js before the image is shown, so nothing moves when it loads. */
+  .shop-tile img { height: min(var(--shop-logo-h), calc(var(--shop-logo-maxw) / var(--r, 1.6))); width: auto; aspect-ratio: var(--r, 1.6); max-width: none; display: block; }
   .shop-tile-name { max-width: 180px; font-size: var(--text-body-sm); font-weight: 600; line-height: 1.3; text-align: center; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   @media (max-width: 720px) {
@@ -4857,7 +4860,7 @@ window.tbEvent = function (name, surface) {
        margins would let this row grow to its content's width. */
     #featuredShops { width: 100%; }
     #featuredShops .section-header { padding: 0 1rem; }
-    .shops-rail { --shop-logo-h: 44px; --shop-gap: 40px; padding: 16px 1rem; }
+    .shops-rail { --shop-logo-h: 44px; --shop-logo-maxw: 100px; --shop-gap: 40px; padding: 16px 1rem; }
     /* Without the loop (reduced motion) the row scrolls sideways inside the band, never the page. */
     .shops-rail:not(.is-marquee) { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; -webkit-overflow-scrolling: touch;
       overscroll-behavior-x: contain; scrollbar-width: none; }
