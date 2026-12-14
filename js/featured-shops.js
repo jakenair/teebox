@@ -1,4 +1,4 @@
-// Featured Shops on TeeBox: the logo strip under the hero (2.6.7).
+// Featured Shops on TeeBox: the full-width logo band under the hero (2.6.7; band 2026-12-13).
 //
 // Shops come from the featuredShops collection (doc id = sellerId), managed
 // at /admin/featured-shops. Only docs with active == true are public, and the
@@ -55,6 +55,26 @@ async function fetchShops() {
   return snap.docs.map((d) => ({ ...d.data(), sellerId: d.id }));
 }
 
+// One request per logo to learn its width:height (2026-12-13). The strip's
+// loop distance is measured from the tiles, so the widths must be known before
+// it is built. A logo that fails, or takes longer than 4 s, becomes the shop's
+// name instead of a broken image. The files are then in the browser cache.
+function measureLogo(shop) {
+  if (!shop.logoUrl) return Promise.resolve(shop);
+  return new Promise((done) => {
+    const probe = new Image();
+    const timer = setTimeout(() => { shop.logoUrl = ''; done(shop); }, 4000);
+    probe.onload = () => {
+      clearTimeout(timer);
+      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) shop.ratio = Math.min(6, Math.max(0.5, probe.naturalWidth / probe.naturalHeight));
+      else shop.logoUrl = '';
+      done(shop);
+    };
+    probe.onerror = () => { clearTimeout(timer); shop.logoUrl = ''; done(shop); };
+    probe.src = shop.logoUrl;
+  });
+}
+
 function nameFallback(tile, name) {
   const span = document.createElement('span');
   span.className = 'shop-tile-name';
@@ -71,10 +91,12 @@ function tileFor(shop) {
   if (!shop.logoUrl) { nameFallback(a, shop.displayName); return a; }
   const img = document.createElement('img');
   img.alt = shop.displayName;
-  img.loading = 'lazy';
   img.decoding = 'async';
-  img.width = 120;
-  img.height = 72;
+  // The band gives every logo the same height (CSS) and lets the width follow
+  // the logo's own proportions. The real proportions go on the element so the
+  // browser knows the width before the file arrives and the strip never jumps.
+  img.width = Math.round(100 * (shop.ratio || 2));
+  img.height = 100;
   // A logo that fails to load becomes the shop's name, never a broken image.
   img.addEventListener('error', () => nameFallback(a, shop.displayName), { once: true });
   img.src = shop.logoUrl;
@@ -83,7 +105,7 @@ function tileFor(shop) {
 }
 
 // 2.6.7 (founder 2026-12-07): the row is a slow, continuous logo strip that
-// loops without a gap, web and app. The set of tiles is repeated inside one
+// loops without a gap (web only since r465). The set of tiles is repeated inside one
 // group until the group is at least as wide as the row, and the group is shown
 // twice; the track moves left by exactly one group, then starts over, so the
 // seam never shows (3 shops at 1280 or 48). Hover or a finger on the strip
@@ -172,6 +194,7 @@ async function load() {
   try {
     const shops = clean(await fetchShops());
     if (!shops.length) return;
+    await Promise.all(shops.map(measureLogo));
     shopsCache = shops;
     section.hidden = false;
     staticRow(); // today's row first; the strip replaces it once there's a width

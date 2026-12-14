@@ -4832,37 +4832,48 @@ window.tbEvent = function (name, surface) {
     .seller-invite { padding: 0 1rem 1rem; }
     .fs-rail { grid-template-columns: 1fr; }
   }
-  /* Featured Shops on TeeBox: admin-curated logo row, directly under the hero
+  /* Featured Shops on TeeBox: admin-curated logo band, directly under the hero
      tiles (2.6.7; was the last thing on the home page). Hidden (hidden attribute) until js/featured-shops.js has at least
-     one active shop. Tiles are fixed-size boxes so a late logo moves nothing:
-     a wrapping grid on desktop, one horizontal scroll row on phones. */
+     one active shop and knows each logo's proportions, so a late logo moves nothing. */
   #featuredShops[hidden] { display: none; }
-  .shops-rail { display: flex; flex-wrap: wrap; gap: var(--space-3); }
-  .shop-tile { flex: none; box-sizing: border-box; width: 152px; height: 104px; display: flex; align-items: center; justify-content: center;
-    padding: var(--space-4); background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius-lg);
-    color: var(--gray-900); text-decoration: none; overflow: hidden; transition: var(--transition); }
-  .shop-tile:hover { box-shadow: var(--shadow-hover); }
-  .shop-tile:focus-visible { outline: 2px solid var(--gold-400); outline-offset: 2px; }
-  .shop-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .shop-tile-name { font-size: var(--text-body-sm); font-weight: 600; line-height: 1.3; text-align: center; overflow-wrap: anywhere;
+  /* 2026-12-13 (founder): one full-bleed band. The section spans the whole
+     browser width; only the heading keeps the page column. Logos sit straight
+     on one white panel with a hairline above and below: no tile, border,
+     shadow or rounded box. White, not cream, because several shop logos are
+     opaque PNGs with a white background. Every logo has the same height and
+     the same gap; js/featured-shops.js sizes each from its own proportions. */
+  #featuredShops { max-width: none; padding-left: 0; padding-right: 0; }
+  #featuredShops .section-header { max-width: 1240px; margin-left: auto; margin-right: auto; padding: 0 2rem; box-sizing: border-box; }
+  .shops-rail { --shop-logo-h: 64px; --shop-gap: 64px; position: relative; display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    gap: 24px var(--shop-gap); padding: 22px 2rem; background: var(--white); border-top: 1px solid var(--gray-200); border-bottom: 1px solid var(--gray-200); overflow: hidden; }
+  .shop-tile { flex: none; display: flex; align-items: center; justify-content: center; height: var(--shop-logo-h);
+    color: var(--gray-900); text-decoration: none; }
+  .shop-tile:focus-visible { outline: 2px solid var(--gold-400); outline-offset: 4px; }
+  .shop-tile img { height: var(--shop-logo-h); width: auto; max-width: none; display: block; }
+  .shop-tile-name { max-width: 180px; font-size: var(--text-body-sm); font-weight: 600; line-height: 1.3; text-align: center; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   @media (max-width: 720px) {
     /* On the phone web home, main is a flex column and .section's auto side
        margins would let this row grow to its content's width. */
     #featuredShops { width: 100%; }
-    .shops-rail { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
-      scrollbar-width: none; margin: 0 -1rem; padding: 2px 1rem var(--space-1); }
-    .shops-rail::-webkit-scrollbar { display: none; }
-    .shop-tile { width: 132px; height: 92px; padding: var(--space-3); }
+    #featuredShops .section-header { padding: 0 1rem; }
+    .shops-rail { --shop-logo-h: 44px; --shop-gap: 40px; padding: 16px 1rem; }
+    /* Without the loop (reduced motion) the row scrolls sideways inside the band, never the page. */
+    .shops-rail:not(.is-marquee) { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      overscroll-behavior-x: contain; scrollbar-width: none; }
+    .shops-rail:not(.is-marquee)::-webkit-scrollbar { display: none; }
   }
-  /* 2.6.7 (founder 2026-12-07): the row loops as a slow logo strip
-     (js/featured-shops.js builds two identical groups; the track moves left
-     by one group). Same tiles, sizes and gap as the static row. Paused on
-     hover and while a finger is down. prefers-reduced-motion never gets the
-     strip (the script keeps the static row). */
-  .shops-rail.is-marquee { display: block; flex-wrap: nowrap; overflow: hidden; padding-top: 6px; padding-bottom: 14px; margin-top: -6px; margin-bottom: -14px; }
+  /* The row loops as a slow logo strip (js/featured-shops.js builds two
+     identical groups; the track moves left by one group). Paused on hover and
+     while a finger is down. prefers-reduced-motion never gets the strip (the
+     script keeps the static row). */
+  .shops-rail.is-marquee { display: block; padding-left: 0; padding-right: 0; }
   .shops-track { display: flex; width: max-content; animation: shops-loop var(--shops-dur, 30s) linear infinite; will-change: transform; }
-  .shops-group { display: flex; gap: var(--space-3); padding-right: var(--space-3); flex: none; }
+  .shops-group { display: flex; align-items: center; gap: var(--shop-gap); padding-right: var(--shop-gap); flex: none; }
+  /* Soft fade at both edges so logos slide in and out instead of being cut off. */
+  .shops-rail.is-marquee::before, .shops-rail.is-marquee::after { content: ""; position: absolute; top: 0; bottom: 0; width: clamp(32px, 8vw, 140px); z-index: 1; pointer-events: none; }
+  .shops-rail.is-marquee::before { left: 0; background: linear-gradient(to right, var(--white), rgba(255, 255, 255, 0)); }
+  .shops-rail.is-marquee::after { right: 0; background: linear-gradient(to left, var(--white), rgba(255, 255, 255, 0)); }
   .shops-rail.is-marquee:hover .shops-track,
   .shops-rail.is-marquee:focus-within .shops-track,
   .shops-rail.is-paused .shops-track { animation-play-state: paused; }
