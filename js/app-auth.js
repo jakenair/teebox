@@ -235,7 +235,7 @@
       const { getDoc, doc } =
         await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
       const snap = await getDoc(doc(db, 'listings', listingId));
-      if (!snap.exists()) return;
+      if (!snap.exists() || snap.data().unavailable === true) return;
       const d = snap.data() || {};
       // Title: prefer brand + title for SEO clarity; cap at 90 chars.
       const titleParts = [];
@@ -4277,7 +4277,12 @@
       try {
         const snap = await getDoc(doc(db, 'listings', listingId));
         if (snap.exists()) p = { id: snap.id, ...snap.data() };
-      } catch (e) { console.warn('openEditListing fetch failed', e); }
+        // 2026-12-15: hidden, removed and flagged listings are private to their seller.
+        if (p && p.unavailable === true) {
+          const own = p.sellerId === window.CURRENT_USER.uid ? await getDoc(doc(db, 'listingsPrivate', listingId)) : null;
+          p = own && own.exists() ? { id: own.id, ...own.data() } : null;
+        }
+      } catch (e) { console.warn('openEditListing fetch failed', e); p = null; }
     }
     if (!p) { showToast('Could not load that listing.'); return; }
     // Ownership guard (UI-side; the callable enforces it server-side).
