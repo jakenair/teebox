@@ -1,0 +1,42 @@
+name: publish site
+
+# Publishes ONLY public-web/ (scripts/build-public.mjs, an allowlist) to
+# teeboxmarket.com. Needs Settings > Pages > Source = "GitHub Actions".
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never cancel a publish halfway; a newer push waits its turn.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Checks
+        run: node scripts/check-revision-sync.mjs && node scripts/check-css-parses.mjs
+      - name: Build the public copy
+        run: node scripts/build-public.mjs
+      - uses: actions/configure-pages@v5
+      # v3 keeps .well-known (Apple sign-in and app links). Later versions drop
+      # dot folders unless told otherwise, so don't bump this without checking.
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public-web
+      - id: deploy
+        uses: actions/deploy-pages@v4

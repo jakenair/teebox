@@ -1253,12 +1253,12 @@ service cloud.firestore {
 
     // ─────────────────────────────────────────────
     // REFERRALS — one doc per referral code. Doc id IS the code.
-    // Public read so anyone can validate a code at signup. Creates
-    // and updates are server-only (Cloud Function mints codes and
-    // appends to `usedBy`).
+    // Owner-only read (2026-12-15): `usedBy` lists other members' ids, and
+    // codes are validated on the server. Creates and updates are server-only
+    // (Cloud Function mints codes and appends to `usedBy`).
     // ─────────────────────────────────────────────
     match /referrals/{referralCode} {
-      allow read: if true;
+      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
       allow create, update, delete: if false;
     }
 

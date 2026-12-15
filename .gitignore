@@ -139,3 +139,6 @@ functions/test/e2e/*-debug.log
 .teebox/
 partner-keys/
 *partner-key*.txt
+
+# Public site build (scripts/build-public.mjs)
+public-web/
