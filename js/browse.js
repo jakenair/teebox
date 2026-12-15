@@ -54,7 +54,7 @@
   };
   const CONDITIONS = [['New with Tags', 'New'], ['Like New', 'Like New'], ['Very Good', 'Very Good'], ['Good', 'Good'], ['Fair', 'Fair']];
   const HANDS = [['RH', 'Right-handed'], ['LH', 'Left-handed']];
-  const FLEXES = [['L', 'Ladies'], ['A', 'Senior'], ['R', 'Regular'], ['S', 'Stiff'], ['X', 'X-Stiff']];
+  const FLEXES = [['L', 'Ladies'], ['A', 'Senior'], ['R', 'Regular'], ['S', 'Stiff'], ['X', 'X-Stiff'], ['Wedge', 'Wedge']];
   const SHAFTS = [['Steel', 'Steel'], ['Graphite', 'Graphite']];
   const KIND_SET = { cond: 'conditions', hand: 'hands', flex: 'flexes', shaft: 'shafts' };
   const KIND_OPTS = { cond: CONDITIONS, hand: HANDS, flex: FLEXES, shaft: SHAFTS };
@@ -191,7 +191,9 @@
 
   function pillsHtml(kind) {
     const set = bf[KIND_SET[kind]];
-    return KIND_OPTS[kind].map(([v, label]) =>
+    // "Wedge" flex only exists on wedges (and shows if it's already chosen).
+    const opts = KIND_OPTS[kind].filter(([v]) => !(kind === 'flex' && v === 'Wedge' && bf.cat !== 'wedge' && !set.has(v)));
+    return opts.map(([v, label]) =>
       `<button type="button" class="condition-pill${set.has(v) ? ' active' : ''}" data-action="browse-toggle" data-kind="${kind}" data-val="${esc(v)}" aria-pressed="${set.has(v)}">${esc(label)}</button>`).join('');
   }
 

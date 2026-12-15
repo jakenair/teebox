@@ -2769,6 +2769,8 @@
     { k: 'flex', label: 'Flex', type: 'select', options: FLEXES, req: 1 },
     { k: 'dexterity', label: 'Dexterity', type: 'select', options: DEX, req: 1 },
   ];
+  // Wedges are often sold as "Wedge Flex" (Jake 2026-12-14); no other club is.
+  const FLEXDEX_WEDGE = [{ ...FLEXDEX[0], options: FLEXES.concat('Wedge') }, FLEXDEX[1]];
   // 2026-11-21: which shipping box a club listing uses. Required; the server
   // (functions/lib/shippingParcels.js CLUB_BOXES) quotes the buyer and buys the
   // label for this exact size, so the two tables must match.
@@ -2784,8 +2786,8 @@
     'hybrid':      { label: 'Hybrid', browse: 'clubs', fields: [ { k: 'model', label: 'Model', type: 'text', req: 1 }, { k: 'loft', label: 'Loft', type: 'select', options: rng(16, 28, 0.5, '°').concat('Other'), req: 1 }, ...SH, ...FLEXDEX, { k: 'headcover', label: 'Headcover included', type: 'select', options: YN }, SHIP_BOX ] },
     'iron-set':    { label: 'Iron set', browse: 'clubs', fields: [ { k: 'model', label: 'Model', type: 'text', req: 1 }, { k: 'setFrom', label: 'Set from', type: 'select', options: ['2', '3', '4', '5', '6', '7'], req: 1 }, { k: 'setTo', label: 'Set to', type: 'select', options: ['9', 'PW', 'AW', 'GW', 'SW', 'LW'], req: 1 }, ...SH, { k: 'shaftType', label: 'Shaft type', type: 'select', options: ['Steel', 'Graphite'] }, ...FLEXDEX, { k: 'lieLength', label: 'Lie/length', type: 'select', options: ['Standard', 'Adjusted (see description)'] }, { k: 'grip', label: 'Grip', type: 'text' }, SHIP_BOX ] },
     'single-iron': { label: 'Single iron', browse: 'clubs', fields: [ { k: 'model', label: 'Model', type: 'text', req: 1 }, { k: 'ironNumber', label: 'Iron #', type: 'select', options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'PW'], req: 1 }, ...SH, { k: 'shaftType', label: 'Shaft type', type: 'select', options: ['Steel', 'Graphite'] }, ...FLEXDEX, SHIP_BOX ] },
-    'wedge':       { label: 'Wedge', browse: 'clubs', fields: [ { k: 'model', label: 'Model', type: 'text', req: 1 }, { k: 'loft', label: 'Loft', type: 'select', options: rng(40, 64, 1, '°').concat('Other'), req: 1 }, { k: 'bounce', label: 'Bounce', type: 'select', options: rng(4, 14, 1, '°').concat('Other') }, { k: 'grind', label: 'Grind', type: 'text' }, ...SH, ...FLEXDEX, SHIP_BOX ] },
-    'putter':      { label: 'Putter', browse: 'clubs', fields: [ { k: 'model', label: 'Model', type: 'text', req: 1 }, { k: 'length', label: 'Length', type: 'select', options: rng(28, 38, 0.5, '"'), req: 1 }, { k: 'headStyle', label: 'Head style', type: 'select', options: ['Blade', 'Mid-mallet', 'Mallet'], req: 1 }, { k: 'grip', label: 'Grip', type: 'text' }, { k: 'dexterity', label: 'Dexterity', type: 'select', options: DEX, req: 1 }, { k: 'headcover', label: 'Headcover included', type: 'select', options: YN }, SHIP_BOX ] },
+    'wedge':       { label: 'Wedge', browse: 'clubs', fields: [ { k: 'model', label: 'Model', type: 'text', req: 1 }, { k: 'loft', label: 'Loft', type: 'select', options: rng(40, 64, 1, '°').concat('Other'), req: 1 }, { k: 'bounce', label: 'Bounce', type: 'select', options: rng(4, 14, 1, '°').concat('Other') }, { k: 'grind', label: 'Grind', type: 'text' }, ...SH, ...FLEXDEX_WEDGE, SHIP_BOX ] },
+    'putter':      { label: 'Putter', browse: 'clubs', fields: [ { k: 'model', label: 'Model', type: 'text', req: 1 }, { k: 'length', label: 'Length', type: 'select', options: rng(26, 38, 0.5, '"').concat('49"'), req: 1 }, { k: 'headStyle', label: 'Head style', type: 'select', options: ['Blade', 'Mid-mallet', 'Mallet'], req: 1 }, { k: 'grip', label: 'Grip', type: 'text' }, { k: 'dexterity', label: 'Dexterity', type: 'select', options: DEX, req: 1 }, { k: 'headcover', label: 'Headcover included', type: 'select', options: YN }, SHIP_BOX ] },
     // r417 (founder, 2026-11-16): shafts as their own category — sellers had
     // stacks of them and nowhere to list. Brand rides #sellBrand, condition
     // rides #sellCondition, like every other category.
