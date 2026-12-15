@@ -82,9 +82,14 @@ function nameFallback(tile, name) {
   tile.replaceChildren(span);
 }
 
+// Shops whose logo stands alone: no name under it on hover or focus (founder
+// 2026-12-15, It's a Gimmie 609). The link and image keep the name for screen
+// readers. Kept here because the shop records accept a fixed set of fields.
+const NO_CAPTION = new Set(['tvMKM6jWeif52EUPpLdoWKR1YT22']);
+
 function tileFor(shop) {
   const a = document.createElement('a');
-  a.className = 'shop-tile';
+  a.className = NO_CAPTION.has(shop.sellerId) ? 'shop-tile no-caption' : 'shop-tile';
   a.href = '/?seller=' + encodeURIComponent(shop.sellerId);
   a.setAttribute('role', 'listitem');
   a.setAttribute('aria-label', shop.displayName);
