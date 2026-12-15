@@ -4172,8 +4172,8 @@ window.tbEvent = function (name, surface) {
     body:not(.is-native) .tb-footer-extra,
     body:not(.is-native) .tb-footer-legal { max-width: var(--page-max); }
     body:not(.is-native) .home-split > .section { max-width: none; }
-    /* The hero's two halves stop growing: the tiles keep a readable width and sit against the right edge. */
-    body:not(.is-native) .hero-inner { grid-template-columns: minmax(0, 1fr) min(calc(50% - 2rem), 760px); }
+    /* The hero stays a tight, centred block (Jake 2026-12-14) instead of stretching with the column. */
+    body:not(.is-native) .hero-inner { max-width: min(var(--page-max), 1400px); }
     body:not(.is-native) .home-split .product-grid { grid-template-columns: repeat(auto-fill, minmax(204px, 1fr)); }
   }
   @media (max-width: 600px) {
