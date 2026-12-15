@@ -52,11 +52,11 @@ for (const [who, db] of [["signed out", anon], ["the connection's own seller", o
   });
 }
 
-test("config/shopifySync: admins only; other config docs keep their old rule", async () => {
+test("config/shopifySync: admins only; so are the other private config docs (2026-12-15)", async () => {
   await assertFails(getDoc(doc(anon(), "config/shopifySync")));
   await assertFails(getDoc(doc(owner(), "config/shopifySync")));
   await assertSucceeds(getDoc(doc(admin(), "config/shopifySync")));
   await assertFails(setDoc(doc(owner(), "config/shopifySync"), {paused: false, testUids: ["s1", "me"]}));
-  await assertSucceeds(getDoc(doc(owner(), "config/other")));
+  await assertFails(getDoc(doc(owner(), "config/other")));
   await assertFails(getDoc(doc(anon(), "config/other")));
 });
