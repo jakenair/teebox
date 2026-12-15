@@ -1976,7 +1976,7 @@ window.tbEvent = function (name, surface) {
   .auth-marketing-consent .auth-marketing-label strong { color: var(--gray-900); font-weight: 600; }
   /* One-time re-opt-in banner for the migrated cohort (users w/ no
      marketingConsent record). Non-modal, dismissible, top-of-page. */
-  .marketing-reopt-banner { display: none; position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 50%; transform: translateX(-50%); width: calc(100% - 24px); max-width: 540px; background: var(--white); border: 1px solid var(--gray-200); border-left: 4px solid var(--green-600); border-radius: var(--radius-md); box-shadow: 0 8px 24px rgba(0,0,0,0.12); padding: 14px 16px; z-index: 1200; font-family: var(--font-body); }
+  .marketing-reopt-banner { display: none; position: fixed; top: calc(env(safe-area-inset-top, 0px) + var(--nav-h) + var(--cat-bar-h) + 12px); left: 50%; transform: translateX(-50%); width: calc(100% - 24px); max-width: 540px; background: var(--white); border: 1px solid var(--gray-200); border-left: 4px solid var(--green-600); border-radius: var(--radius-md); box-shadow: 0 8px 24px rgba(0,0,0,0.12); padding: 14px 16px; z-index: 1200; font-family: var(--font-body); }
   .marketing-reopt-banner.show { display: block; }
   /* Never over the ship-from form: it covered the title on phones. */
   body:has(#shippingSettingsBackdrop.open) .marketing-reopt-banner { visibility: hidden; }
@@ -1997,9 +1997,24 @@ window.tbEvent = function (name, surface) {
   .marketing-reopt-banner .mrb-close:hover { color: var(--gray-700); }
   /* Email-verification soft prompt (Phase 2) — dismissible top banner.
      Gold left-accent to distinguish from the green marketing banner. */
-  .verify-email-banner { display: none; position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: calc(100% - 24px); max-width: 540px; background: var(--white); border: 1px solid var(--gray-200); border-left: 4px solid var(--gold-500); border-radius: var(--radius-md); box-shadow: 0 8px 24px rgba(0,0,0,0.12); padding: 14px 16px; z-index: 1200; font-family: var(--font-body); }
+  .verify-email-banner { display: none; position: fixed; top: calc(env(safe-area-inset-top, 0px) + var(--nav-h) + var(--cat-bar-h) + 12px); left: 50%; transform: translateX(-50%); width: calc(100% - 24px); max-width: 540px; background: var(--white); border: 1px solid var(--gray-200); border-left: 4px solid var(--gold-500); border-radius: var(--radius-md); box-shadow: 0 8px 24px rgba(0,0,0,0.12); padding: 14px 16px; z-index: 1200; font-family: var(--font-body); }
   .verify-email-banner.show { display: block; }
   body:has(#checkoutBackdrop.open) .verify-email-banner { display: none; } /* r437: never over checkout */
+  /* r479: both top pop-ups always sit below the search bar. The header one by
+     default, the Browse page's own one while Browse is open, and out of the way
+     while searching. Keep after both base rules. */
+  body:has(#browsePage.open) :is(.marketing-reopt-banner, .verify-email-banner) { top: calc(env(safe-area-inset-top, 0px) + var(--nav-h) + 132px); }
+  @media (max-width: 900px) {
+    .marketing-reopt-banner, .verify-email-banner { top: calc(var(--top-bar-h, calc(env(safe-area-inset-top, 0px) + 64px)) + var(--cat-bar-h) + 10px); }
+    body:has(#browsePage.open) :is(.marketing-reopt-banner, .verify-email-banner) { top: calc(var(--top-bar-h, calc(env(safe-area-inset-top, 0px) + 65px)) + 114px); }
+  }
+  /* Phone held sideways: wider and shorter, so it also clears the tab bar. */
+  @media (max-height: 430px) and (min-width: 560px) {
+    .marketing-reopt-banner, .verify-email-banner { max-width: 760px; padding: 8px 14px; }
+    body :is(.marketing-reopt-banner, .verify-email-banner) :is(.mrb-body, .veb-body) { margin-bottom: 6px; }
+    body :is(.marketing-reopt-banner, .verify-email-banner) :is(.mrb-btn, .veb-btn) { padding: 6px 12px; }
+  }
+  body:has(#searchOverlay.open) :is(.marketing-reopt-banner, .verify-email-banner) { visibility: hidden; }
   .verify-email-banner .veb-title { font-size: 15px; font-weight: 700; color: var(--gray-900); margin-bottom: 4px; }
   .verify-email-banner .veb-body { font-size: 13px; line-height: 1.45; color: var(--gray-600); margin-bottom: 10px; }
   .verify-email-banner .veb-body strong { color: var(--gray-900); }
@@ -6741,7 +6756,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r478</span></div>
+        <span class="auth-build" aria-hidden="true">r479</span></div>
     </div>
   </div>
 </div>
@@ -8683,8 +8698,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r478"></script>
-      <script async src="/js/feed-rank.js?v=r478"></script>
+      <script async src="/js/feed-rank-config.js?v=r479"></script>
+      <script async src="/js/feed-rank.js?v=r479"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -11057,21 +11072,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r478"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r478"></script>
-<script defer src="/js/checkout-guest.js?v=r478"></script>
-<script defer src="/js/grid-window.js?v=r478"></script>
-<script defer src="/js/search.js?v=r478"></script>
-<script defer src="/js/browse.js?v=r478"></script>
-<script defer src="/js/pull-refresh.js?v=r478"></script>
+<script defer src="/js/ship-info.js?v=r479"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r479"></script>
+<script defer src="/js/checkout-guest.js?v=r479"></script>
+<script defer src="/js/grid-window.js?v=r479"></script>
+<script defer src="/js/search.js?v=r479"></script>
+<script defer src="/js/browse.js?v=r479"></script>
+<script defer src="/js/pull-refresh.js?v=r479"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r478" data-bingo="/js/bingo.js?v=r478" data-s9="/js/sunday-nine.js?v=r478"></script>
-<script defer src="/js/refund-relist.js?v=r478"></script>
-<script defer src="/js/shop-remove.js?v=r478"></script>
-<script type="module" src="/js/app-auth.js?v=r478"></script>
-<script type="module" src="/js/featured-shops.js?v=r478"></script>
+<script defer src="/js/deeplinks.js?v=r479" data-bingo="/js/bingo.js?v=r479" data-s9="/js/sunday-nine.js?v=r479"></script>
+<script defer src="/js/refund-relist.js?v=r479"></script>
+<script defer src="/js/shop-remove.js?v=r479"></script>
+<script type="module" src="/js/app-auth.js?v=r479"></script>
+<script type="module" src="/js/featured-shops.js?v=r479"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
