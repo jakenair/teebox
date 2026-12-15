@@ -57,17 +57,17 @@
     "region": "us-central1"
   },
   "baygolfEbaySync": {
-    "sha": "0320b346b6ac6bf3c0f2a59d06cec881d7ca310e",
+    "sha": "bc6571b03fe1fb6ccc5cb443b0e273b04c27a796",
     "at": "2026-12-15",
     "region": "us-central1"
   },
   "baygolfGuardHourly": {
-    "sha": "0320b346b6ac6bf3c0f2a59d06cec881d7ca310e",
+    "sha": "bc6571b03fe1fb6ccc5cb443b0e273b04c27a796",
     "at": "2026-12-15",
     "region": "us-central1"
   },
   "baygolfGuardOnCreate": {
-    "sha": "0320b346b6ac6bf3c0f2a59d06cec881d7ca310e",
+    "sha": "bc6571b03fe1fb6ccc5cb443b0e273b04c27a796",
     "at": "2026-12-15",
     "region": "us-central1"
   },
@@ -142,7 +142,7 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "0320b346b6ac6bf3c0f2a59d06cec881d7ca310e",
+    "sha": "bc6571b03fe1fb6ccc5cb443b0e273b04c27a796",
     "at": "2026-12-15",
     "region": "us-central1"
   },
@@ -488,7 +488,7 @@
     "region": "us-central1"
   },
   "onOrderCreatedEmail": {
-    "sha": "0320b346b6ac6bf3c0f2a59d06cec881d7ca310e",
+    "sha": "bc6571b03fe1fb6ccc5cb443b0e273b04c27a796",
     "at": "2026-12-15",
     "region": "us-central1"
   },
@@ -645,7 +645,7 @@
     "region": "us-central1"
   },
   "pushOnOrderCreated": {
-    "sha": "0320b346b6ac6bf3c0f2a59d06cec881d7ca310e",
+    "sha": "bc6571b03fe1fb6ccc5cb443b0e273b04c27a796",
     "at": "2026-12-15",
     "region": "us-central1"
   },
