@@ -96,3 +96,34 @@ test("endpoint: a failed reload serves the last copy; with none it answers 500, 
   await _search.entries(1, async () => entries([L({})]));
   assert.equal((await _search.entries(1 + _search.CACHE_MS * 2, fail)).length, 1);
 });
+
+// ── shop names (2026-12-15) ──
+const shop = (id, ...names) => S.toShop(id, names, "");
+const SHOPS = [shop("gim", "It's a Gimmie 609"), shop("bay", "Bay Golf Exchange"), shop("loft", "Loft & Lie Speed Shop"),
+  shop("poe", "Poe Golf", "David Brown"), shop("lou", "LousGolfLounge"), shop("top", "Topping Deals")];
+const STOCK = [L({id: "g1", title: "Vokey Wedge", sellerId: "gim"}), L({id: "g2", title: "Ping Iron", sellerId: "gim", brand: "Ping"}),
+  L({id: "b1", title: "Cobra Driver", sellerId: "bay", cat: "apparel"}), L({id: "b2", title: "Naples Bay Wedge", sellerId: "x"}),
+  L({id: "t1", title: "Odyssey Putter", sellerId: "top"}), L({id: "p1", title: "Brown belt", sellerId: "poe", desc: "golf"})];
+const names = (q) => S.searchShops(SHOPS, q).map((s) => s.name);
+const ids = (q) => S.search(entries(STOCK), {q}, SHOPS).map((c) => c.id);
+test("any part of a shop's name finds it, in any case, with or without punctuation", () => {
+  for (const q of ["gimmie", "GIMMIE", "gim", "it's a gimmie", "It’s a Gimmie 609", "its a gimmie", "609", "gimmie 609", "609 gimmie", "immie", "itsagimmie"]) assert.deepEqual(names(q), ["It's a Gimmie 609"], q);
+  assert.deepEqual(names("loft and lie"), ["Loft & Lie Speed Shop"]); assert.deepEqual(names("exchange"), ["Bay Golf Exchange"]);
+  assert.deepEqual(names("poe"), ["Poe Golf"]); assert.deepEqual(names("lounge"), ["LousGolfLounge"]); assert.deepEqual(names("zzz"), []); assert.deepEqual(names("!"), []);
+});
+test("a shop's name brings its listings", () => {
+  for (const q of ["gimmie", "it's a gimmie", "609", "immie"]) assert.deepEqual(ids(q).sort(), ["g1", "g2"], q);
+  assert.deepEqual(ids("poe golf"), ["p1"]);
+});
+test("gear that matches by itself comes before the shop's other listings", () => {
+  assert.deepEqual(ids("bay"), ["b2", "b1"]);
+});
+test("shared words and mid-word hits never add a shop's listings to gear results", () => {
+  assert.deepEqual(ids("ping"), ["g2"]); assert.ok(!ids("golf").includes("b1")); assert.ok(!ids("gol").includes("b1")); assert.ok(!ids("shop").includes("t1")); assert.deepEqual(ids("it"), []);
+});
+test("shop and item words together", () => {
+  assert.deepEqual(ids("gimmie wedge"), ["g1"]); assert.deepEqual(ids("gimmie putter"), []);
+});
+test("without shop names the search works as before", () => {
+  assert.deepEqual(S.search(entries(STOCK), {q: "gimmie"}).length, 0); assert.deepEqual(S.search(entries(STOCK), {q: "vokey"}).map((c) => c.id), ["g1"]);
+});

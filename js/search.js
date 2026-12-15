@@ -46,6 +46,7 @@
       .then((r) => { if (!r.ok) throw new Error('search ' + r.status); return r.json(); })
       .then((d) => {
         if (!d || !Array.isArray(d.items)) throw new Error('search: bad answer');
+        entry.shops = Array.isArray(d.shops) ? d.shops : [];
         return (entry.items = d.items.map(toListing));
       })
       .catch((e) => { if (cache.get(key) === entry) cache.delete(key); throw e; })
@@ -97,8 +98,60 @@
     return true;
   }
 
+  // Shops whose name contains the search, from the answer already fetched.
+  function fetchShops(q) {
+    const opts = { q };
+    return fetchListings(opts).then(() => (cache.get(keyOf(opts)) || {}).shops || []);
+  }
+
+  // The search box's shop and member rows (2026-12-15). Replaces the app
+  // script's version, which could only match a name from its first letter:
+  // "gimmie" never found "It's a Gimmie 609". Shops with something for sale
+  // come from the server and match on any part of the name, above the gear
+  // when the search names the shop; everyone else still matches from the
+  // start of the name, below the gear.
+  const startsWithQuery = window.appendMemberResults;
+  function shopRow(s) {
+    const av = window.safeImgUrl(s.avatar); const n = Number(s.listings) || 0;
+    return `<div class="search-result-item search-member" data-action="open-profile" data-uid="${window.safeAttr(window.safeId(s.id))}" tabindex="0" role="option">` +
+      `<div class="search-res-img search-member-avatar">${av ? `<img src="${window.safeAttr(av)}" alt="" loading="lazy" decoding="async" />` : `<span class="search-member-initial">${window.safeText(String(s.name).charAt(0).toUpperCase())}</span>`}</div>` +
+      `<div><div class="search-res-name">${window.safeText(s.name)}</div><div class="search-res-cat">${n.toLocaleString()} listing${n === 1 ? '' : 's'}</div></div></div>`;
+  }
+  if (typeof startsWithQuery === 'function') {
+    let seq = 0;
+    window.appendMemberResults = async function (results, query) {
+      const q = String(query || '').trim(); const mine = ++seq;
+      if (q.length < 2) return;
+      let shops = [];
+      try { shops = await fetchShops(q); } catch (_e) { /* members below still work */ }
+      const live = () => mine === seq && results.isConnected && (document.getElementById('searchInput') || {}).value.trim() === q;
+      if (!live()) return;
+      const blocked = (window.CURRENT_USER && window.MY_BLOCKED_UIDS) || null;
+      if (blocked && blocked.size) shops = shops.filter((s) => !blocked.has(s.id));
+      // Shops first, at once: the member lookup is slower and must not hold them up.
+      results.querySelectorAll('.search-shops').forEach((el) => el.remove());
+      const block = (list, top) => {
+        if (!list.length) return;
+        const w = document.createElement('div'); w.className = 'search-shops';
+        w.innerHTML = `<div class="search-members-title"${top ? ' style="border-top:0;margin-top:0"' : ''}>Shops</div>` + list.map(shopRow).join('');
+        if (top) results.prepend(w); else results.append(w);
+      };
+      const named = shops.filter((s) => s.named);
+      block(named, true);
+      block(shops.filter((s) => !s.named), !named.length && !!results.querySelector('.search-no-matches'));
+      if (shops.length) results.style.display = '';
+      await startsWithQuery(results, q);
+      if (!live() || !shops.length) return;
+      // A shop already shown above is not repeated as a member.
+      const ids = new Set(shops.map((s) => String(s.id)));
+      results.querySelectorAll('.search-members .search-member').forEach((el) => { if (ids.has(el.dataset.uid)) el.remove(); });
+      results.querySelectorAll('.search-members').forEach((el) => { if (!el.querySelector('.search-member')) el.remove(); });
+    };
+  }
+
   window.TBSearch = {
     fetch: fetchListings,
+    shops: fetchShops,
     feedPool,
     open: openResults,
   };

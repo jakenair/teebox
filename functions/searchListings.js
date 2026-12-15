@@ -2,7 +2,7 @@
  * functions/searchListings.js — search over every live listing (2026-12-14).
  *
  *   GET /searchListings?q=scotty&cat=putter&brand=Ping   (all optional)
- *   -> {total, items: [card, …]}   newest first
+ *   -> {total, items: [card, …], shops: [{id, name, avatar, listings}]}   newest first; shops only with q
  *
  * Public and read-only: it returns only what a listing card already shows.
  * Each instance keeps the live catalog in memory for CACHE_MS, so typing a
@@ -18,21 +18,47 @@ const S = require("./lib/listingSearch");
 const {isTestListingDoc} = require("./lib/testAccounts");
 
 const CACHE_MS = 60 * 1000;
-let cache = {at: 0, entries: null};
+const MAX_SHOPS = 4;
+let cache = {at: 0, entries: null, shops: []};
 let loading = null;
 
 async function loadEntries() {
   const snap = await admin.firestore().collection("listings")
       .where("status", "in", ["active", "pending"]).select(...S.FIELDS).get();
-  return snap.docs.map((d) => S.toEntry(d.id, d.data(), isTestListingDoc)).filter(Boolean);
+  const list = snap.docs.map((d) => S.toEntry(d.id, d.data(), isTestListingDoc)).filter(Boolean);
+  return {list, shops: await loadShops([...new Set(list.map((e) => e.card.sellerId).filter(Boolean))])};
+}
+
+/** Public names of everyone with something for sale. Null (keep the last copy) if they can't be read. */
+async function loadShops(uids) {
+  if (!uids.length) return [];
+  try {
+    const db = admin.firestore();
+    const [profiles, featured] = await Promise.all([
+      db.getAll(...uids.map((u) => db.collection("profiles").doc(u)), {fieldMask: ["displayName", "avatarUrl", "avatarVariants"]}),
+      db.collection("featuredShops").where("active", "==", true).get(),
+    ]);
+    const band = new Map(featured.docs.map((d) => [d.id, d.get("displayName")]));
+    return profiles.map((p) => {
+      const d = (p.exists && p.data()) || {};
+      const sizes = Object.values(d.avatarVariants || {}).pop() || {};
+      const stamp = Object.keys(d.avatarVariants || {}).pop();
+      const fresh = stamp && String(d.avatarUrl || "").includes(stamp);
+      return S.toShop(p.id, [band.get(p.id), d.displayName], (fresh && sizes.w96) || d.avatarUrl);
+    }).filter(Boolean);
+  } catch (e) {
+    logger.warn("searchListings: shop names not loaded", {error: String(e && e.message || e)});
+    return null;
+  }
 }
 
 /** Live catalog, at most CACHE_MS old; one rebuild at a time; old copy on error. */
 async function entries(now = Date.now(), load = loadEntries) {
   if (cache.entries && now - cache.at < CACHE_MS) return cache.entries;
   if (!loading) {
-    loading = load().then((list) => {
-      cache = {at: now, entries: list};
+    loading = load().then((got) => {
+      const list = Array.isArray(got) ? got : got.list;
+      cache = {at: now, entries: list, shops: (!Array.isArray(got) && got.shops) || cache.shops};
       logger.info("searchListings: catalog loaded", {listings: list.length});
       return list;
     }).finally(() => {
@@ -57,9 +83,15 @@ async function handle(req, res, load) {
     return;
   }
   try {
-    const items = S.search(await entries(Date.now(), load), {
-      q: param(req.query.q, S.MAX_QUERY), cat: param(req.query.cat, 40), brand: param(req.query.brand, 80)});
-    const body = Buffer.from(JSON.stringify({total: items.length, items}));
+    const q = param(req.query.q, S.MAX_QUERY);
+    const all = await entries(Date.now(), load);
+    const items = S.search(all, {q, cat: param(req.query.cat, 40), brand: param(req.query.brand, 80)}, cache.shops);
+    const out = {total: items.length, items};
+    if (q) {
+      out.shops = S.searchShops(cache.shops, q).slice(0, MAX_SHOPS).map((s) => ({id: s.id, name: s.name, avatar: s.avatar, named: s.fit === 2,
+        listings: all.reduce((k, e) => k + (e.card.sellerId === s.id ? 1 : 0), 0)}));
+    }
+    const body = Buffer.from(JSON.stringify(out));
     res.set("Content-Type", "application/json; charset=utf-8");
     res.set("Cache-Control", "public, max-age=30");
     res.set("Vary", "Accept-Encoding");
@@ -81,5 +113,5 @@ exports.searchListings = onRequest(
       maxInstances: 5, cors: false},
     (req, res) => handle(req, res));
 exports._search = {handle, entries, CACHE_MS, reset: () => {
-  cache = {at: 0, entries: null};
+  cache = {at: 0, entries: null, shops: []};
 }};
