@@ -691,7 +691,7 @@ exports.createPaymentIntent = onRequest(
           sellerId: listing.sellerId,
           title: listing.title || "Listing",
           cat: listing.cat || "",
-          // 2026-12-09: {itemId, url} for Bay Golf eBay imports, null for every other listing.
+          // 2026-12-09: {itemId, url} for eBay imports (shops in lib/ebaySource), null for every other listing.
           ebay: require("./lib/ebaySource").ebaySource(listing),
           storeSynced: listing.source === "shopify", // 2026-12-11: stock lives in the seller's own store
           // 2026-11-21: what the box classifier reads (clubs ship in one of
@@ -777,7 +777,7 @@ exports.createPaymentIntent = onRequest(
         }
       }
 
-      // ── 2026-12-09 Bay Golf: still for sale on eBay? ──
+      // ── 2026-12-09 imported shops (lib/ebaySource): still for sale on eBay? ──
       // Runs ONLY for listings with an eBay source item number (lib/ebaySource returns null for every other
       // seller and listing, so this block is skipped for them). Before any PaymentIntent exists:
       //   gone on eBay (sold / ended / 404) -> listing removed ("seller_sold_elsewhere"), sale refused (409)
@@ -816,7 +816,7 @@ exports.createPaymentIntent = onRequest(
               {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why});
           try {
             await Promise.race([
-              opsAlert("warn", "Bay Golf eBay check failed at checkout (sale allowed)",
+              opsAlert("warn", `${require("./lib/ebaySource").ebaySeller(reservation.sellerId).name}: eBay check failed at checkout (sale allowed)`,
                   {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why}),
               new Promise((r) => setTimeout(r, 800)),
             ]);
@@ -9009,5 +9009,5 @@ async function writePassportPhotoVariants(bucket, objName, roundRef, baseSharp) 
 const baygolfGuard = require("./baygolfGuard");
 exports.baygolfGuardOnCreate = baygolfGuard.baygolfGuardOnCreate;
 exports.baygolfGuardHourly = baygolfGuard.baygolfGuardHourly;
-// 2026-12-09: Bay Golf eBay sync (hot every 3 h, rest daily; removes listings sold/ended on eBay).
+// 2026-12-09: eBay sync for the shops in lib/ebaySource (hot every 3 h, rest every 12 h; removes listings sold/ended on eBay).
 exports.baygolfEbaySync = require("./baygolfEbaySync").baygolfEbaySync;

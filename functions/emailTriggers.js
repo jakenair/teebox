@@ -410,7 +410,7 @@ exports.onOrderCreatedEmail = onDocumentCreated(
         return;
       }
       const {buyer, seller, listing} = await loadOrderParties(order);
-      // 2026-12-09: Bay Golf eBay imports get the "end it on eBay" seller email (null for everyone else).
+      // 2026-12-09: eBay imports (shops in lib/ebaySource) get the "end it on eBay" seller email (null for everyone else).
       const ebay = require("./lib/ebaySource").ebaySource(listing);
       const ctx = {order, buyer, seller, listing, ...(ebay ? {ebay} : {})};
       const buyerPending = !start.done.buyer;

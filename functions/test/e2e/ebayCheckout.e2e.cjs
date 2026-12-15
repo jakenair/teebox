@@ -46,7 +46,7 @@ stub(path.join(FN, "lib/storeStockCheck.js"), {check: async (id, o) => {
 }});
 const fns = require(path.join(FN, "index.js"));
 const admin = require("firebase-admin"); const db = admin.firestore();
-const BG = "lH4T9H5Ox2ep4mEMmMsSC40f5HS2";
+const {EBAY_SELLERS} = require(path.join(FN, "lib/ebaySource.js")); const BG = EBAY_SELLERS[0].uid; const GIM = EBAY_SELLERS[1].uid;
 let n = 0; const ok = (m) => { n++; console.log("ok", n, m); };
 const get = async (p) => { const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
 async function idToken(uid) {
@@ -69,10 +69,11 @@ const L = (sellerId, o) => ({title: "QA wedge", brand: "PowerBilt", cat: "access
 
 (async () => {
   const FROM = {name: "Shop", street1: "1 Main St", city: "Austin", state: "TX", zip: "78701", country: "US"};
-  for (const [uid, email] of [[BG, "bg@example.test"], ["otherSeller", "other@example.test"], ["buyer1", "buyer@example.test"]]) {
+  for (const [uid, email] of [[BG, "bg@example.test"], [GIM, "gim@example.test"], ["otherSeller", "other@example.test"], ["buyer1", "buyer@example.test"]]) {
     await admin.auth().createUser({uid, email, emailVerified: true, password: "x-not-used-123456"});
   }
   await db.doc("users/" + BG).set({stripeAccountId: "acct_bg", stripeChargesEnabled: true, shippingFrom: FROM});
+  await db.doc("users/" + GIM).set({stripeAccountId: "acct_g", stripeChargesEnabled: true, shippingFrom: FROM});
   await db.doc("users/otherSeller").set({stripeAccountId: "acct_o", stripeChargesEnabled: true, shippingFrom: FROM});
   await db.doc("users/buyer1").set({buyerAge18At: admin.firestore.Timestamp.now()});
   const tok = await idToken("buyer1");
@@ -109,6 +110,15 @@ const L = (sellerId, o) => ({title: "QA wedge", brand: "PowerBilt", cat: "access
   // eBay 500: fail open, alert
   EBAY.mode["318901649939"] = 500; await db.doc("listings/b5").set(L(BG, {ebaySourceItemId: "318901649939"}));
   ALERTS.length = 0; r = await buy("b5"); assert.equal(r.s, 200, JSON.stringify(r.b)); assert.equal(eb().length, 1); assert.match(eb()[0].info.why, /HTTP 500/); ok("eBay 500: sale allowed, alerted");
+  // 2026-12-14: the second imported shop gets the same check
+  const g0 = EBAY.calls.length; let pg = PIS.length;
+  await db.doc("listings/g0").set(L(GIM, {})); r = await buy("g0"); assert.equal(r.s, 200, JSON.stringify(r.b)); assert.equal(EBAY.calls.length, g0, "his own listing: no check");
+  await db.doc("listings/g1").set(L(GIM, {ebaySourceItemId: "880165359104"})); r = await buy("g1"); assert.equal(r.s, 200, JSON.stringify(r.b)); assert.deepEqual(EBAY.calls.slice(g0), ["880165359104"]);
+  EBAY.mode["880165359105"] = 404; await db.doc("listings/g2").set(L(GIM, {ebaySourceItemId: "880165359105"})); pg = PIS.length; r = await buy("g2");
+  assert.equal(r.s, 409); assert.equal(r.b.code, "sold_elsewhere"); assert.equal(PIS.length, pg, "no PaymentIntent"); assert.equal((await get("listings/g2")).removedReason, "seller_sold_elsewhere");
+  EBAY.mode["880165359106"] = 500; await db.doc("listings/g3").set(L(GIM, {ebaySourceItemId: "880165359106"})); ALERTS.length = 0; r = await buy("g3");
+  assert.equal(r.s, 200, JSON.stringify(r.b)); assert.match(eb()[0].msg, /^It's a Gimmie 609: eBay check failed/);
+  ok("Gimmie 609: own listing unchecked, import checked, gone on eBay refused + removed, eBay error allowed + alerted by name");
   // already sold on TeeBox: the normal refusal, no eBay call
   const c = EBAY.calls.length; await db.doc("listings/b6").set(L(BG, {ebaySourceItemId: "318901649940", status: "sold", quantitySold: 1}));
   r = await buy("b6"); assert.equal(r.s, 409); assert.match(r.b.error, /not available/); assert.equal(EBAY.calls.length, c); ok("sold on TeeBox: normal refusal, no eBay call");

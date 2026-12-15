@@ -243,7 +243,7 @@ exports.pushOnOrderCreated = onDocumentCreated(
       const amount = Number(order.amount || 0);
 
       // ── Seller: in-app notification + "your item sold" push ──
-      // 2026-12-09: Bay Golf eBay imports lead with "END THIS ON EBAY NOW" + the eBay item number and link
+      // 2026-12-09: eBay imports (shops in lib/ebaySource) lead with "END THIS ON EBAY NOW" + the eBay item number and link
       // (lib/ebaySource returns null for every other seller, so their text is unchanged).
       const ebay = require("./lib/ebaySource").ebaySource(listing);
       if (order.sellerId) {

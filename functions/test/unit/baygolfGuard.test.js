@@ -87,3 +87,31 @@ test("off switch", async () => {
   const db = fakeDb(); db.store.set("opsFlags/baygolfGuard", {enabled: false});
   assert.deepEqual(await runGuard(db, {FieldValue}), {skipped: "disabled"});
 });
+
+// ── 2026-12-14: second imported shop ──
+const GIM = require("../../lib/ebaySource").EBAY_SELLERS[1];
+const gim = (db, i, ms) => { db.store.set(`listings/g${i}`, {sellerId: GIM.uid, status: "active", photos: ["p"], createdAt: ts(ms), ebaySourceItemId: String(200000000000 + i)});
+  db.store.set(`${GIM.ledger}/${200000000000 + i}`, {item: String(200000000000 + i), listingId: `g${i}`, stage: "live", location: "listings"}); };
+
+test("Gimmie imports give way like Bay Golf's: back to his own staging, his own ledger row marked", async () => {
+  const db = fakeDb();
+  for (let i = 0; i < 198; i++) other(db, i, 1000 + i);
+  gim(db, 1, 5000); bg(db, 1, 6000); other(db, 999, 9000);
+  const r = await runGuard(db, {trigger: "t", FieldValue});
+  assert.deepEqual(r.unpublished.map((u) => u.listingId), ["g1"], "oldest import of any shop");
+  assert.ok(db.store.get(`${GIM.staging}/g1`)); assert.ok(!db.store.get("listings/g1")); assert.ok(!db.store.get("baygolfStaging/g1"));
+  const row = db.store.get(`${GIM.ledger}/200000000001`); assert.deepEqual([row.location, row.unpublishedBy], [GIM.staging, "displacement_guard"]);
+});
+
+test("back-dated Gimmie imports outside the window count as nobody displaced and stay live", async () => {
+  const db = fakeDb(); for (let i = 0; i < 200; i++) other(db, i, 100000 + i); for (let i = 0; i < 190; i++) gim(db, i, 1000 + i);
+  const r = await runGuard(db, {FieldValue}); assert.equal(r.displacedBefore, 0); assert.equal(r.unpublished.length, 0);
+});
+
+test("a listing Gimmie made by hand is never pulled, and is protected like any other seller's", async () => {
+  const db = fakeDb(); const own = (id, ms) => db.store.set(`listings/${id}`, {sellerId: GIM.uid, status: "active", photos: ["p"], createdAt: ts(ms)});
+  own("own1", 500); // oldest of all: just outside the window
+  for (let i = 0; i < 199; i++) other(db, i, 1000 + i); bg(db, 1, 5000);
+  let r = await runGuard(db, {FieldValue}); assert.equal(r.displacedBefore, 1); assert.deepEqual(r.unpublished.map((u) => u.listingId), ["b1"]);
+  own("own2", 9000); r = await runGuard(db, {FieldValue}); assert.equal(r.unpublished.length, 0); assert.ok(db.store.get("listings/own2") && db.store.get("listings/own1"));
+});
