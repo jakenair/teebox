@@ -57,8 +57,8 @@
     "region": "us-central1"
   },
   "baygolfEbaySync": {
-    "sha": "0852ed136e32109e53780eeced9cad732287fd10",
-    "at": "2026-12-10",
+    "sha": "033f381f810be661cfd7685c6d879ab3c1e4d24a",
+    "at": "2026-12-15",
     "region": "us-central1"
   },
   "baygolfGuardHourly": {
@@ -142,8 +142,8 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "033f381f810be661cfd7685c6d879ab3c1e4d24a",
+    "at": "2026-12-15",
     "region": "us-central1"
   },
   "createShippingLabel": {
@@ -222,8 +222,8 @@
     "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
   },
   "doubleSaleRefund": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "033f381f810be661cfd7685c6d879ab3c1e4d24a",
+    "at": "2026-12-15",
     "region": "us-central1"
   },
   "draftListingFromPhotos": {
@@ -714,8 +714,8 @@
     "region": "us-central1"
   },
   "releaseExpiredReservations": {
-    "sha": "04db6fe3a81b5c7e746b40249025c5b21a2d1c0f",
-    "at": "2026-11-24",
+    "sha": "033f381f810be661cfd7685c6d879ab3c1e4d24a",
+    "at": "2026-12-15",
     "region": "us-central1"
   },
   "releaseHold": {
@@ -981,8 +981,8 @@
     "region": "us-central1"
   },
   "stripeWebhook": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
-    "at": "2026-12-03",
+    "sha": "033f381f810be661cfd7685c6d879ab3c1e4d24a",
+    "at": "2026-12-15",
     "region": "us-central1"
   },
   "suggestListingPrice": {
