@@ -4157,6 +4157,23 @@ window.tbEvent = function (name, surface) {
   .product-grid > .product-card .product-name a { color: inherit; }
   .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
   @media (min-width: 1024px) { .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; } }
+  /* Wide desktop (proposal 2026-12-14): above 1440 the home page's shared column grows with the screen, 100px of margin
+     each side, up to 2240px, and the listings get more columns at about the same card size (4 at 1440, 6 at 1920, 8 at
+     2560) instead of bigger cards. 1440 and below is exactly as before. Web only. */
+  @media (min-width: 1441px) {
+    body:not(.is-native) { --page-max: clamp(1240px, calc(100vw - 200px), 2240px); }
+    body:not(.is-native) .home-split,
+    body:not(.is-native) .hero-inner,
+    body:not(.is-native) main > .section:not(#featuredShops),
+    body:not(.is-native) #featuredShops .section-header,
+    body:not(.is-native) .seller-invite,
+    body:not(.is-native) .how-inner,
+    body:not(.is-native) .tb-footer-inner,
+    body:not(.is-native) .tb-footer-extra,
+    body:not(.is-native) .tb-footer-legal { max-width: var(--page-max); }
+    body:not(.is-native) .home-split > .section { max-width: none; }
+    body:not(.is-native) .home-split .product-grid { grid-template-columns: repeat(auto-fill, minmax(204px, 1fr)); }
+  }
   @media (max-width: 600px) {
     .product-grid { gap: 8px; }
     .product-grid > .product-card .product-body { padding: 6px 7px 8px; }
