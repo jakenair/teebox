@@ -5919,7 +5919,7 @@ exports.createStripeOnboardingLink = onCall(
     const userSnap = await userRef.get();
     const user = userSnap.exists ? userSnap.data() : {};
 
-    // Pull email + name + phone to pre-fill Stripe's onboarding form so the
+    // Pull email + phone to pre-fill Stripe's onboarding form (never a name) so the
     // seller types as little as possible (list-first polish, 2026-10-19).
     let email; let displayName; let phone;
     try {
@@ -5948,42 +5948,11 @@ exports.createStripeOnboardingLink = onCall(
       }, {merge: true});
     }
 
-    const nameParts = String(displayName || "").trim().split(/\s+/).filter(Boolean);
-    const firstName = nameParts.length > 1 ? nameParts.slice(0, -1).join(" ") : nameParts[0];
-    const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : undefined;
-
+    const onboarding = require("./lib/connectOnboarding");
     let accountId = user.stripeAccountId;
     if (!accountId) {
-      const account = await stripeClient.accounts.create({
-        type: "express",
-        country: "US",
-        email,
-        capabilities: {
-          card_payments: {requested: true},
-          transfers: {requested: true},
-        },
-        business_type: "individual",
-        business_profile: {
-          mcc: "5941", // sporting goods
-          product_description: "Used + new golf gear via the TeeBox marketplace",
-          // The seller's public TeeBox storefront, not the bare domain —
-          // Stripe asks for a business URL and this is the truthful one.
-          url: `${APP_URL}/seller/${uid}`,
-        },
-        individual: {
-          ...(email ? {email} : {}),
-          ...(phone ? {phone} : {}),
-          ...(firstName ? {first_name: firstName} : {}),
-          ...(lastName ? {last_name: lastName} : {}),
-        },
-        metadata: {
-          firebaseUid: uid,
-          ...(displayName ? {displayName} : {}),
-        },
-        settings: {
-          payouts: {schedule: {interval: "daily"}},
-        },
-      });
+      const account = await stripeClient.accounts.create(
+          onboarding.accountParams({uid, email, phone, displayName, appUrl: APP_URL}));
       accountId = account.id;
       await userRef.set({
         stripeAccountId: accountId,
@@ -6000,15 +5969,18 @@ exports.createStripeOnboardingLink = onCall(
 
     // Refresh URL is hit if the link expires while the user is filling
     // out the form — sends them back to call us again for a new link.
-    // Return URL is hit on completion. collection_options.fields =
-    // currently_due keeps the form to what Stripe needs to enable charges
-    // today; eventually_due items are collected later via the dashboard.
+    // Return URL is hit on completion. The form keeps to what Stripe needs
+    // today, or asks for everything when it already rejected something.
+    let fields = "currently_due";
+    if (user.stripeDetailsSubmitted === true) {
+      try { fields = onboarding.collectFields(await stripeClient.accounts.retrieve(accountId)); } catch (_e) { /* today's items only */ }
+    }
     const link = await stripeClient.accountLinks.create({
       account: accountId,
       refresh_url: `${APP_URL}/?stripe=refresh`,
       return_url: `${APP_URL}/?stripe=onboarded`,
       type: "account_onboarding",
-      collection_options: {fields: "currently_due"},
+      collection_options: {fields},
     });
     return {url: link.url, accountId};
   },

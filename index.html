@@ -1978,6 +1978,8 @@ window.tbEvent = function (name, surface) {
      marketingConsent record). Non-modal, dismissible, top-of-page. */
   .marketing-reopt-banner { display: none; position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 50%; transform: translateX(-50%); width: calc(100% - 24px); max-width: 540px; background: var(--white); border: 1px solid var(--gray-200); border-left: 4px solid var(--green-600); border-radius: var(--radius-md); box-shadow: 0 8px 24px rgba(0,0,0,0.12); padding: 14px 16px; z-index: 1200; font-family: var(--font-body); }
   .marketing-reopt-banner.show { display: block; }
+  /* Never over the ship-from form: it covered the title on phones. */
+  body:has(#shippingSettingsBackdrop.open) .marketing-reopt-banner { visibility: hidden; }
   .marketing-reopt-banner .mrb-title { font-size: 15px; font-weight: 700; color: var(--gray-900); margin-bottom: 4px; }
   .marketing-reopt-banner .mrb-body { font-size: 13px; line-height: 1.45; color: var(--gray-600); margin-bottom: 10px; }
   .marketing-reopt-banner .mrb-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -6733,7 +6735,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r475</span></div>
+        <span class="auth-build" aria-hidden="true">r476</span></div>
     </div>
   </div>
 </div>
@@ -8672,8 +8674,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r475"></script>
-      <script async src="/js/feed-rank.js?v=r475"></script>
+      <script async src="/js/feed-rank-config.js?v=r476"></script>
+      <script async src="/js/feed-rank.js?v=r476"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -9801,6 +9803,13 @@ let paymentElementLoading = false; // guard against double-fire on rapid re-clic
           ready = s0.exists() && s0.data().stripeChargesEnabled === true;
         }
         window.tbEvent && window.tbEvent(ready ? 'stripe_returned_complete' : 'stripe_returned_incomplete', 'stripe_return');
+        // 2026-12-15: ask for the ship-from address straight after Stripe, so
+        // payout setup is one trip. Skipped when there is one already.
+        if (window.tbShipFromReady && window.openShippingSettings && !(await window.tbShipFromReady())) {
+          window.showToast && window.showToast('One last step: add the address you ship from.', 'info');
+          window.openShippingSettings({ then: () => window.showToast && window.showToast(ready
+            ? 'You\'re all set to sell.' : 'Address saved. Stripe is still checking your details.') });
+        }
         // The post-publish push pre-prompt is held while the payout pop-up is
         // up; a web seller who went to Stripe from it lands back here on a
         // fresh page, so offer it now (cooldown + one-dialog rule inside).
@@ -11034,21 +11043,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r475"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r475"></script>
-<script defer src="/js/checkout-guest.js?v=r475"></script>
-<script defer src="/js/grid-window.js?v=r475"></script>
-<script defer src="/js/search.js?v=r475"></script>
-<script defer src="/js/browse.js?v=r475"></script>
-<script defer src="/js/pull-refresh.js?v=r475"></script>
+<script defer src="/js/ship-info.js?v=r476"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r476"></script>
+<script defer src="/js/checkout-guest.js?v=r476"></script>
+<script defer src="/js/grid-window.js?v=r476"></script>
+<script defer src="/js/search.js?v=r476"></script>
+<script defer src="/js/browse.js?v=r476"></script>
+<script defer src="/js/pull-refresh.js?v=r476"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r475" data-bingo="/js/bingo.js?v=r475" data-s9="/js/sunday-nine.js?v=r475"></script>
-<script defer src="/js/refund-relist.js?v=r475"></script>
-<script defer src="/js/shop-remove.js?v=r475"></script>
-<script type="module" src="/js/app-auth.js?v=r475"></script>
-<script type="module" src="/js/featured-shops.js?v=r475"></script>
+<script defer src="/js/deeplinks.js?v=r476" data-bingo="/js/bingo.js?v=r476" data-s9="/js/sunday-nine.js?v=r476"></script>
+<script defer src="/js/refund-relist.js?v=r476"></script>
+<script defer src="/js/shop-remove.js?v=r476"></script>
+<script type="module" src="/js/app-auth.js?v=r476"></script>
+<script type="module" src="/js/featured-shops.js?v=r476"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
