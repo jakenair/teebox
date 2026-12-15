@@ -4571,7 +4571,7 @@ async function loadShopTotals(uid) {
     // only some of the view shards (emulator: 2,200 views summed as 0).
     const viewSums = viewFields.map(f => getAggregateFromServer(mine(), { v: sum(f) })
       .then(r => Number(r.data().v) || 0));
-    const [all, active, pending, sold, hidAwait, hidPP, noPhotos, noPhotosSold, ...views] = await Promise.all([
+    const [all, active, pending, sold, hidAwait, hidPP, noPhotos, noPhotosSold, noPhotosRemoved, ...views] = await Promise.all([
       n(mine()),
       n(mine(where('status', '==', 'active'))),
       n(mine(where('status', '==', 'pending'))),
@@ -4581,9 +4581,10 @@ async function loadShopTotals(uid) {
       n(mine(where('photos', '==', []))),
       // 2026-12-09: sold items don't count as "no photos" (equality-only, no new index).
       n(mine(where('photos', '==', []), where('status', '==', 'sold'))),
+      n(mine(where('photos', '==', []), where('status', '==', 'removed'))),
       ...viewSums,
     ]);
-    return { all, active, pending, sold, hiddenAwaiting: hidAwait + hidPP, noPhotos: Math.max(0, noPhotos - noPhotosSold),
+    return { all, active, pending, sold, hiddenAwaiting: hidAwait + hidPP, noPhotos: Math.max(0, noPhotos - noPhotosSold - noPhotosRemoved),
       views: views.reduce((s, v) => s + v, 0) };
   } catch (e) {
     console.warn('shop: totals failed; numbers cover loaded pages only', e);
@@ -5197,12 +5198,12 @@ function renderShopTables() {
   } else {
     // 2026-12-08: whole-shop count while pages remain (photos == [] count).
     const emptyCount = T
-      ? Math.max(T.noPhotos, active.filter(l => !Array.isArray(l.photos) || l.photos.length === 0).length)
-      : active.filter(l => !Array.isArray(l.photos) || l.photos.length === 0).length;
+      ? Math.max(T.noPhotos, active.filter(l => l.status !== 'removed' && (!Array.isArray(l.photos) || l.photos.length === 0)).length)
+      : active.filter(l => l.status !== 'removed' && (!Array.isArray(l.photos) || l.photos.length === 0)).length;
     const purgeBar = emptyCount > 0
       ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;color:var(--gray-600)">
            <span>${emptyCount} listing${emptyCount === 1 ? '' : 's'} with no photos</span>
-           <button class="renew-btn" style="background:var(--red-500);color:#fff;border:none" data-action="purge-empty-listings">Delete all empty</button>
+           <button class="renew-btn" style="background:var(--red-500);color:#fff;border:none" data-action="purge-empty-listings">Remove all empty</button>
          </div>`
       : '';
     // r422: listings saved before payouts. One banner with the button
@@ -5355,7 +5356,7 @@ function renderShopTables() {
               <td class="col-analytic" title="Watchers"><span class="lbl">${watchers}</span></td>
               <td class="col-analytic" title="Messages"><span class="lbl">${msgs}</span></td>
               <td style="color:var(--gray-500);font-size:12px">${expireLabel}</td>
-              <td style="white-space:nowrap">${editBtn} ${pinBtn} ${renew} ${window.TBShopRemove ? window.TBShopRemove.rowButton(l) : ''} <button class="listing-delete-btn" data-action="ask-delete-listing" data-listing-id="${escapeHtml(String(l.id))}" data-listing-title="${escapeHtml(String(l.title || 'Untitled'))}" title="Delete listing" aria-label="Delete listing">${window.ICONS.trash}</button></td>
+              <td style="white-space:nowrap">${editBtn} ${l.status === 'removed' ? '' : pinBtn} ${renew} ${window.TBShopRemove ? window.TBShopRemove.rowButton(l) : ''}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -7070,42 +7071,8 @@ async function confirmDeleteListing() {
 window.askDeleteListing = askDeleteListing;
 window.confirmDeleteListing = confirmDeleteListing;
 
-// Bulk-delete every active listing the current user owns that has no photos.
-// Used to clean up orphan test listings from before the rollback fix shipped.
-async function purgeEmptyListings() {
-  if (!window.CURRENT_USER) { showToast('Please sign in.'); return; }
-  if (!window.SHOP_DATA || !Array.isArray(window.SHOP_DATA.listings)) {
-    showToast('Shop data not loaded yet.'); return;
-  }
-  // 2026-12-08: My Shop pages its listings; a bulk delete must see them all.
-  if (window.__shopPaging && window.__shopPaging.hasMore) {
-    showToast('Loading all your listings…');
-    try { await shopLoadAllListings(); } catch (_) {}
-    if (window.__shopPaging && window.__shopPaging.hasMore) { showToast('Could not load every listing. Try again.'); return; }
-  }
-  const empties = window.SHOP_DATA.listings.filter(l =>
-    (!Array.isArray(l.photos) || l.photos.length === 0) && l.status !== 'sold'
-  );
-  if (empties.length === 0) { showToast('No empty listings to delete.'); return; }
-  if (!confirm(`Delete ${empties.length} listing${empties.length === 1 ? '' : 's'} with no photos? This cannot be undone.`)) return;
-  showToast(`Deleting ${empties.length}…`);
-  try {
-    const { getFirestore, doc, deleteDoc } =
-      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
-    const db = getFirestore();
-    let ok = 0, fail = 0;
-    for (const l of empties) {
-      try { await deleteDoc(doc(db, 'listings', l.id)); ok++; }
-      catch (e) { console.warn('purge: delete failed', l.id, e); fail++; }
-    }
-    showToast(fail === 0 ? `Deleted ${ok} listing${ok === 1 ? '' : 's'}.` : `Deleted ${ok}, ${fail} failed.`);
-    try { await loadShopData(); } catch (_) {}
-  } catch (e) {
-    console.error('purgeEmptyListings failed:', e);
-    showToast('Could not bulk-delete. Try again.');
-  }
-}
-window.purgeEmptyListings = purgeEmptyListings;
+// 2026-12-14: the old bulk permanent delete of listings with no photos is now
+// a soft remove, "Remove all empty" in js/shop-remove.js.
 
 // ─────────────────────────────────────────────────────────────
 // SAVED SEARCHES — persist filter state so users can return to it.
