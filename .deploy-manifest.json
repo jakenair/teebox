@@ -744,9 +744,14 @@
     "region": "us-central1"
   },
   "resendWebhook": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
-    "region": "us-central1"
+    "sha": "c4cfa685f8ee1c92e983d3b91f6689d5cfce0b9f",
+    "at": "2026-12-15",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "RESEND_WEBHOOK_SECRET"
+      ]
+    }
   },
   "reviewBulkUpload": {
     "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
