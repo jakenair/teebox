@@ -1059,7 +1059,7 @@ test("fix: after a refund lowers the sold count, the next sale is pushed to Shop
 
 test("fix: a listing parked by a refund is not read as ended by the seller; relisted, it follows Shopify again", async () => {
   const rr = require("../../lib/refundRelist");
-  assert.deepEqual(syncCore.PARKED_REASONS, [rr.PENDING, rr.DECLINED]);
+  assert.deepEqual(syncCore.PARKED_REASONS, [rr.PENDING, rr.DECLINED, "seller_removed"]);
   const w = world();
   const listingId = await publishLive(w);
   const L = () => w.f.store.get("listings/" + listingId);
@@ -1080,7 +1080,7 @@ test("fix: a listing parked by a refund is not read as ended by the seller; reli
   assert.equal(await soldSync.noteSoldDecrease(w.deps, listingId, {revive: true}), "lowered_revived");
   assert.equal(w.item(IID(1)).state, "live");
   // still ended by the seller: stays ended
-  w.f.store.set("listings/" + listingId, {...L(), status: "removed", removedReason: "seller_removed"});
+  w.f.store.set("listings/" + listingId, {...L(), status: "removed", removedReason: "seller_ended"});
   w.tick(61000);
   assert.equal(await syncCore.syncItem(w.deps, IID(1)), "ended_by_seller");
 });

@@ -5,6 +5,8 @@
  * Nothing is deleted: the listing keeps its photos, text and price and becomes
  * status "removed", removedReason "seller_removed". Only that reason can be put
  * back, so an admin takedown, a ban or an eBay sale can never be undone here.
+ * A listing buyers couldn't see (hidden, flagged, expired) can be removed too;
+ * removedFrom remembers that, and it goes back as it was, never straight live.
  * Refused while a buyer is paying, with the same checks as deleteListing.
  *
  * Input:  {listingId, removed: true|false}
@@ -17,6 +19,7 @@ const admin = require("firebase-admin");
 const {inCheckout} = require("./lib/checkoutHold");
 
 const REASON = "seller_removed";
+const REMOVABLE = ["active", "pending", "hidden", "flagged", "expired"];
 const BLOCKED = "This item is in a buyer's checkout. Try again in a few minutes.";
 const no = (msg, reason) => new HttpsError("failed-precondition", msg, {reason});
 
@@ -25,9 +28,8 @@ async function checkRemovable(tx, db, listingId, l, now) {
   const s = l.status || "active";
   if (s === "sold") throw no("This listing has sold.", "sold");
   if (inCheckout(l, now)) throw no(BLOCKED, "in_checkout");
-  // "pending" here is a checkout whose window has lapsed. Anything else
-  // (hidden, flagged, expired) is already out of buyers' sight.
-  if (s !== "active" && s !== "pending") throw no("Buyers can't see this listing right now, so there's nothing to remove.", "not_live");
+  // A checkout whose window has lapsed ("pending") doesn't block.
+  if (!REMOVABLE.includes(s)) throw no("This listing can't be removed right now.", "bad_status");
   // A bank payment still settling keeps its own record (same as deleteListing).
   const settling = await tx.get(db.collection("pendingOrders").where("listingId", "==", listingId));
   const open = settling.docs.filter((d) => {
@@ -39,16 +41,23 @@ async function checkRemovable(tx, db, listingId, l, now) {
   if (orders.some((o) => !o.exists)) throw no(BLOCKED, "payment_processing");
 }
 
-/** Throws unless this seller can put this listing back on sale now. */
-async function checkRestorable(tx, db, uid, l, now) {
+/** The status this listing goes back to. Throws unless this seller can put it back now. */
+async function restoreTo(tx, db, uid, l, now) {
   if (l.removedReason !== REASON) throw no("TeeBox took this listing down, so it can't be put back from here.", "not_seller_removed");
   if (l.authReviewState === "rejected") throw no("This listing didn't pass its authenticity review.", "auth_rejected");
-  if (!Array.isArray(l.photos) || !l.photos.length) throw no("Add a photo before putting this listing back.", "no_photos");
   if (Number(l.quantitySold || 0) >= Math.max(1, Number(l.quantity || 1))) throw no("This listing has sold.", "sold");
   const u = (await tx.get(db.doc(`users/${uid}`))).data() || {};
   const until = u.suspendedUntil && u.suspendedUntil.toMillis ? u.suspendedUntil.toMillis() : 0;
   if (u.banned === true || until > now) throw new HttpsError("permission-denied", "This account can't list right now.");
-  if (u.stripeChargesEnabled !== true) throw no("Finish setting up payouts, then put this listing back.", "payouts");
+  const ready = u.stripeChargesEnabled === true;
+  const from = l.removedFrom;
+  if (from === "expired") return "expired";
+  if (from === "flagged" && l.moderationFlags) return "flagged"; // still waiting for its review
+  // Hidden only for missing payouts, and payouts are set up now: it can go live.
+  if (from === "hidden" && !(ready && ["awaiting_payouts", "payouts_pending"].includes(l.hiddenReason))) return "hidden";
+  if (!Array.isArray(l.photos) || !l.photos.length) throw no("Add a photo before putting this listing back.", "no_photos");
+  if (!ready) throw no("Finish setting up payouts, then put this listing back.", "payouts");
+  return "active";
 }
 
 exports.setListingRemoved = onCall(
@@ -72,12 +81,14 @@ exports.setListingRemoved = onCall(
         const now = Date.now();
         if (removed) {
           await checkRemovable(tx, db, listingId, l, now);
-          tx.update(ref, {status: "removed", removedReason: REASON, removedAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp()});
+          tx.update(ref, {status: "removed", removedReason: REASON, removedAt: FV.serverTimestamp(),
+            removedFrom: !l.status || l.status === "pending" ? "active" : l.status, updatedAt: FV.serverTimestamp()});
           return "removed";
         }
-        await checkRestorable(tx, db, uid, l, now);
-        tx.update(ref, {status: "active", removedReason: FV.delete(), removedAt: FV.delete(), updatedAt: FV.serverTimestamp()});
-        return "active";
+        const to = await restoreTo(tx, db, uid, l, now);
+        tx.update(ref, {status: to, removedReason: FV.delete(), removedAt: FV.delete(), removedFrom: FV.delete(),
+          ...(to === "active" ? {hiddenReason: FV.delete()} : {}), updatedAt: FV.serverTimestamp()});
+        return to;
       });
       logger.info("setListingRemoved", {listingId, uid, removed, status});
       return {ok: true, status};

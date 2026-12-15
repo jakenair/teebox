@@ -26,7 +26,13 @@ const gone = {status: "removed", removedReason: "seller_removed"};
   await put("d"); await db.doc("pendingOrders/pi_d").set({listingId: "d", pendingUntil: later}); await refused(call("d", true), "payment_processing"); ok("blocked while a bank payment settles");
   await db.doc("orders/pi_d").set({x: 1}); await call("d", true); ok("a settled payment no longer blocks");
   await put("e", {status: "sold"}); await refused(call("e", true), "sold"); ok("sold refused");
-  for (const st of ["hidden", "flagged", "expired"]) { await put("h", {status: st}); await refused(call("h", true), "not_live"); assert.equal((await get("h")).status, st); } ok("hidden, flagged, expired refused, status kept");
+  for (const [st, extra] of [["hidden", {hiddenReason: "awaiting_ship_from"}], ["flagged", {moderationFlags: {reason: "x"}}], ["expired", {}]]) {
+    await put("h", {status: st, ...extra}); await call("h", true); l = await get("h"); assert.deepEqual([l.status, l.removedFrom], ["removed", st]);
+    assert.equal((await call("h", false)).status, st); l = await get("h"); assert.deepEqual([l.status, l.removedFrom, l.removedReason], [st, undefined, undefined]);
+  } ok("hidden, flagged, expired: removed, then back as they were, not live");
+  await put("hp", {status: "hidden", hiddenReason: "awaiting_payouts"}); await call("hp", true); assert.equal((await call("hp", false)).status, "active"); assert.equal((await get("hp")).hiddenReason, undefined); ok("hidden for payouts that are set up now: goes live");
+  await put("fc", {status: "flagged", moderationFlags: {reason: "x"}}); await call("fc", true); await db.doc("listings/fc").update({moderationFlags: admin.firestore.FieldValue.delete()}); assert.equal((await call("fc", false)).status, "active"); ok("flag cleared while removed: goes live");
+  await put("wd", {status: "weird"}); await refused(call("wd", true), "bad_status"); ok("unknown status refused");
   for (const r of ["admin_takedown", "admin_ban", "seller_sold_elsewhere", undefined]) { await put("t", {status: "removed", ...(r ? {removedReason: r} : {})}); await refused(call("t", false), "not_seller_removed"); } ok("admin takedown, ban and eBay sale can't be put back");
   await put("r", {...gone, authReviewState: "rejected"}); await refused(call("r", false), "auth_rejected"); ok("failed authenticity review can't be put back");
   await put("n", {...gone, photos: []}); await refused(call("n", false), "no_photos"); ok("no photos can't be put back");

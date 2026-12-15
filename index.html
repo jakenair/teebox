@@ -818,7 +818,7 @@ window.tbEvent = function (name, surface) {
                    font-size:11.5px; color:var(--gray-500); line-height:1.4; }
   .product-stats .stat { display:inline-flex; align-items:center; gap:3px; }
   .product-stats .stat-ico { font-size:12px; line-height:1; opacity:.85; display:inline-flex; align-items:center; }
-  .pin-indicator { position: absolute; top: 4px; right: 4px; background: var(--gold, #d4af37); color: var(--green-900, #103820); width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; }
+  .pin-indicator { position: absolute; z-index: 2; top: 16px; left: 16px; background: var(--gold, #d4af37); color: var(--green-900, #103820); font-size: 10px; font-weight: 800; line-height: 1.5; padding: 2px 8px; border-radius: 50px; letter-spacing: 0.6px; text-transform: uppercase; }
 
   /* Recently sold (Feature #9) */
   .sold-feed { display: flex; flex-direction: column; gap: 8px; }
@@ -1561,9 +1561,15 @@ window.tbEvent = function (name, surface) {
   .order-confirm-actions { display: flex; gap: 8px; }
   .order-confirm-actions .btn-full { margin: 0; }
   .listing-delete-btn { background: transparent; border: 1px solid var(--gray-200); color: var(--gray-500); border-radius: 8px; width: 32px; height: 32px; padding: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: var(--transition); vertical-align: middle; }
-  .shop-remove-btn { background: var(--white); color: var(--gray-900); border: 1px solid var(--gray-200); border-radius: 50px; padding: 5px 12px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
-  .shop-remove-btn:hover { border-color: var(--red-500); color: var(--red-500); }
-  .shop-remove-btn:disabled, .renew-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .renew-btn:disabled, .pin-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .shop-remove-btn { position: relative; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .shop-remove-btn::after { content: attr(data-tip); position: absolute; right: 0; bottom: calc(100% + 6px); padding: 4px 8px; border-radius: 6px; background: var(--gray-900); color: var(--white); font-size: 11.5px; font-weight: 600; line-height: 1.3; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+  .shop-remove-btn.show-tip::after, .shop-remove-btn:focus-visible::after { opacity: 1; }
+  @media (hover: hover) { .shop-remove-btn:hover::after { opacity: 1; } }
+  .shop-more-btn { font-size: 18px; line-height: 1; }
+  .shop-row-menu { position: fixed; z-index: 100000; background: var(--white); border: 1px solid var(--gray-200); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,0.16); padding: 4px; }
+  .shop-row-menu button { background: none; border: none; border-radius: 7px; color: var(--red-500); font: 600 13.5px/1.2 var(--font-body); padding: 12px 14px; cursor: pointer; white-space: nowrap; }
+  .shop-row-menu button:hover, .shop-row-menu button:focus-visible { background: #fff5f5; outline: none; }
   .listing-delete-btn:hover { background: #fff5f5; border-color: var(--red-500); color: var(--red-500); }
   .listing-delete-btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .listing-delete-btn .ico { width: 16px; height: 16px; stroke-width: 2; }
@@ -6727,7 +6733,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r474</span></div>
+        <span class="auth-build" aria-hidden="true">r475</span></div>
     </div>
   </div>
 </div>
@@ -8666,8 +8672,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r474"></script>
-      <script async src="/js/feed-rank.js?v=r474"></script>
+      <script async src="/js/feed-rank-config.js?v=r475"></script>
+      <script async src="/js/feed-rank.js?v=r475"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -11028,21 +11034,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r474"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r474"></script>
-<script defer src="/js/checkout-guest.js?v=r474"></script>
-<script defer src="/js/grid-window.js?v=r474"></script>
-<script defer src="/js/search.js?v=r474"></script>
-<script defer src="/js/browse.js?v=r474"></script>
-<script defer src="/js/pull-refresh.js?v=r474"></script>
+<script defer src="/js/ship-info.js?v=r475"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r475"></script>
+<script defer src="/js/checkout-guest.js?v=r475"></script>
+<script defer src="/js/grid-window.js?v=r475"></script>
+<script defer src="/js/search.js?v=r475"></script>
+<script defer src="/js/browse.js?v=r475"></script>
+<script defer src="/js/pull-refresh.js?v=r475"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r474" data-bingo="/js/bingo.js?v=r474" data-s9="/js/sunday-nine.js?v=r474"></script>
-<script defer src="/js/refund-relist.js?v=r474"></script>
-<script defer src="/js/shop-remove.js?v=r474"></script>
-<script type="module" src="/js/app-auth.js?v=r474"></script>
-<script type="module" src="/js/featured-shops.js?v=r474"></script>
+<script defer src="/js/deeplinks.js?v=r475" data-bingo="/js/bingo.js?v=r475" data-s9="/js/sunday-nine.js?v=r475"></script>
+<script defer src="/js/refund-relist.js?v=r475"></script>
+<script defer src="/js/shop-remove.js?v=r475"></script>
+<script type="module" src="/js/app-auth.js?v=r475"></script>
+<script type="module" src="/js/featured-shops.js?v=r475"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

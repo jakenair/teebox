@@ -28,7 +28,8 @@ const RECONCILE_MAX_PER_RUN = 250; // items per shop per run (about 1 Admin API 
 const REMOVED_VIA = "shopify";
 // The two "parked" removedReason values the seller's order tools write
 // (kept in step by test/unit/shopifyDoubleSale.test.js).
-const PARKED_REASONS = ["refunded_relist_pending", "refunded_not_relisted"];
+// "seller_removed" (My Shop trash button) is undoable too, so "Put back" must find the item still synced.
+const PARKED_REASONS = ["refunded_relist_pending", "refunded_not_relisted", "seller_removed"];
 
 /**
  * What the listing should become, given Shopify's state. Pure.
