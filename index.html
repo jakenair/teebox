@@ -1982,7 +1982,8 @@ window.tbEvent = function (name, surface) {
   body:has(#shippingSettingsBackdrop.open) .marketing-reopt-banner { visibility: hidden; }
   /* Save stays on screen on every phone size, with any error right above it. */
   @media (max-width: 600px) {
-    #shippingSettingsFoot { position: sticky; bottom: 0; z-index: 2; background: var(--white); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); }
+    #shippingSettingsBody { padding-bottom: 0 !important; scroll-padding-bottom: 180px; }
+    #shippingSettingsFoot { position: sticky; bottom: 0; z-index: 2; background: var(--white); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
   }
   .marketing-reopt-banner .mrb-title { font-size: 15px; font-weight: 700; color: var(--gray-900); margin-bottom: 4px; }
   .marketing-reopt-banner .mrb-body { font-size: 13px; line-height: 1.45; color: var(--gray-600); margin-bottom: 10px; }
