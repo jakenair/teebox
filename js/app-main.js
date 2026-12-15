@@ -839,13 +839,21 @@ function renderMostViewedWidget() {
 }
 window.renderMostViewedWidget = renderMostViewedWidget;
 
+// 2026-12-14: what the home grid filters. With a category, brand, price or
+// condition chosen it is every matching live listing (js/search.js); without
+// one, or until the server answers, it is the loaded listings as before.
+function feedPooled() {
+  try { return (window.TBSearch && window.TBSearch.feedPool(window.__filter)) || null; } catch (_e) { return null; }
+}
+function feedSource() { return feedPooled() || window.PRODUCTS || []; }
+
 function buildProducts(filter) {
   if (filter !== undefined) window.__filter.cat = filter;
   // Repopulate the hero sidebar widget on every render (covers PRODUCTS
   // reload + initial demo render — both call buildProducts). Reads
   // window.PRODUCTS directly so filtering never narrows it.
   try { renderMostViewedWidget(); } catch (_e) {}
-  const all = window.PRODUCTS || [];
+  const all = feedSource();
   const list = applyFilters(all);
   // Render the active-brand chip in the section header.
   const chipSlot = document.getElementById('activeBrandChipSlot');
@@ -865,7 +873,7 @@ function buildProducts(filter) {
     // empty" — the latter gets a CTA into the Sell flow so signed-out
     // home doesn't look broken on a fresh install.
     const grid = document.getElementById('productGrid');
-    if (!all.length) {
+    if (!all.length && !(window.PRODUCTS || []).length) {
       // r148 cold-load guard: PRODUCTS is [] both while the first listings
       // query is still in flight AND when the marketplace is truly empty —
       // only the second is a real empty state. Until the first query
@@ -924,7 +932,7 @@ function buildProducts(filter) {
         const savedCat = f.cat;
         f.cat = 'all';
         let crossList = [];
-        try { crossList = applyFilters(all); }
+        try { crossList = applyFilters(window.PRODUCTS || []); }
         finally { f.cat = savedCat; }
         const catLabel = window.CATEGORY_LABEL(savedCat) || 'items';
         const callout =
@@ -1002,13 +1010,13 @@ function updateFeedSentinel() {
   if (!s) return;
   const list = window.__feedList || [];
   const more = window.__feedShown < list.length ||
-    (window.__feedHasMore === true && typeof window.fetchMoreListings === 'function');
+    (window.__feedHasMore === true && typeof window.fetchMoreListings === 'function' && !feedPooled());
   s.hidden = !more;
 }
 async function growFeed() {
   const list = window.__feedList || [];
   if (window.__feedShown < list.length) { appendFeedCards(FEED_PAGE); return; }
-  if (window.__feedHasMore !== true || window.__feedFetching || typeof window.fetchMoreListings !== 'function') { updateFeedSentinel(); return; }
+  if (window.__feedHasMore !== true || window.__feedFetching || typeof window.fetchMoreListings !== 'function' || feedPooled()) { updateFeedSentinel(); return; }
   const s = document.getElementById('feedSentinel');
   window.__feedFetching = true;
   if (s) s.classList.add('loading');
@@ -5347,7 +5355,7 @@ function renderShopTables() {
               <td class="col-analytic" title="Watchers"><span class="lbl">${watchers}</span></td>
               <td class="col-analytic" title="Messages"><span class="lbl">${msgs}</span></td>
               <td style="color:var(--gray-500);font-size:12px">${expireLabel}</td>
-              <td style="white-space:nowrap">${editBtn} ${pinBtn} ${renew} <button class="listing-delete-btn" data-action="ask-delete-listing" data-listing-id="${escapeHtml(String(l.id))}" data-listing-title="${escapeHtml(String(l.title || 'Untitled'))}" title="Delete listing" aria-label="Delete listing">${window.ICONS.trash}</button></td>
+              <td style="white-space:nowrap">${editBtn} ${pinBtn} ${renew} ${window.TBShopRemove ? window.TBShopRemove.rowButton(l) : ''} <button class="listing-delete-btn" data-action="ask-delete-listing" data-listing-id="${escapeHtml(String(l.id))}" data-listing-title="${escapeHtml(String(l.title || 'Untitled'))}" title="Delete listing" aria-label="Delete listing">${window.ICONS.trash}</button></td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -6809,6 +6817,13 @@ function applySearchQuery(q) {
   if (input) { try { input.blur(); } catch (_e) {} }
   if (query) {
     try { window.TBFeedRank && window.TBFeedRank.logSignal('search', { q: query }); } catch (_e) {}
+    // 2026-12-14: results open on their own page (/?view=browse&q=…) and cover
+    // every live listing. The grid filter below is only the fallback.
+    if (window.TBSearch && window.TBSearch.open) {
+      window.__filter.q = null;
+      if (window.TBSearch.open(query)) return;
+      window.__filter.q = query;
+    }
     filterCat(null, 'all');          // sweeps the pills + buildProducts('all')
     const sec = document.getElementById('homeLatest') || document.getElementById('productGrid');
     if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -6868,15 +6883,27 @@ async function appendMemberResults(results, query) {
   } catch (_e) { /* members are a bonus; gear results already rendered */ }
 }
 
-function filterSearchRender(query) {
+async function filterSearchRender(query) {
   const results = document.getElementById('searchResults');
   if (!results) return;
+  // 2026-12-14: ask the server, which sees every live listing; if it can't
+  // answer, match the loaded ones as before. A newer keystroke (or a closed
+  // overlay) makes this answer stale.
+  let found = null;
+  if (window.TBSearch) {
+    try { found = await window.TBSearch.fetch({ q: query }); } catch (_e) {}
+    const _in = document.getElementById('searchInput');
+    const _ov = document.getElementById('searchOverlay');
+    if (!_in || _in.value.trim() !== query || !_ov || !_ov.classList.contains('open')) return;
+    const _blk = (window.CURRENT_USER && window.MY_BLOCKED_UIDS) || null;
+    if (found && _blk && _blk.size) found = found.filter(p => !_blk.has(p.sellerId));
+  }
   results.style.display = '';
   // Substring match across the fields a buyer would type into a
   // typeahead: title/name, brand, category, plus description as a
   // last-resort signal. (Listings have no separate course/club field;
   // brand covers club names like "Scotty Cameron" today.)
-  const all = searchMatches(query);
+  const all = found || searchMatches(query);
   const matches = all.slice(0, 8);
   // Analytics: priority event #4 — `search_performed`. Fires from
   // inside the 150ms-debounced render (so we don't spam on every
