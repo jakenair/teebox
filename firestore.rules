@@ -1433,7 +1433,9 @@ service cloud.firestore {
     match /config/{configId} {
       // config/shopifySync holds the Shopify test lists (test uids and shops):
       // admins and the server only (2026-12-03).
-      allow read: if request.auth != null && (configId != 'shopifySync' || isAdmin());
+      // Admin-only (2026-12-15): meta holds internal emails, messaging holds the
+      // spam limits. No page reads them; the functions use the Admin SDK.
+      allow read: if isAdmin();
       allow write: if isAdmin();
     }
 

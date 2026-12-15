@@ -1,4 +1,5 @@
-// referrals: only the code's owner may read it; orders: no cross-user writes.
+// referrals: only the code's owner may read it; orders: no cross-user writes;
+// config: features is public, everything else is admin-only.
 const {test, before, after} = require("node:test");
 const {readFileSync} = require("node:fs");
 const path = require("node:path");
@@ -11,6 +12,7 @@ before(async () => {
     firestore: {rules: readFileSync(path.join(__dirname, "..", "..", "..", "firestore.rules"), "utf8")}});
   await env.withSecurityRulesDisabled(async (c) => {
     await setDoc(doc(c.firestore(), "referrals/CODE1"), {userId: "owner", code: "CODE1", usedBy: ["x"]});
+    for (const k of ["features", "meta", "messaging", "shopifySync"]) await setDoc(doc(c.firestore(), "config/" + k), {x: 1});
     await setDoc(doc(c.firestore(), "orders/o1"), {buyerId: "buyer", sellerId: "seller", fulfillmentStatus: "awaiting_seller_shipment"});
     await setDoc(doc(c.firestore(), "orders/o2"), {buyerId: "buyer", sellerId: "seller", fulfillmentStatus: "shipped"});
   });
@@ -47,4 +49,17 @@ test("orders: buyer and seller can't touch money or owner fields", async () => {
     await assertFails(updateDoc(doc(as(uid), "orders/o1"), {amountCents: 1}));
     await assertFails(updateDoc(doc(as(uid), "orders/o1"), {sellerId: uid + "2"}));
   }
+});
+
+test("config: features is public; meta, messaging and shopifySync are admin-only", async () => {
+  const adm = env.authenticatedContext("adm", {email: "adm@example.test", email_verified: true, admin: true}).firestore();
+  await assertSucceeds(getDoc(doc(anon(), "config/features")));
+  await assertSucceeds(getDoc(doc(as("member"), "config/features")));
+  for (const k of ["meta", "messaging", "shopifySync"]) {
+    await assertFails(getDoc(doc(anon(), "config/" + k)));
+    await assertFails(getDoc(doc(as("member"), "config/" + k)));
+    await assertSucceeds(getDoc(doc(adm, "config/" + k)));
+  }
+  await assertFails(getDocs(collection(as("member"), "config")));
+  await assertFails(setDoc(doc(as("member"), "config/features"), {x: 2}));
 });
