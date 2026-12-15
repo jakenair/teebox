@@ -41,6 +41,12 @@ jobs:
         working-directory: functions
         run: npm ci
 
+      # emails-build/ is generated and not in the repo. Without it every test
+      # that renders an email fails (this broke CI until 2026-12-15).
+      - name: Build email templates
+        working-directory: functions
+        run: npm run build:emails
+
       - name: Pure-function unit tests
         working-directory: functions
         run: npm test
