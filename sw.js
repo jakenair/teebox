@@ -27,6 +27,7 @@ const SHELL = [
   '/js/sunday-nine.js?v=' + REV,
   '/js/featured-shops.js?v=' + REV,
   '/js/refund-relist.js?v=' + REV,
+  '/js/shop-remove.js?v=' + REV,
   '/firebase-messaging-sw.js',
   '/manifest.webmanifest',
   '/icon.svg',

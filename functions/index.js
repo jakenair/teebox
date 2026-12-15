@@ -8655,6 +8655,8 @@ Object.assign(exports, require("./buyerChecks"));
 { const {dailyActivityDigest, listDailyMetrics} = require("./dailyDigest"); Object.assign(exports, {dailyActivityDigest, listDailyMetrics}); }
 // Seller delete, refused while a buyer is checking out. See deleteListing.js.
 Object.assign(exports, require("./deleteListing"));
+// Seller takes a listing off sale or puts it back; nothing is deleted. See setListingRemoved.js.
+Object.assign(exports, require("./setListingRemoved"));
 // Seller API v1. Sandbox only until sellerApiConfig.LIVE_API_ENABLED. The
 // Connected tools callables list and revoke connections; they refuse to make
 // new ones until then.
