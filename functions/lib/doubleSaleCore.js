@@ -67,7 +67,8 @@ function listingAfter(l, qty, orderId) {
   const status = l.status || "active";
   if (status === "pending") return {set: {}, del: []}; // another buyer is paying: leave it; Shopify sync ends it after
   const set = {quantitySold: Math.max(0, (Number(l.quantitySold) || 0) - qty)};
-  const del = l.orderId === orderId || status === "sold" ? SALE_FIELDS : [];
+  // The listing doesn't name its order (it is public); soldAt says it sold out.
+  const del = status === "sold" || (status !== "active" && l.soldAt) ? SALE_FIELDS : [];
   if (status === "sold" || status === "active") Object.assign(set, {status: "removed", removedReason: REMOVED_REASON, removedVia: "shopify"});
   return {set, del};
 }

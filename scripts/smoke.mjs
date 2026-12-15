@@ -428,9 +428,11 @@ async function setNet(h, profile, label) { await h.cdp.send("Network.emulateNetw
       // 3. The checkout reservation the buyer's Buy Now placed on the real listing: cancel the
       //    PaymentIntent (never confirmed) and release the hold — only if it is OUR buyer's.
       const jl = BUY_TARGET_FOR_CLEANUP ? await db.doc(`listings/${BUY_TARGET_FOR_CLEANUP}`).get() : null; const d = (jl && jl.data()) || {};
-      clean.buyTargetBefore = jl ? {id: BUY_TARGET_FOR_CLEANUP, status: d.status, quantityReserved: d.quantityReserved || 0, pendingBuyerIsOurs: d.pendingBuyer === BUYER_UID} : "none";
-      if (jl && d.pendingBuyer === BUYER_UID) {
-        const piId = d.pendingPaymentIntentId || null;
+      const holdRef = jl ? db.doc(`checkoutHolds/${BUY_TARGET_FOR_CLEANUP}`) : null; const held = (holdRef && (await holdRef.get()).data()) || {};
+      const heldBy = held.buyerId || d.pendingBuyer || null;
+      clean.buyTargetBefore = jl ? {id: BUY_TARGET_FOR_CLEANUP, status: d.status, quantityReserved: d.quantityReserved || 0, pendingBuyerIsOurs: heldBy === BUYER_UID} : "none";
+      if (jl && heldBy === BUYER_UID) {
+        const piId = held.paymentIntentId || d.pendingPaymentIntentId || null;
         if (piId) {
           try {
             const {execFileSync} = await import("node:child_process");
@@ -441,6 +443,7 @@ async function setNet(h, profile, label) { await h.cdp.send("Network.emulateNetw
           } catch (e) { clean.paymentIntentCancelError = String(e && e.message || e).slice(0, 160); clean.paymentIntentId = piId; }
         }
         await jl.ref.update({quantityReserved: 0, pendingBuyer: admin.firestore.FieldValue.delete(), pendingUntil: admin.firestore.FieldValue.delete(), pendingPaymentIntentId: admin.firestore.FieldValue.delete(), ...(d.status === "pending" ? {status: "active"} : {})});
+        await holdRef.delete();
         clean.buyTargetReleased = true;
       }
     } catch (e) { clean.guard = "FAILED"; clean.error = String(e && e.message || e); console.error("CLEANUP ABORTED:", clean.error); }

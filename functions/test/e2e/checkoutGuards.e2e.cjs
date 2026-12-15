@@ -53,7 +53,7 @@ const HOLD = "This item is in a buyer's checkout — try again in a few minutes"
   let o = await get("orders/pi_s1"); let l = await get("listings/s1");
   assert.deepEqual([o.amountCents, o.itemCents, o.shippingCents, o.platformFeeCents, o.sellerPayoutCents, o.transferId, o.status],
       [12345, 10000, 2345, 850, 9150, "tr_1", "paid"]);
-  assert.deepEqual([l.status, l.quantitySold, l.quantityReserved, l.soldTo, l.orderId, l.pendingPaymentIntentId], ["sold", 1, 0, "buyer1", "pi_s1", undefined]);
+  assert.deepEqual([l.status, l.quantitySold, l.quantityReserved, l.soldTo, l.orderId, l.pendingPaymentIntentId], ["sold", 1, 0, undefined, undefined, undefined]);
   ok("single unit: sold, order amounts/fee/payout/transfer as before");
   await put("m1", {quantity: 3, ...held("pi_m1")});
   await hook("payment_intent.succeeded", pi("pi_m1", "m1")); l = await get("listings/m1");

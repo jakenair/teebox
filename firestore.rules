@@ -1632,6 +1632,10 @@ service cloud.firestore {
     match /shopifyClaims/{doc=**} { allow read, write: if false; }
     match /shopifyImports/{doc=**} { allow read, write: if false; }
 
+    // Who is paying for a listing right now, and the payment id (2026-12-15).
+    // Server only: listings are public, so this lives apart from them.
+    match /checkoutHolds/{doc=**} { allow read, write: if false; }
+
     // ─────────────────────────────────────────────
     // DEFAULT DENY
     // ─────────────────────────────────────────────

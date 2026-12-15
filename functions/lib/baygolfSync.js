@@ -95,7 +95,7 @@ async function runSync(deps, o = {}) {
           const cur = (await tx.get(x.ref)).data();
           if (!cur || cur.status === "sold" || cur.status === "removed" || Number(cur.quantitySold || 0) > 0) return "already-sold-or-gone";
           // A buyer is paying right now: never pull it mid-payment; alert instead (checkout re-checks eBay too).
-          if (cur.status === "pending" && cur.pendingPaymentIntentId && ms(cur.pendingUntil) > now) return "mid-checkout";
+          if (cur.status === "pending" && ms(cur.pendingUntil) > now) return "mid-checkout";
           tx.update(x.ref, {status: "removed", removedReason: "seller_sold_elsewhere", removedAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp(), ebayGone: {why: String(v.why || ""), via: "sync", at: FieldValue.serverTimestamp()}});
           return "removed";

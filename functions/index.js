@@ -7,6 +7,7 @@ const {
 const {defineSecret} = require("firebase-functions/params");
 const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
+const HOLD_DOC = require("./lib/checkoutHoldDoc");
 const stripe = require("stripe");
 const disputeReversal = require("./lib/disputeReversal");
 const accountLinking = require("./lib/accountLinking");
@@ -603,6 +604,8 @@ exports.createPaymentIntent = onRequest(
           throw new HttpError(404, "Listing not found");
         }
         const listing = snap.data();
+        // Who is holding it is private (2026-12-15): lib/checkoutHoldDoc.
+        const hold = HOLD_DOC.read(await tx.get(HOLD_DOC.ref(db, listingId)), listing);
 
         if (listing.sellerId === buyerId) {
           throw new HttpError(400, "You cannot buy your own listing");
@@ -615,7 +618,7 @@ exports.createPaymentIntent = onRequest(
         const isExpiredPending =
           effectiveStatus === "pending" && pendingUntilMs < now;
         const isSameBuyerRetry =
-          effectiveStatus === "pending" && listing.pendingBuyer === buyerId;
+          effectiveStatus === "pending" && hold.buyerId === buyerId;
 
         if (!isActive && !isExpiredPending && !isSameBuyerRetry) {
           throw new HttpError(
@@ -661,10 +664,12 @@ exports.createPaymentIntent = onRequest(
         // buyers can keep purchasing remaining units in parallel.
         const isLastUnit = (qty + reservedNow === remaining);
         const newReserved = reservedNow + qty;
+        tx.set(HOLD_DOC.ref(db, listingId), {buyerId,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
         tx.update(listingRef, isLastUnit ? {
           status: "pending",
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          pendingBuyer: buyerId,
+          ...HOLD_DOC.clearLegacy(admin.firestore.FieldValue),
           pendingUntil: admin.firestore.Timestamp.fromMillis(
             now + PENDING_WINDOW_MS
           ),
@@ -675,7 +680,7 @@ exports.createPaymentIntent = onRequest(
           // decrements quantityReserved in the same tx; here we just keep
           // the listing active.
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          pendingBuyer: buyerId,
+          ...HOLD_DOC.clearLegacy(admin.firestore.FieldValue),
           pendingUntil: admin.firestore.Timestamp.fromMillis(
             now + PENDING_WINDOW_MS
           ),
@@ -755,6 +760,7 @@ exports.createPaymentIntent = onRequest(
               update.status = "active";
             }
             tx.update(listingRef, update);
+            tx.delete(HOLD_DOC.ref(db, listingId));
           });
         } catch (rollbackErr) {
           logger.error("createPaymentIntent: rollback failed", rollbackErr);
@@ -802,6 +808,7 @@ exports.createPaymentIntent = onRequest(
                 removedAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
                 pendingBuyer: FV.delete(), pendingUntil: FV.delete(), pendingPaymentIntentId: FV.delete(),
                 quantityReserved: 0, ebayGone: {why: String(ev.why || ""), via: "checkout", at: FV.serverTimestamp()}});
+              tx.delete(HOLD_DOC.ref(db, listingId));
             });
           } catch (goneErr) {
             logger.error("createPaymentIntent: eBay-gone removal failed; releasing hold", goneErr);
@@ -1017,7 +1024,7 @@ exports.createPaymentIntent = onRequest(
         authUser: capiUser, capi, paymentIntent, listingId,
         itemCents: reservation.priceCents, quantity: reservation.qty,
       });
-      await listingRef.update({pendingPaymentIntentId: paymentIntent.id});
+      await HOLD_DOC.ref(db, listingId).set({paymentIntentId: paymentIntent.id}, {merge: true});
       const icStatus = await Promise.race([
         icSend, new Promise((r) => setTimeout(() => r("timeout"), 1500)),
       ]);
@@ -2012,14 +2019,15 @@ async function handlePaymentSucceeded(pi, stripeClient) {
         quantitySold: next.quantitySold,
         quantityReserved: next.quantityReserved,
         ...(next.fullySold ? {
+          // Buyer and order ids are never written here: listings are public,
+          // and orders/{id} already has both (2026-12-15).
           soldAt: admin.firestore.FieldValue.serverTimestamp(),
-          soldTo: buyerId || null,
-          orderId: pi.id,
         } : {}),
         pendingBuyer: admin.firestore.FieldValue.delete(),
         pendingUntil: admin.firestore.FieldValue.delete(),
         pendingPaymentIntentId: admin.firestore.FieldValue.delete(),
       });
+      tx.delete(HOLD_DOC.ref(db, listingId));
     }
   });
 
@@ -2229,8 +2237,10 @@ async function releaseListingOnFailure(pi) {
     const snap = await tx.get(listingRef);
     if (!snap.exists) return;
     const listing = snap.data();
+    const holdRef = HOLD_DOC.ref(db, listingId);
+    const hold = HOLD_DOC.read(await tx.get(holdRef), listing);
 
-    const matchesThisPI = listing.pendingPaymentIntentId === pi.id;
+    const matchesThisPI = hold.paymentIntentId === pi.id;
     const isPending = listing.status === "pending";
     // We decrement quantityReserved whenever this PI matches even on
     // multi-stock listings that stayed `active` — otherwise concurrent
@@ -2240,6 +2250,7 @@ async function releaseListingOnFailure(pi) {
         0, Number(listing.quantityReserved || 0));
     const nextReserved = Math.max(0, curReserved - releasedQty);
 
+    if (matchesThisPI) tx.delete(holdRef);
     if (isPending && matchesThisPI) {
       tx.update(listingRef, {
         status: "active",
@@ -2259,7 +2270,7 @@ async function releaseListingOnFailure(pi) {
         pendingUntil: admin.firestore.FieldValue.delete(),
         pendingPaymentIntentId: admin.firestore.FieldValue.delete(),
       });
-    } else if (curReserved > 0 && listing.pendingPaymentIntentId == null) {
+    } else if (curReserved > 0 && hold.paymentIntentId == null) {
       // Stale reservation cleanup edge-case: no PI pointer but reserved
       // count > 0. Best-effort decrement so we don't leak units.
       tx.update(listingRef, {
@@ -3908,6 +3919,7 @@ exports.releaseExpiredReservations = onSchedule(
           pendingPaymentIntentId: admin.firestore.FieldValue.delete(),
           quantityReserved: admin.firestore.FieldValue.delete(),
         });
+        batch.delete(HOLD_DOC.ref(db, d.id));
         released++;
       }
     });
