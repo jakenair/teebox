@@ -142,6 +142,10 @@
   const fmtC = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   async function postCPI(body) {
+    // A guest coming back to an item they already tapped Pay on: this shows the
+    // server the hold on it is theirs (2026-12-15).
+    const held = window.tbMyHoldPayment && window.tbMyHoldPayment(body.listingId);
+    if (held) body = Object.assign({ heldPaymentId: held }, body);
     const res = await fetch(CLOUD_FUNCTION_URL, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(Object.assign({ guest: true }, body)),
@@ -333,6 +337,7 @@
         ...((window.tbMetaOptedOut && window.tbMetaOptedOut()) ? { metaOptOut: true } : {}),
       });
       if (G !== mine) return;
+      if (window.tbMarkMyHold) window.tbMarkMyHold(G.product.id, String(d.clientSecret).split('_secret')[0]);
       const expected = (G.quote && Number.isFinite(G.quote.itemCents)) ? G.quote.itemCents + (G.quote.shippingCents || 0) : null;
       if (expected != null && d.amountCents !== expected) {
         // Price moved between quote and Pay (e.g. carrier rate). Show it; buyer taps again.

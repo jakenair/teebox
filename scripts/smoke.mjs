@@ -429,10 +429,10 @@ async function setNet(h, profile, label) { await h.cdp.send("Network.emulateNetw
       //    PaymentIntent (never confirmed) and release the hold — only if it is OUR buyer's.
       const jl = BUY_TARGET_FOR_CLEANUP ? await db.doc(`listings/${BUY_TARGET_FOR_CLEANUP}`).get() : null; const d = (jl && jl.data()) || {};
       const holdRef = jl ? db.doc(`checkoutHolds/${BUY_TARGET_FOR_CLEANUP}`) : null; const held = (holdRef && (await holdRef.get()).data()) || {};
-      const heldBy = held.buyerId || d.pendingBuyer || null;
+      const mine = (held.holds || {})[BUYER_UID] || null; const heldBy = mine ? BUYER_UID : (d.pendingBuyer || null);
       clean.buyTargetBefore = jl ? {id: BUY_TARGET_FOR_CLEANUP, status: d.status, quantityReserved: d.quantityReserved || 0, pendingBuyerIsOurs: heldBy === BUYER_UID} : "none";
       if (jl && heldBy === BUYER_UID) {
-        const piId = held.paymentIntentId || d.pendingPaymentIntentId || null;
+        const piId = (mine && mine.paymentIntentId) || d.pendingPaymentIntentId || null;
         if (piId) {
           try {
             const {execFileSync} = await import("node:child_process");
