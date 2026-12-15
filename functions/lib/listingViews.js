@@ -96,6 +96,7 @@ async function recordView({db, FieldValue, listingId, uid, anonId, ip, now}) {
         [tx.get(listingRef), tx.get(markerRef), tx.get(ipRef), tx.get(ipListRef)]);
     if (!ls.exists) return {counted: false, reason: "no-listing"};
     const l = ls.data() || {};
+    if (l.unavailable === true) return {counted: false, reason: "no-listing"};
     if (uid && l.sellerId === uid) return {counted: false, reason: "self"};
     const lastMs = ms.exists && ms.data().lastViewedAt && ms.data().lastViewedAt.toMillis ?
       ms.data().lastViewedAt.toMillis() : (ms.exists ? Number(ms.data().lastViewedMs) || 0 : 0);

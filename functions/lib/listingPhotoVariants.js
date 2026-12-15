@@ -70,8 +70,9 @@ async function writeListingPhotoVariants(bucket, objName, listingId, baseSharp, 
   }
   // Field path photoVariants.<idx> — merges per-index, so concurrent photo
   // uploads for the same listing don't clobber each other.
-  await admin.firestore().doc(`listings/${listingId}`)
-      .update({[`photoVariants.${idx}`]: urls});
+  const db = admin.firestore();
+  await require("./listingVault").withOpen(db, listingId, () => db.doc(`listings/${listingId}`)
+      .update({[`photoVariants.${idx}`]: urls}));
   return urls;
 }
 

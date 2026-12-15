@@ -381,13 +381,16 @@ function defaultDeps() {
 // still saved hidden / awaiting_payouts. Test listings never do. Equality-only
 // queries, no new index.
 async function awaitingListings(db, uid) {
-  const [live, waiting] = await Promise.all([
+  const {VAULT, mergeRows} = require("./listingVault");
+  const waitingIn = (c) => db.collection(c).where("sellerId", "==", uid).where("status", "==", AWAITING_STATUS)
+      .where("hiddenReason", "==", AWAITING_REASON).limit(50).get();
+  const [live, waiting, priv] = await Promise.all([
     db.collection("listings").where("sellerId", "==", uid).where("status", "==", "active").limit(50).get(),
-    db.collection("listings").where("sellerId", "==", uid).where("status", "==", AWAITING_STATUS)
-        .where("hiddenReason", "==", AWAITING_REASON).limit(50).get(),
+    waitingIn("listings"), waitingIn(VAULT),
   ]);
   const {waitsOnPayouts} = require("./listFirstCore");
-  return [...live.docs, ...waiting.docs].map((d) => ({id: d.id, ...d.data()})).filter((l) => waitsOnPayouts(l, l.id));
+  const rows = (docs) => docs.map((d) => ({id: d.id, ...d.data()}));
+  return mergeRows(rows([...live.docs, ...waiting.docs]), rows(priv.docs)).filter((l) => waitsOnPayouts(l, l.id));
 }
 
 /**
@@ -613,13 +616,14 @@ async function runReminderSweep(opts = {}) {
   };
   const FIELDS = ["sellerId", "createdAt", "publishedAt", "isTest", "isTestListing"];
   try {
-    const snap = await db.collection("listings")
+    const snaps = await Promise.all(["listings", require("./listingVault").VAULT].map((c) => db.collection(c)
         .where("status", "==", AWAITING_STATUS)
         .where("hiddenReason", "==", AWAITING_REASON)
         .select(...FIELDS)
-        .limit(1000).get();
-    summary.scanned += snap.size;
-    snap.docs.forEach((d) => {
+        .limit(1000).get()));
+    const waiting = new Map(snaps.flatMap((s) => s.docs).map((d) => [d.id, d])); // once each
+    summary.scanned += waiting.size;
+    waiting.forEach((d) => {
       const sid = (d.data() || {}).sellerId;
       if (sid) heal.add(sid);
       add(d, {status: AWAITING_STATUS, hiddenReason: AWAITING_REASON});

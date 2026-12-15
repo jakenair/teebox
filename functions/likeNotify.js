@@ -52,7 +52,7 @@ exports.notifyLike = onCall(USER_CALLABLE, async (request) => {
 
   // 2. Resolve listing + seller.
   const listingSnap = await db.doc(`listings/${listingId}`).get();
-  if (!listingSnap.exists) return {ok: true, skipped: "listing-gone"};
+  if (!listingSnap.exists || listingSnap.data().unavailable === true) return {ok: true, skipped: "listing-gone"};
   const listing = listingSnap.data() || {};
   const sellerId = listing.sellerId;
   if (!sellerId) return {ok: true, skipped: "no-seller"};

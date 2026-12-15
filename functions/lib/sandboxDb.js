@@ -67,7 +67,7 @@ function mapPath(path) {
 /** @param {object} db Firestore @return {object} guarded handle that speaks the API's own collection names */
 function sandboxDb(db) {
   const strict = strictSandboxDb(db);
-  return Object.freeze({...strict, doc: (p) => strict.doc(mapPath(p)), collection: (p) => strict.collection(mapPath(p))});
+  return Object.freeze({...strict, noVault: true, doc: (p) => strict.doc(mapPath(p)), collection: (p) => strict.collection(mapPath(p))});
 }
 
 module.exports = {sandboxDb, strictSandboxDb, SandboxIsolationError, COLLECTIONS, PREFIX};

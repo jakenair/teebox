@@ -80,8 +80,10 @@ async function collectScorecard(db, auth, now = new Date()) {
   const comments = (await db.collectionGroup("comments").select("createdAt").get()).docs.map((d) => d.data());
 
   // ── Marketplace ───────────────────────────────────────────
-  const listings = (await db.collection("listings").select("status", "sellerId", "createdAt").get())
-      .docs.map((d) => d.data());
+  const {VAULT, mergeRows} = require("./listingVault");
+  const [pub, priv] = await Promise.all(["listings", VAULT].map(async (c) =>
+    (await db.collection(c).select("status", "sellerId", "createdAt", "unavailable").get()).docs.map((d) => ({id: d.id, ...d.data()}))));
+  const listings = mergeRows(pub, priv);
   const active = listings.filter((l) => l.status === "active");
   const views = (await db.collection("listingViews").select("lastViewedAt", "uid").get()).docs.map((d) => d.data());
   const offers = (await db.collection("offers").select("createdAt").get()).docs.map((d) => d.data());

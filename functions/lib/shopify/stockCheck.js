@@ -29,7 +29,7 @@ async function check(deps, {listingId, quantity}) {
   try {
     const [cfg, conn, app, is, lsnap] = await Promise.all([deps.db.doc("config/shopifySync").get(),
       deps.db.doc(`shopifyConnections/${shopDomain}`).get(), deps.db.doc(`shopifyApps/${shopDomain}`).get(),
-      deps.db.doc(`shopifyItems/${itemId}`).get(), deps.db.doc(`listings/${listingId}`).get()]);
+      deps.db.doc(`shopifyItems/${itemId}`).get(), require("../listingVault").get(deps.db, listingId)]);
     const ctx = {cfg: cfg.exists ? cfg.data() : undefined, connection: conn.exists ? conn.data() : null, app: app.exists ? app.data() : null};
     const item = is.exists ? is.data() : null;
     if (!item || item.listingId !== listingId) return {state: "skip", why: "not_synced"};

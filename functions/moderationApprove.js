@@ -25,6 +25,7 @@ const admin = require("firebase-admin");
 const {adminGate} = require("./lib/adminGate");
 const {planApproval, objectPathFromUrl} = require("./lib/photoPrune");
 const {backfillVariantsForPhoto} = require("./lib/listingPhotoVariants");
+const vault = require("./lib/listingVault");
 
 const BUCKET = "teebox-market.firebasestorage.app";
 const FN = {
@@ -49,12 +50,13 @@ exports.approveFlaggedListing = onCall(
       const listingRef = db.collection("listings").doc(listingId);
       const FV = admin.firestore.FieldValue;
 
-      const result = await db.runTransaction(async (tx) => {
+      const result = await vault.withOpen(db, listingId, () => db.runTransaction(async (tx) => {
         const snap = await tx.get(listingRef);
         if (!snap.exists) {
           throw new HttpsError("not-found", "Listing no longer exists");
         }
         const data = snap.data() || {};
+        vault.assertOpen(data);
         const plan = planApproval(data);
         if (plan.noop) {
           // Still drop a stale queue mirror so the card disappears.
@@ -90,7 +92,7 @@ exports.approveFlaggedListing = onCall(
         return {ok: true, noop: false, status: plan.setActive ? "active" : data.status,
           prunedUrl: plan.prunedUrl || null, variantGaps: plan.variantGaps || [],
           photos: plan.photos || data.photos || [], backfilled: 0};
-      });
+      }));
 
       // Variant backfill — outside the transaction, best-effort, bounded.
       if (!result.noop && result.variantGaps.length) {

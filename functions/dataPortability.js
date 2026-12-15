@@ -219,8 +219,10 @@ exports.exportMyData = onCall(
       const [orders, listings, reviews, messages, disputes, offers] = await Promise.all([
         safeBundle("orders", () =>
           collectionByEitherField(db, "orders", "buyerId", "sellerId", uid)),
-        safeBundle("listings", () =>
-          collectionByField(db, "listings", "sellerId", uid)),
+        safeBundle("listings", async () =>
+          require("./lib/listingVault").mergeRows(...await Promise.all([
+            collectionByField(db, "listings", "sellerId", uid),
+            collectionByField(db, "listingsPrivate", "sellerId", uid)]))),
         // MEDIUM-3: reviews schema uses buyerId/sellerId (see firestore.rules:466),
         // not authorId/targetUid. The old field names matched nothing and the
         // export bundle was always empty.

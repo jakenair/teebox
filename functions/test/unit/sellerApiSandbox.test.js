@@ -57,7 +57,9 @@ test("the mapped handle turns API names into sandbox_ names, and refuses every o
     assert.throws(() => s.doc(p), SandboxIsolationError); assert.throws(() => s.collection(p), SandboxIsolationError);
   }
   // Only these entry points exist: no way to the raw handle, a collection group, or recursive delete.
-  assert.deepEqual(Object.keys(s).sort(), ["batch", "collection", "doc", "getAll", "runTransaction"]);
+  // noVault: a flag, not a method (sandbox listings are never moved to listingsPrivate)
+  assert.deepEqual(Object.keys(s).sort(), ["batch", "collection", "doc", "getAll", "noVault", "runTransaction"]);
+  assert.equal(s.noVault, true);
   assert.ok(Object.isFrozen(s));
 });
 

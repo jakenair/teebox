@@ -280,13 +280,14 @@ async function collectMetrics(windowStart, windowEnd) {
 
   // ── Listings ──────────────────────────────────────────────
   try {
-    const snap = await db.collection("listings")
+    const {VAULT, mergeRows} = require("./lib/listingVault");
+    const [pub, priv] = await Promise.all(["listings", VAULT].map(async (c) => (await db.collection(c)
       .where("createdAt", ">=", windowStart)
       .where("createdAt", "<", windowEnd)
-      .get();
-    m.newListingsCount = snap.size;
-    for (const doc of snap.docs) {
-      const data = doc.data() || {};
+      .get()).docs.map((d) => ({...d.data(), id: d.id}))));
+    const rows = mergeRows(pub, priv);
+    m.newListingsCount = rows.length;
+    for (const data of rows) {
       const cat = data.cat || "uncategorized";
       m.newListingsByCategory[cat] = (m.newListingsByCategory[cat] || 0) + 1;
     }
@@ -328,9 +329,11 @@ async function collectMetrics(windowStart, windowEnd) {
   // so this reaches the founder even while SMOKE_ALERT_WEBHOOK is unset.
   const STUCK_FLAGGED_HOURS = 6;
   try {
-    const snap = await db.collection("listings")
+    const found = await Promise.all(["listings", require("./lib/listingVault").VAULT].map((c) => db.collection(c)
       .where("status", "==", "flagged")
-      .get();
+      .get()));
+    const docs = [...new Map(found.flatMap((s) => s.docs).map((d) => [d.id, d])).values()];
+    const snap = {docs, size: docs.length};
     m.stuckFlaggedCount = snap.size;
     if (snap.size > 0) {
       const nowMs = Date.now();

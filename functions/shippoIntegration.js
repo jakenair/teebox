@@ -563,8 +563,7 @@ exports.createShippingLabel = onCall(
       if (!parcel) {
         try {
           if (order.listingId) {
-            const lSnap = await db.collection("listings")
-                .doc(String(order.listingId)).get();
+            const lSnap = await require("./lib/listingVault").get(db, String(order.listingId));
             if (lSnap.exists) {
               ({key: parcelKey, parcel} = SP.parcelForListing(lSnap.data()));
             }
@@ -1020,7 +1019,7 @@ exports.getShippingQuote = onCall(
             "A complete shipping address is required to quote shipping.");
       }
       const db = admin.firestore();
-      const lSnap = await db.collection("listings").doc(listingId).get();
+      const lSnap = await require("./lib/listingVault").get(db, listingId);
       if (!lSnap.exists) {
         throw new HttpsError("not-found", "Listing not found.");
       }
@@ -1099,8 +1098,7 @@ async function repriceCheckout(request) {
       }
 
       const db = admin.firestore();
-      const lSnap = await db.collection("listings")
-          .doc(String(md.listingId || "")).get();
+      const lSnap = await require("./lib/listingVault").get(db, String(md.listingId || ""));
       if (!lSnap.exists) {
         throw new HttpsError("not-found", "Listing not found.");
       }

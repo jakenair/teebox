@@ -115,6 +115,7 @@ const listingsOf = async (uid) => (await db.collection("listings").where("seller
   const browser0 = await chromium.launch();
   // Test only: the page's CSP (correctly) doesn't allow the local emulator ports.
   const ctx = await browser0.newContext({bypassCSP: true});
+  await ctx.route(/cloudfunctions\.net|\.run\.app|facebook\.|tiktok\.|posthog|google-analytics|googletagmanager/, (r) => r.abort()); // a test never reaches a live function or a pixel
   const browser = {newPage: (o) => ctx.newPage(o), close: () => browser0.close()};
 
   // ── Scenario 1: first-time seller, full upload ───────────────────────────
@@ -288,6 +289,7 @@ const listingsOf = async (uid) => (await db.collection("listings").where("seller
 
   // ── Scenario 4: signed out ──────────────────────────────────────────────
   const ctx4 = await browser0.newContext({bypassCSP: true});
+  await ctx4.route(/cloudfunctions\.net|\.run\.app|facebook\.|tiktok\.|posthog|google-analytics|googletagmanager/, (r) => r.abort()); // a test never reaches a live function or a pixel
   const page4 = await ctx4.newPage();
   await page4.goto("http://127.0.0.1:8766/bulk-upload.html?emu=1");
   await page4.waitForSelector("#gate:not(.hidden)");

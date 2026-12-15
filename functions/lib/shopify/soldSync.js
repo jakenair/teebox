@@ -27,6 +27,7 @@
 const config = require("./config");
 const shopApi = require("./shopApi");
 const {connectionUsable} = require("./importer");
+const vault = require("../listingVault");
 
 const ITEM_LEASE_MS = 60000;
 const MAX_STALE_RETRIES = 2;
@@ -120,7 +121,7 @@ async function pushSold(deps, listingId) {
 
   const [cfg, conn, app, lsnap] = await Promise.all([deps.db.doc("config/shopifySync").get(),
     deps.db.doc(`shopifyConnections/${shopDomain}`).get(), deps.db.doc(`shopifyApps/${shopDomain}`).get(),
-    deps.db.doc(`listings/${listingId}`).get()]);
+    vault.get(deps.db, listingId)]);
   const ctx = {cfg: cfg.exists ? cfg.data() : undefined, connection: conn.exists ? conn.data() : null, app: app.exists ? app.data() : null};
   // A paused sync still lowers Shopify stock (pausing stops TeeBox listing
   // changes, not the protection against selling the same unit twice).
@@ -220,9 +221,8 @@ async function noteSoldDecrease(deps, listingId, {revive = false} = {}) {
   const link = await deps.db.doc(`shopifyLinks/${listingId}`).get();
   if (!link.exists) return "not_synced";
   const ref = deps.db.doc(`shopifyItems/${link.data().itemId}`);
-  const lref = deps.db.doc(`listings/${listingId}`);
   return deps.db.runTransaction(async (tx) => {
-    const [is, lsnap] = [await tx.get(ref), await tx.get(lref)];
+    const [is, lsnap] = [await tx.get(ref), await vault.get(deps.db, listingId, tx)];
     if (!is.exists || is.data().listingId !== listingId) return "not_synced";
     const it = is.data();
     const sold = Math.max(0, Number(lsnap.exists && lsnap.data().quantitySold) || 0);

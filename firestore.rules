@@ -126,8 +126,13 @@ service cloud.firestore {
         && underListingRateLimit(request.auth.uid)
         && isValidListingCreate(request.resource.data, listingId);
 
+      // A placeholder (unavailable: true) stands for a listing that is private
+      // (listingsPrivate below): no client may change or delete it, admins included.
+      function isPlaceholder() { return resource.data.get('unavailable', false) == true; }
+
       allow update: if request.auth != null
         && appCheckOk()
+        && !isPlaceholder()
         && resource.data.sellerId == request.auth.uid
         && isValidListingUpdate(request.resource.data, resource.data, listingId);
 
@@ -136,18 +141,20 @@ service cloud.firestore {
       // those two fields plus an updatedAt bump. Used by the manual
       // moderation queue UI (?admin=moderation).
       allow update: if isAdmin()
+        && !isPlaceholder()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
              ['status','moderationFlags','updatedAt']);
 
       allow delete: if request.auth != null
         && appCheckOk()
+        && !isPlaceholder()
         && resource.data.sellerId == request.auth.uid
         && resource.data.get('status', 'active') != 'sold'
         && !inCheckout(resource.data);
 
       // Admin reject — admin emails can delete any listing (for the
       // "Reject + delete" button in the moderation queue).
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && !isPlaceholder();
     }
 
     // Photos field validators. Image moderation lives at the Storage
@@ -1635,6 +1642,14 @@ service cloud.firestore {
     // Who is paying for a listing right now, and the payment id (2026-12-15).
     // Server only: listings are public, so this lives apart from them.
     match /checkoutHolds/{doc=**} { allow read, write: if false; }
+
+    // Listings buyers can't see (hidden, removed, flagged), in full, with why
+    // (2026-12-15). listings/{id} keeps a placeholder. functions/lib/listingVault.
+    match /listingsPrivate/{id} {
+      allow read: if isAdmin()
+        || (request.auth != null && resource.data.sellerId == request.auth.uid);
+      allow write: if false;
+    }
 
     // ─────────────────────────────────────────────
     // DEFAULT DENY

@@ -8,6 +8,7 @@ const {defineSecret} = require("firebase-functions/params");
 const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
 const HOLD_DOC = require("./lib/checkoutHoldDoc");
+const VAULT = require("./lib/listingVault");
 const stripe = require("stripe");
 const disputeReversal = require("./lib/disputeReversal");
 const accountLinking = require("./lib/accountLinking");
@@ -810,6 +811,7 @@ exports.createPaymentIntent = onRequest(
                 quantityReserved: 0, ebayGone: {why: String(ev.why || ""), via: "checkout", at: FV.serverTimestamp()}});
               tx.delete(HOLD_DOC.ref(db, listingId));
             });
+            await VAULT.settle(db, listingId);
           } catch (goneErr) {
             logger.error("createPaymentIntent: eBay-gone removal failed; releasing hold", goneErr);
             await rollbackReservation();
@@ -1149,7 +1151,8 @@ exports.stripeWebhook = onRequest(
           break;
         case "payment_intent.payment_failed":
         case "payment_intent.canceled":
-          await releaseListingOnFailure(event.data.object);
+          await VAULT.withOpen(admin.firestore(), (event.data.object.metadata || {}).listingId,
+              () => releaseListingOnFailure(event.data.object));
           break;
         case "payment_intent.processing":
           await handlePaymentProcessing(event.data.object);
@@ -1538,8 +1541,7 @@ async function handleDisputeOpened(dispute) {
         orderBuyerId = o.buyerId || null;
         orderListingId = o.listingId || null;
         if (o.listingId) {
-          const lsnap = await db.collection("listings").doc(o.listingId)
-              .get().catch(() => null);
+          const lsnap = await VAULT.get(db, o.listingId).catch(() => null);
           if (lsnap && lsnap.exists) {
             listingTitle = lsnap.data().title || listingTitle;
           }
@@ -1792,10 +1794,10 @@ async function handlePaymentProcessing(pi) {
   if (listingId) {
     try {
       // update, not set: never re-create a listing that was deleted.
-      await db.collection("listings").doc(listingId).update({
+      await VAULT.withOpen(db, listingId, () => db.collection("listings").doc(listingId).update({
         pendingUntil:
           admin.firestore.Timestamp.fromMillis(pendingUntilMs),
-      });
+      }));
     } catch (e) {
       logger.warn("payment.processing: listing extend failed", e.message);
     }
@@ -1838,7 +1840,14 @@ async function handleIdentitySessionUpdate(event) {
   await db.collection("users").doc(uid).set(update, {merge: true});
 }
 
+// A sale can land on a listing that was taken down meanwhile: the real record is
+// opened for it, never the placeholder (lib/listingVault).
 async function handlePaymentSucceeded(pi, stripeClient) {
+  const {listingId} = pi.metadata || {};
+  return VAULT.withOpen(admin.firestore(), listingId, () => recordPaidOrder(pi, stripeClient));
+}
+
+async function recordPaidOrder(pi, stripeClient) {
   const db = admin.firestore();
   const {
     listingId,
@@ -1929,6 +1938,8 @@ async function handlePaymentSucceeded(pi, stripeClient) {
       alreadyProcessed = true;
       return;
     }
+
+    if (listingSnap && listingSnap.exists) VAULT.assertOpen(listingSnap.data());
 
     // Nothing to sell: no order (so no "you sold it" email), just a record
     // and, right after this transaction, a full refund.
@@ -2237,6 +2248,7 @@ async function releaseListingOnFailure(pi) {
     const snap = await tx.get(listingRef);
     if (!snap.exists) return;
     const listing = snap.data();
+    VAULT.assertOpen(listing);
     const holdRef = HOLD_DOC.ref(db, listingId);
     const hold = HOLD_DOC.read(await tx.get(holdRef), listing);
 
@@ -2562,18 +2574,29 @@ exports.deleteUserAccount = onCall({
     if (listingsCursor) q = q.startAfter(listingsCursor);
     const snap = await q.get();
     if (snap.empty) break;
+    const gone = {status: "removed", removedAt: now, removedReason: "seller_account_deleted"};
     const batch = db.batch();
     snap.forEach((doc) => {
-      batch.update(doc.ref, {
-        status: "removed",
-        removedAt: now,
-        removedReason: "seller_account_deleted",
-      });
+      // Already private: the placeholder says nothing, the record is marked below.
+      if (!VAULT.isPlaceholder(doc.data())) batch.update(doc.ref, gone);
     });
     await batch.commit();
+    await VAULT.closeMany(db, snap.docs.map((d) => d.id));
     listingsTouched += snap.size;
     if (snap.size < LISTINGS_PAGE) break;
     listingsCursor = snap.docs[snap.docs.length - 1];
+  }
+  for (let after = null; ;) {
+    let q = db.collection(VAULT.VAULT).where("sellerId", "==", uid).orderBy("__name__").limit(LISTINGS_PAGE);
+    if (after) q = q.startAfter(after);
+    const snap = await q.get();
+    const batch = db.batch();
+    snap.forEach((d) => {
+      batch.update(d.ref, {status: "removed", removedAt: now, removedReason: "seller_account_deleted"});
+    });
+    if (!snap.empty) await batch.commit();
+    if (snap.size < LISTINGS_PAGE) break;
+    after = snap.docs[snap.docs.length - 1];
   }
 
   // ── 2. Recursively delete user-owned subcollections. These hold PII
@@ -3249,7 +3272,7 @@ exports.incrementListingView = onCall(
       : 0;
     const withinWindow = now - lastViewedMs < TWENTY_FOUR_HOURS_MS;
 
-    if (!withinWindow) {
+    if (!withinWindow && !VAULT.isPlaceholder((await listingRef.get()).data())) {
       // Pick a random shard so concurrent viewers spread their
       // writes across 10 fields instead of contending on one.
       const shard = Math.floor(Math.random() * VIEW_SHARD_COUNT);
@@ -3364,7 +3387,9 @@ exports.incrementListingMessage = onDocumentCreated(
         return;
       }
 
-      await db.collection("listings").doc(listingId).update({
+      const lref = db.collection("listings").doc(listingId);
+      const priv = VAULT.isPlaceholder((await lref.get()).data());
+      await (priv ? db.collection(VAULT.VAULT).doc(listingId) : lref).update({
         messageCount: admin.firestore.FieldValue.increment(1),
       });
     } catch (err) {
@@ -3700,6 +3725,7 @@ exports.banUser = onCall(
       removedReason: "admin_ban",
     }));
     await batch.commit();
+    await VAULT.closeMany(db, ls.docs.map((d) => d.id));
   }
   await logAdminAction(req, "ban_user", "user", uid, reason, {listingsRemoved: ls.size});
   return {ok: true, listingsRemoved: ls.size};
@@ -3739,11 +3765,12 @@ exports.takeDownListing = onCall(
   if (!listingId || typeof listingId !== "string") {
     throw new HttpsError("invalid-argument", "listingId required");
   }
-  await admin.firestore().doc(`listings/${listingId}`).update({
+  const db = admin.firestore();
+  await VAULT.withOpen(db, listingId, () => db.doc(`listings/${listingId}`).update({
     status: "removed",
     removedAt: admin.firestore.FieldValue.serverTimestamp(),
     removedReason: String(reason || "admin_takedown").slice(0, 200),
-  });
+  }));
   await logAdminAction(req, "take_down_listing", "listing", listingId, reason);
   return {ok: true};
 });
@@ -4464,6 +4491,20 @@ const {
   clearAutoFlagIfClean,
   AUTO_FLAG_SOURCE,
 } = require("./lib/autoClearFlag");
+// A flagged listing is private (lib/listingVault): open it for the check, and
+// close it again if it stays off sale. Any other listing is left alone.
+async function releaseFlagIfClean(args) {
+  try {
+    const db = admin.firestore();
+    const real = await VAULT.get(db, args.listingId);
+    if (!real.exists || real.data().status !== "flagged") return false;
+    return await VAULT.withOpen(db, args.listingId, () => clearAutoFlagIfClean(
+        {db, FieldValue: admin.firestore.FieldValue, logger}, args));
+  } catch (e) {
+    logger.error("releaseFlagIfClean failed", args.listingId, e && e.message);
+    return false;
+  }
+}
 
 function describeSafeSearchTrip(annotation) {
   if (!annotation) return "unknown";
@@ -4601,9 +4642,11 @@ exports.optimizeListingPhoto = require("firebase-functions/v2/storage")
         const listingRef = db.collection("listings").doc(fListingId);
         let listingData = null;
         try {
-          const snap = await listingRef.get();
-          if (snap.exists) {
+          await VAULT.withOpen(db, listingRef.id, async () => {
+            const snap = await listingRef.get();
+            if (!snap.exists) return;
             listingData = snap.data();
+            VAULT.assertOpen(listingData);
             await listingRef.update({
               ...flagStatus(listingData),
               moderationFlags: {
@@ -4614,7 +4657,7 @@ exports.optimizeListingPhoto = require("firebase-functions/v2/storage")
               },
               updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
-          }
+          });
         } catch (e) {
           logger.error("imageProcessError: listing flag write failed",
               fListingId, e);
@@ -4692,9 +4735,11 @@ exports.optimizeListingPhoto = require("firebase-functions/v2/storage")
         const listingRef = db.collection("listings").doc(listingId);
         let listingData = null;
         try {
-          const snap = await listingRef.get();
-          if (snap.exists) {
+          await VAULT.withOpen(db, listingRef.id, async () => {
+            const snap = await listingRef.get();
+            if (!snap.exists) return;
             listingData = snap.data();
+            VAULT.assertOpen(listingData);
             await listingRef.update({
               ...flagStatus(listingData),
               moderationFlags: {
@@ -4705,7 +4750,7 @@ exports.optimizeListingPhoto = require("firebase-functions/v2/storage")
               },
               updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
-          }
+          });
         } catch (e) {
           logger.error("imageScanError: listing flag write failed", listingId, e);
         }
@@ -4760,8 +4805,7 @@ exports.optimizeListingPhoto = require("firebase-functions/v2/storage")
         // firestore.rules blocks the status transition and updateListing
         // never touches status, so re-uploading a good photo changed nothing
         // and the listing stayed invisible until an admin intervened.
-        await clearAutoFlagIfClean(
-            {db: admin.firestore(), FieldValue: admin.firestore.FieldValue, logger},
+        await releaseFlagIfClean(
             {listingId, sellerId, objPath: obj.name, annotation: safeSearch});
         return;
       }
@@ -4800,21 +4844,26 @@ exports.optimizeListingPhoto = require("firebase-functions/v2/storage")
       let listingData = null;
       let pruned = {update: null, empty: false, removedUrl: null};
       try {
-        const snap = await listingRef.get();
-        if (!snap.exists) {
+        const found = await VAULT.withOpen(db, listingId, async () => {
+          const snap = await listingRef.get();
+          if (!snap.exists) return false;
+          listingData = snap.data();
+          VAULT.assertOpen(listingData);
+          pruned = pruneAtDeletion(listingData, obj.name,
+              {reason, source: AUTO_FLAG_SOURCE, signals: safeSearch || {}});
+          pruned.update.moderationFlags.flaggedAt = admin.firestore.FieldValue.serverTimestamp();
+          pruned.update.updatedAt = admin.firestore.FieldValue.serverTimestamp();
+          await listingRef.update(pruned.update);
+          logger.info("moderation: photo pruned from listing", {
+            listingId, removedUrl: !!pruned.removedUrl,
+            photosLeft: (pruned.update.photos || listingData.photos || []).length,
+          });
+          return true;
+        });
+        if (!found) {
           logger.info("moderation: listing already gone, skipping flag", listingId);
           return;
         }
-        listingData = snap.data();
-        pruned = pruneAtDeletion(listingData, obj.name,
-            {reason, source: AUTO_FLAG_SOURCE, signals: safeSearch || {}});
-        pruned.update.moderationFlags.flaggedAt = admin.firestore.FieldValue.serverTimestamp();
-        pruned.update.updatedAt = admin.firestore.FieldValue.serverTimestamp();
-        await listingRef.update(pruned.update);
-        logger.info("moderation: photo pruned from listing", {
-          listingId, removedUrl: !!pruned.removedUrl,
-          photosLeft: (pruned.update.photos || listingData.photos || []).length,
-        });
       } catch (e) {
         logger.error("moderation: listing flag write failed", listingId, e);
       }
@@ -5228,7 +5277,7 @@ exports.notifyOnOfferCreated = onDocumentCreated(
       const [seller, buyer, listingSnap] = await Promise.all([
         lookupUser(offer.sellerId),
         lookupUser(offer.buyerId),
-        db.collection("listings").doc(offer.listingId || "").get().catch(() => null),
+        offer.listingId ? VAULT.get(db, offer.listingId).catch(() => null) : null,
       ]);
       const listing = (listingSnap && listingSnap.exists) ? listingSnap.data() : {};
       const listingTitle = listing.title || "your listing";
@@ -5300,7 +5349,7 @@ exports.notifyOnOfferUpdated = onDocumentUpdated(
       const [buyer, seller, listingSnap] = await Promise.all([
         lookupUser(after.buyerId),
         lookupUser(after.sellerId),
-        db.collection("listings").doc(after.listingId || "").get().catch(() => null),
+        after.listingId ? VAULT.get(db, after.listingId).catch(() => null) : null,
       ]);
       const listing = (listingSnap && listingSnap.exists) ? listingSnap.data() : {};
       const listingTitle = listing.title || "the listing";
@@ -6420,7 +6469,7 @@ exports.refundOrder = onCall(
         throw new HttpsError(
           "failed-precondition", "Refund the order before choosing.");
       }
-      return db.runTransaction(async (tx) => {
+      return VAULT.withOpen(db, pre.listingId, () => db.runTransaction(async (tx) => {
         const oSnap = await tx.get(orderRef);
         const o = oSnap.data() || {};
         // "no" can still become "yes" later (a seller cannot reactivate a
@@ -6431,6 +6480,7 @@ exports.refundOrder = onCall(
         const lRef = o.listingId ?
           db.collection("listings").doc(o.listingId) : null;
         const lSnap = lRef ? await tx.get(lRef) : null;
+        if (lSnap && lSnap.exists) VAULT.assertOpen(lSnap.data());
         const d = refundRelist.decide(
             lSnap && lSnap.exists ? lSnap.data() : null,
             Math.max(1, Number(o.quantity || 1)), orderId, relist);
@@ -6443,7 +6493,7 @@ exports.refundOrder = onCall(
           relistDecidedBy: request.auth.uid,
         });
         return {relistOffer: answer, result: d.result};
-      });
+      }));
     }
 
     if (pre.refunded && !Number.isFinite(Number(amount))) {
@@ -6540,7 +6590,7 @@ exports.refundOrder = onCall(
     let lastMirrorErr = null;
     for (let attempt = 1; attempt <= 3 && !mirrored; attempt++) {
       try {
-        await db.runTransaction(async (tx) => {
+        await VAULT.withOpen(db, pre.listingId, () => db.runTransaction(async (tx) => {
           const orderSnap = await tx.get(orderRef);
           if (!orderSnap.exists) {
             throw new Error(`order ${orderId} vanished mid-refund`);
@@ -6560,6 +6610,7 @@ exports.refundOrder = onCall(
           if (listingId) {
             listingRef = db.collection("listings").doc(listingId);
             listingSnap = await tx.get(listingRef);
+            if (listingSnap.exists) VAULT.assertOpen(listingSnap.data());
           }
 
           const orderUpdate = {
@@ -6591,7 +6642,7 @@ exports.refundOrder = onCall(
             relistOffer = offer;
           }
           tx.update(orderRef, orderUpdate);
-        });
+        }));
         mirrored = true;
       } catch (mirrorErr) {
         lastMirrorErr = mirrorErr;
@@ -7124,7 +7175,7 @@ exports.updateListing = onCall(USER_CALLABLE, async (request) => {
 
   const db = admin.firestore();
   const ref = db.collection("listings").doc(listingId);
-  const snap = await ref.get();
+  const snap = await VAULT.get(db, listingId); // the seller's own, also when buyers can't see it
   if (!snap.exists) {
     throw new HttpsError("not-found", "Listing not found.");
   }
@@ -7365,7 +7416,10 @@ exports.updateListing = onCall(USER_CALLABLE, async (request) => {
   }
 
   try {
-    await ref.update(update);
+    await VAULT.withOpen(db, listingId, async () => {
+      if (snap.private) VAULT.assertOpen((await ref.get()).data());
+      await ref.update(update);
+    }, {sellerId: uid});
   } catch (e) {
     logger.error("updateListing write failed", e);
     throw new HttpsError("internal", "Could not save your changes.");
@@ -7373,8 +7427,7 @@ exports.updateListing = onCall(USER_CALLABLE, async (request) => {
   // Removing the photo that failed its check may be all a flagged listing
   // needed; there is no new upload to trigger a re-scan in that case.
   if (photosChanged && status === "flagged") {
-    await clearAutoFlagIfClean({db, FieldValue: admin.firestore.FieldValue, logger},
-        {listingId, sellerId: uid, objPath: "", annotation: null})
+    await releaseFlagIfClean({listingId, sellerId: uid, objPath: "", annotation: null})
         .catch((e) => logger.warn("updateListing: flag re-check failed", {listingId, error: String(e && e.message || e)}));
   }
   // Storage GC for photos the seller removed (after the write, best-effort;
@@ -8179,8 +8232,7 @@ exports.sendMessage = onCall(USER_CALLABLE, async (request) => {
   // listing closes sending. History stays readable; only the send stops.
   if (conv.listingId) {
     try {
-      const lSnap = await db.collection("listings")
-          .doc(String(conv.listingId)).get();
+      const lSnap = await VAULT.get(db, String(conv.listingId));
       const lStatus = lSnap.exists ?
         ((lSnap.data() || {}).status || "active") : "missing";
       if (lStatus === "removed" || lStatus === "missing") {
@@ -8999,3 +9051,17 @@ exports.baygolfGuardOnCreate = baygolfGuard.baygolfGuardOnCreate;
 exports.baygolfGuardHourly = baygolfGuard.baygolfGuardHourly;
 // 2026-12-09: Bay Golf eBay sync (hot every 3 h, rest daily; removes listings sold/ended on eBay).
 exports.baygolfEbaySync = require("./baygolfEbaySync").baygolfEbaySync;
+
+// ─────────────────────────────────────────────────────────────
+// listingVaultSweep (scheduled, every 5 minutes)
+//   Listings buyers can't see are private (lib/listingVault). Every path that
+//   hides one closes it itself; this closes whatever a path missed, and new
+//   listings once their photos are on.
+// ─────────────────────────────────────────────────────────────
+exports.listingVaultSweep = onSchedule(
+  {...SCHEDULED_BATCH, schedule: "every 5 minutes", timeoutSeconds: 120, maxInstances: 1},
+  async () => {
+    const r = await VAULT.sweep(admin.firestore());
+    if (r.checked) logger.info("listingVaultSweep", r);
+  },
+);
