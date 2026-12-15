@@ -8724,6 +8724,8 @@ Object.assign(exports, require("./metaCapi"));
 Object.assign(exports, require("./metaFeed"));
 // Public TikTok catalog feed + its JPEG images (/feeds/**). See tiktokCatalog.js.
 exports.tiktokCatalog = require("./tiktokCatalog").tiktokCatalog;
+// Public listing search over every live listing. See searchListings.js.
+exports.searchListings = require("./searchListings").searchListings;
 // r417: client-reported listing post failures → log + throttled ops alert.
 Object.assign(exports, require("./listingFailures"));
 // 2026-11-17: AI price estimate stamped on new listings (For You overpriced rule).

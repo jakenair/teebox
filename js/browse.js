@@ -77,13 +77,32 @@
   const LOFT_RANGE = { driver: [7, 13, 0.5], fairway: [13, 21, 0.5], hybrid: [16, 28, 0.5], wedge: [40, 64, 1] };
   const loftLabel = (v) => (v === 'Other' ? 'Other' : v + '°');
   const loftOn = (f) => !!f.loft && (SPEC_FILTERS[f.cat] || []).includes('loft');
+  // 2026-12-14: results come from the searchListings function (js/search.js),
+  // which sees every live listing; window.PRODUCTS holds only the newest few
+  // hundred. remote.items is the full set for the open search / category. If
+  // the server can't answer (remote.failed), everything below works from
+  // window.PRODUCTS page by page, as before.
+  let remote = { key: null, items: null, failed: false };
+  const pool = () => remote.items || window.PRODUCTS || [];
+  function loadRemote() {
+    if (!window.TBSearch) { remote = { key: null, items: null, failed: true }; return; }
+    const opts = { q: bf.q, cat: bf.q ? 'all' : bf.cat };
+    const key = JSON.stringify(opts);
+    const mine = remote = { key, items: null, failed: false };
+    const done = () => { if (remote === mine && isOpen() && !$('browseResults').hidden) rerender(); };
+    window.TBSearch.fetch(opts).then((items) => { mine.items = items; }, () => { mine.failed = true; }).then(done);
+  }
+  const waiting = () => !remote.items && !remote.failed;
+
   function filtered(f) {
     if (typeof window.applyFilters !== 'function') return [];
-    let out = window.applyFilters(window.PRODUCTS || [], f);
+    // The server has already matched the search words.
+    if (remote.items && f.q) f = Object.assign({}, f, { q: null });
+    let out = window.applyFilters(pool(), f);
     // Headcovers have their own tile, so the Accessories tile leaves them out
     // (whatever the Headcovers tile shows, minus nothing else).
     if (f.cat === 'accessories' && !f.q) {
-      const hc = new Set(window.applyFilters(window.PRODUCTS || [], blank('headcovers')).map((p) => String(p.id)));
+      const hc = new Set(window.applyFilters(pool(), blank('headcovers')).map((p) => String(p.id)));
       if (hc.size) out = out.filter((p) => !hc.has(String(p.id)));
     }
     return loftOn(f) ? out.filter((p) => loftOf(p) === f.loft) : out;
@@ -155,6 +174,8 @@
     document.querySelectorAll('.bottom-nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'home'));
   }
   window.openBrowse = openBrowse;
+  // The search overlay's Enter / "See all": results on their own page and URL.
+  window.openBrowseSearch = (q) => { openBrowse(); openCat('all', String(q || '').trim()); };
   window.closeBrowse = closeBrowse;
 
   function showTiles() {
@@ -181,6 +202,7 @@
     $('browseHome').hidden = true;
     $('browseResults').hidden = false;
     $('browseScroll').scrollTop = 0;
+    loadRemote();
     renderFilterPanel();
     renderResults();
     syncUrl();
@@ -288,7 +310,7 @@
     updateSentinel();
   }
 
-  const moreRemote = () => window.__feedHasMore === true && typeof window.fetchMoreListings === 'function';
+  const moreRemote = () => !remote.items && window.__feedHasMore === true && typeof window.fetchMoreListings === 'function';
   function updateSentinel() {
     const s = $('browseSentinel');
     const canAuto = shown < list.length || (moreRemote() && budget > 0);
@@ -307,7 +329,7 @@
   }
 
   async function grow() {
-    if (fetching) return;
+    if (fetching || waiting()) return;
     if (shown < list.length) { append(PAGE); return; }
     if (!moreRemote() || budget <= 0) { updateSentinel(); if (!list.length) showEmpty(); return; }
     fetching = true;
@@ -369,7 +391,7 @@
       ? '<div class="cat-empty-title">No matches for these filters</div>' +
         '<div class="cat-empty-sub">Try a wider price range, or remove a filter or two.</div>' +
         '<button type="button" class="btn-primary" data-action="browse-clear-all">Clear all filters</button>'
-      : `<div class="cat-empty-title">Nothing in ${esc(what)} right now</div>` +
+      : `<div class="cat-empty-title">${bf.q ? 'No results for' : 'Nothing in'} ${esc(what)}${bf.q ? '' : ' right now'}</div>` +
         '<div class="cat-empty-sub">New gear lands daily. Check back soon, or look through another category.</div>' +
         '<button type="button" class="btn-primary" data-action="browse-back">All categories</button>';
     el.hidden = false;
@@ -378,6 +400,13 @@
   function renderResults() {
     budget = BUDGET;
     renderChips();
+    if (waiting()) {
+      list = []; shown = 0;
+      $('browseGrid').innerHTML = '<div class="sk-card"><div class="sk sk-img"></div><div class="sk sk-line short"></div><div class="sk sk-line long"></div><div class="sk sk-line short"></div></div>'.repeat(8);
+      $('browseEmpty').hidden = true; $('browseMore').hidden = true; $('browseSentinel').hidden = true;
+      $('browseResCount').textContent = '';
+      return;
+    }
     list = filtered(bf);
     shown = 0;
     $('browseGrid').innerHTML = '';
@@ -479,8 +508,10 @@
       new MutationObserver(() => {
         const open = so.classList.contains('open');
         const f = window.__filter || {};
-        if (open && !wasOpen) { q0 = f.q; c0 = f.cat; }
-        if (!open && wasOpen && isOpen() && (f.q !== q0 || f.cat !== c0)) closeBrowse();
+        const fq = f.q || null;
+        if (open && !wasOpen) { q0 = fq; c0 = f.cat; }
+        // A search that opened its results here leaves the home filter alone.
+        if (!open && wasOpen && isOpen() && (fq !== q0 || f.cat !== c0)) closeBrowse();
         wasOpen = open;
       }).observe(so, { attributes: true, attributeFilter: ['class'] });
     }

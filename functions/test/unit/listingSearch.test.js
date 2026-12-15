@@ -1,0 +1,98 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const zlib = require("zlib");
+const S = require("../../lib/listingSearch");
+const {isTestListingDoc} = require("../../lib/testAccounts");
+const {_search} = require("../../searchListings");
+
+let n = 0;
+const L = (o) => Object.assign({status: "active", photos: ["https://x/p.jpg"], title: "Item", brand: "", cat: "clubs",
+  sellerId: "s1", ask: 10, createdAt: {toMillis: () => 1000}}, o, {_id: o.id || "l" + (++n)});
+const entries = (list) => list.map((d) => S.toEntry(d._id, d, isTestListingDoc)).filter(Boolean);
+const titles = (list, q) => S.search(entries(list), typeof q === "string" ? {q} : q).map((c) => c.title);
+
+test("a word matches from its start, never from the middle", () => {
+  const list = [L({title: "Ping G430 Driver", brand: "Ping"}), L({title: "Free shipping stamping kit"})];
+  assert.deepEqual(titles(list, "ping"), ["Ping G430 Driver"]);
+  assert.deepEqual(titles(list, "PING g43"), ["Ping G430 Driver"]);
+});
+test("every word must match, in any order and across title, brand and category", () => {
+  const list = [L({title: "Newport 2", brand: "Scotty Cameron", specCategory: "putter"}), L({title: "Cameron jacket"})];
+  assert.deepEqual(titles(list, "putter scotty"), ["Newport 2"]);
+  assert.deepEqual(titles(list, "scotty jacket"), []);
+});
+test("plurals and split or joined names", () => {
+  const list = [L({title: "T100 Iron Set", brand: "Titleist", specCategory: "iron-set"}), L({title: "TaylorMade Qi10 Driver"})];
+  assert.deepEqual(titles(list, "t 100"), ["T100 Iron Set"]);
+  assert.deepEqual(titles(list, "taylor made drivers"), ["TaylorMade Qi10 Driver"]);
+  assert.deepEqual(titles([L({title: "T-100 irons"})], "t100"), ["T-100 irons"]);
+});
+test("descriptions count only when nothing else matched", () => {
+  const list = [L({title: "Ping Anser"}), L({title: "Odyssey putter", desc: "similar to a Ping, has a ballmark"})];
+  assert.deepEqual(titles(list, "ping"), ["Ping Anser"]);
+  assert.deepEqual(titles(list, "ballmark"), ["Odyssey putter"]);
+});
+test("only symbols finds nothing; an empty search lists everything, newest first", () => {
+  const list = [L({title: "old"}), L({title: "new", createdAt: {toMillis: () => 5000}})];
+  assert.deepEqual(titles(list, "!!!"), []);
+  assert.deepEqual(titles(list, {}), ["new", "old"]);
+});
+test("never shows sold, hidden, removed, flagged, expired, photo-less or test listings", () => {
+  const bad = ["sold", "hidden", "removed", "flagged", "expired", undefined].map((status) => L({status}))
+      .concat(L({photos: []}), L({photos: null}), L({isTest: true}), L({id: "mg_1"}), L({sellerId: "qa_1"}));
+  assert.equal(entries(bad).length, 0);
+  assert.equal(entries([L({status: "pending"})]).length, 1);
+});
+test("the category filter drops other clubs and keeps anything unsure", () => {
+  const list = [L({title: "a", specCategory: "putter"}), L({title: "b", specCategory: "driver"}),
+    L({title: "c", specCategory: "other"}), L({title: "d"})];
+  assert.deepEqual(titles(list, {cat: "putter"}).sort(), ["a", "c", "d"]);
+  assert.equal(titles(list, {cat: "vintage"}).length, 4);
+  assert.equal(titles([L({title: "i", specCategory: "single-iron"})], {cat: "irons"}).length, 1);
+});
+test("brand is exact, ignoring capitals", () => {
+  assert.deepEqual(titles([L({title: "a", brand: "RAM"}), L({title: "b", brand: "Rambler"})], {brand: "ram"}), ["a"]);
+});
+test("the answer carries no description or unexpected fields", () => {
+  const [c] = S.search(entries([L({desc: "call me", shippingFrom: {line1: "x"}, aiNotes: "y"})]), {});
+  assert.ok(!JSON.stringify(c).match(/call me|shippingFrom|aiNotes|line1/));
+});
+
+function fakeRes() {
+  const r = {headers: {}, code: 0, body: null};
+  r.set = (k, v) => (r.headers[k.toLowerCase()] = v, r);
+  r.status = (c) => (r.code = c, r);
+  r.send = r.json = (b) => (r.body = b, r);
+  return r;
+}
+const req = (query, o = {}) => ({method: "GET", query, get: () => o.enc || ""});
+
+test("endpoint: answers, gzips, caches the catalog, rejects other methods", async () => {
+  _search.reset();
+  let loads = 0;
+  const load = async () => (loads++, entries([L({title: "Ping Zing"})]));
+  const a = fakeRes();
+  await _search.handle(req({q: "ping"}), a, load);
+  assert.equal(a.code, 200);
+  assert.equal(JSON.parse(a.body).total, 1);
+  const b = fakeRes();
+  await _search.handle(req({q: ["x"], cat: {a: 1}}, {enc: "gzip, br"}), b, load);
+  assert.equal(JSON.parse(zlib.gunzipSync(b.body)).total, 1);
+  assert.equal(loads, 1);
+  const c = fakeRes();
+  await _search.handle({...req({}), method: "POST"}, c, load);
+  assert.equal(c.code, 405);
+});
+test("endpoint: a failed reload serves the last copy; with none it answers 500, uncached", async () => {
+  _search.reset();
+  const fail = async () => {
+    throw new Error("down");
+  };
+  const a = fakeRes();
+  await _search.handle(req({}), a, fail);
+  assert.equal(a.code, 500);
+  assert.equal(a.headers["cache-control"], "no-store");
+  await _search.entries(1, async () => entries([L({})]));
+  assert.equal((await _search.entries(1 + _search.CACHE_MS * 2, fail)).length, 1);
+});

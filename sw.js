@@ -1,6 +1,6 @@
 // TeeBox service worker — app-shell caching + offline fallback.
 // Bump CACHE_VERSION to invalidate the old cache after a deploy.
-const CACHE_VERSION = 'teebox-v1-2026-12-13-r471';
+const CACHE_VERSION = 'teebox-v1-2026-12-14-r472';
 // r354: the split scripts are referenced with ?v=<rev> from index.html so a new
 // page never runs against a stale cached script. Precache the same URLs.
 const REV = (CACHE_VERSION.match(/r\d+$/) || [''])[0];
@@ -19,6 +19,7 @@ const SHELL = [
   '/js/app-main.js?v=' + REV,
   '/js/checkout-guest.js?v=' + REV,
   '/js/grid-window.js?v=' + REV,
+  '/js/search.js?v=' + REV,
   '/js/browse.js?v=' + REV,
   '/js/pull-refresh.js?v=' + REV,
   '/js/deeplinks.js?v=' + REV,
