@@ -81,17 +81,15 @@ const paid = (pi) => ({...pi, currency: "usd", livemode: false, latest_charge: "
   await list("p1");
   let r = await buy("p1", t1); assert.equal(r.s, 200, JSON.stringify(r.b));
   let l = await get("listings/p1"); let h = await get("checkoutHolds/p1"); const pi1 = PIS[0];
-  assert.deepEqual([l.status, l.quantityReserved, !!l.pendingUntil, h.buyerId, h.paymentIntentId], ["pending", 1, true, "buyer1", pi1.id]);
+  assert.deepEqual([l.status, l.quantityReserved, !!l.pendingUntil, Object.keys(h.holds).join(), h.holds.buyer1.paymentIntentId], ["pending", 1, true, "buyer1", pi1.id]);
   await clean("p1", "held"); ok("checkout holds the item; buyer and payment id are only in the private hold");
   for (const [who, tok] of [["signed out", null], ["another member", t2], ["the seller", ts], ["the buyer", t1]]) {
     assert.equal((await pub("checkoutHolds/p1", tok)).s, 403, who);
   }
   ok("the private hold is refused to everyone: signed out, other members, seller, buyer");
-  assert.equal((await buy("p1", t2)).s, 409); assert.equal((await get("checkoutHolds/p1")).buyerId, "buyer1"); ok("a second buyer is refused and the hold stays put");
-  const again = await buy("p1", t1);
-  l = await get("listings/p1"); h = await get("checkoutHolds/p1");
-  console.log("   same buyer tries again:", again.s, JSON.stringify(again.b).slice(0, 90), "reserved", l.quantityReserved);
-  const live = PIS.find((p) => p.id === h.paymentIntentId);
+  assert.equal((await buy("p1", t2)).s, 409); assert.equal(Object.keys((await get("checkoutHolds/p1")).holds).join(), "buyer1"); ok("a second buyer is refused and the hold stays put");
+  const again = await buy("p1", t1); assert.equal(again.s, 200, JSON.stringify(again.b)); h = await get("checkoutHolds/p1");
+  const live = PIS.find((p) => p.id === h.holds.buyer1.paymentIntentId);
   r = await hook("payment_intent.succeeded", paid(live)); assert.equal(r.s, 200);
   l = await get("listings/p1"); const o = await get("orders/" + live.id);
   assert.deepEqual([l.status, l.quantitySold, l.quantityReserved, l.soldTo, l.orderId, !!l.soldAt, await get("checkoutHolds/p1")], ["sold", 1, 0, undefined, undefined, true, null]);

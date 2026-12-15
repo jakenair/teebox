@@ -90,7 +90,7 @@ const L = (sellerId, o) => ({title: "QA wedge", brand: "PowerBilt", cat: "access
   // import still for sale
   await db.doc("listings/b1").set(L(BG, {ebaySourceItemId: "318901649935"}));
   r = await buy("b1"); assert.equal(r.s, 200, JSON.stringify(r.b)); assert.deepEqual(EBAY.calls, ["318901649935"]); assert.equal(PIS.length, 3);
-  let l = await get("listings/b1"); assert.equal(l.status, "pending"); assert.equal(l.pendingBuyer, undefined); assert.equal((await get("checkoutHolds/b1")).buyerId, "buyer1"); ok("import in stock on eBay: 1 check, sale proceeds normally (reserved)");
+  let l = await get("listings/b1"); assert.equal(l.status, "pending"); assert.equal(l.pendingBuyer, undefined); assert.equal(Object.keys((await get("checkoutHolds/b1")).holds).join(), "buyer1"); ok("import in stock on eBay: 1 check, sale proceeds normally (reserved)");
   // sold on eBay (404) and out of stock: refused, removed, no PaymentIntent
   for (const [lid, item, mode] of [["b2", "318901649936", 404], ["b3", "318901649937", "OUT_OF_STOCK"]]) {
     EBAY.mode[item] = mode; await db.doc("listings/" + lid).set(L(BG, {ebaySourceItemId: item}));

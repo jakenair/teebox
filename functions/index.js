@@ -407,6 +407,8 @@ exports.createPaymentIntent = onRequest(
     // synthetic id only. Signed-in buyers are unchanged.
     const capiUser = isGuest ? {uid: buyerId} : authUser;
     const quoteOnly = isGuest && guestBody.quoteOnly === true;
+    const heldPaymentId = isGuest && typeof guestBody.heldPaymentId === "string" &&
+      /^pi_[A-Za-z0-9_]{6,80}$/.test(guestBody.heldPaymentId) ? guestBody.heldPaymentId : null;
 
     // `shippingAware: true` marks a Structure-2 client that renders the
     // shipping line in its order summary. Absent (stale/legacy client) the
@@ -562,9 +564,12 @@ exports.createPaymentIntent = onRequest(
           // Same availability + seller money gate as a real checkout.
           const st = lp.status || "active";
           const pu = lp.pendingUntil && lp.pendingUntil.toMillis ? lp.pendingUntil.toMillis() : 0;
-          const avail = Math.max(1, Number(lp.quantity || 1)) - Math.max(0, Number(lp.quantitySold || 0)) -
-            ((pu > 0 && pu < Date.now()) ? 0 : Math.max(0, Number(lp.quantityReserved || 0)));
-          if (!(st === "active" || (st === "pending" && pu < Date.now()))) {
+          // A guest who tapped Pay and came back: the hold is theirs, proved by
+          // the payment id only their browser has (2026-12-15).
+          const qHolds = HOLD_DOC.read(await HOLD_DOC.ref(db, listingId).get(), lp);
+          const qMine = HOLD_DOC.ownerOf(qHolds, heldPaymentId);
+          const avail = HOLD_DOC.plan({listing: lp, holds: qHolds, buyerId: qMine || "", qty, nowMs: Date.now()}).free;
+          if (!(st === "active" || (st === "pending" && (pu < Date.now() || qMine)))) {
             return res.status(409).json({error: `Listing is not available (status: ${st})`});
           }
           if (qty > avail) {
@@ -599,6 +604,22 @@ exports.createPaymentIntent = onRequest(
         });
       }
 
+      const stripeClient = stripe(stripeSecret.value());
+      // This buyer reopened checkout: cancel the payment they left open before
+      // making a new one (lib/checkoutHoldDoc). Their units stay theirs.
+      if (heldPaymentId) { // same guest, corrected email
+        await HOLD_DOC.adopt({db, FV: admin.firestore.FieldValue, listingRef, listingId, buyerId, paymentIntentId: heldPaymentId});
+      }
+      const retired = await HOLD_DOC.retireOldPayment({db, FV: admin.firestore.FieldValue, stripe: stripeClient,
+        listingRef, listingId, buyerId, log: logger});
+      if (retired === "in_progress") {
+        return res.status(409).json({error: "Your payment for this item is already going through. Check your orders in a minute.",
+          code: "payment_in_progress"});
+      }
+      if (retired === "retry") {
+        return res.status(503).json({error: "Couldn't reopen checkout just now. Please try again."});
+      }
+
       const reservation = await db.runTransaction(async (tx) => {
         const snap = await tx.get(listingRef);
         if (!snap.exists) {
@@ -606,7 +627,7 @@ exports.createPaymentIntent = onRequest(
         }
         const listing = snap.data();
         // Who is holding it is private (2026-12-15): lib/checkoutHoldDoc.
-        const hold = HOLD_DOC.read(await tx.get(HOLD_DOC.ref(db, listingId)), listing);
+        const holds = HOLD_DOC.read(await tx.get(HOLD_DOC.ref(db, listingId)), listing);
 
         if (listing.sellerId === buyerId) {
           throw new HttpError(400, "You cannot buy your own listing");
@@ -619,7 +640,7 @@ exports.createPaymentIntent = onRequest(
         const isExpiredPending =
           effectiveStatus === "pending" && pendingUntilMs < now;
         const isSameBuyerRetry =
-          effectiveStatus === "pending" && hold.buyerId === buyerId;
+          effectiveStatus === "pending" && !!holds[buyerId];
 
         if (!isActive && !isExpiredPending && !isSameBuyerRetry) {
           throw new HttpError(
@@ -635,18 +656,19 @@ exports.createPaymentIntent = onRequest(
         // simultaneously. Lazy-reset: if the listing's pendingUntil window
         // has already elapsed we treat current reserved as 0 so the next
         // buyer can take over rather than wait for a sweeper.
+        // The buyer's own open hold is put back first (2026-12-15): counting it
+        // as someone else's refused them their own item ("Only 0 available").
         const totalQty = Math.max(1, Number(listing.quantity || 1));
-        const soldQty = Math.max(0, Number(listing.quantitySold || 0));
-        const remaining = totalQty - soldQty;
-        const reservedNow = (pendingUntilMs > 0 && pendingUntilMs < now)
-          ? 0
-          : Math.max(0, Number(listing.quantityReserved || 0));
-        if (qty + reservedNow > remaining) {
-          const free = Math.max(0, remaining - reservedNow);
+        const plan = HOLD_DOC.plan({listing, holds, buyerId, qty, nowMs: now});
+        if (!plan.ok) {
           throw new HttpError(
             409,
-            `Only ${free} available right now — please try a smaller quantity.`
+            `Only ${plan.free} available right now — please try a smaller quantity.`
           );
+        }
+        // Another tab finished opening checkout since the cancel above.
+        if (plan.mine && plan.mine.paymentIntentId && plan.mine.replacing !== plan.mine.paymentIntentId) {
+          throw new HttpError(409, "Checkout is already opening. Please try again.");
         }
 
         // Offer-priced checkout overrides the sticker with the frozen,
@@ -663,10 +685,14 @@ exports.createPaymentIntent = onRequest(
         // For multi-stock listings, only flip to "pending" when the LAST
         // unit is being reserved. Otherwise keep status active so other
         // buyers can keep purchasing remaining units in parallel.
-        const isLastUnit = (qty + reservedNow === remaining);
-        const newReserved = reservedNow + qty;
-        tx.set(HOLD_DOC.ref(db, listingId), {buyerId,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
+        const isLastUnit = plan.lastUnit;
+        const newReserved = plan.others + qty;
+        // A repeat of the same request while the first is still opening keeps
+        // its nonce, so Stripe answers both with the same payment.
+        const nonce = plan.mine && plan.mine.nonce && !plan.mine.paymentIntentId && plan.mine.qty === qty ?
+          plan.mine.nonce : HOLD_DOC.newNonce();
+        HOLD_DOC.write(tx, HOLD_DOC.ref(db, listingId), {...plan.holds, [buyerId]: {qty, nonce, paymentIntentId: null,
+          replacing: (plan.mine && plan.mine.paymentIntentId) || null}}, admin.firestore.FieldValue);
         tx.update(listingRef, isLastUnit ? {
           status: "pending",
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -676,6 +702,8 @@ exports.createPaymentIntent = onRequest(
           ),
           quantityReserved: newReserved,
         } : {
+          // Fewer units than this buyer held before: the rest go back on sale.
+          ...(effectiveStatus === "pending" ? {status: "active"} : {}),
           // Reserve units atomically without locking the whole listing.
           // The Stripe webhook commits the increment to quantitySold and
           // decrements quantityReserved in the same tx; here we just keep
@@ -694,6 +722,7 @@ exports.createPaymentIntent = onRequest(
           qty,
           totalQty,
           isLastUnit,
+          nonce,
           sellerId: listing.sellerId,
           title: listing.title || "Listing",
           cat: listing.cat || "",
@@ -745,12 +774,17 @@ exports.createPaymentIntent = onRequest(
             const snap = await tx.get(listingRef);
             if (!snap.exists) return;
             const cur = snap.data();
+            const holdRef = HOLD_DOC.ref(db, listingId);
+            const holds = HOLD_DOC.read(await tx.get(holdRef), cur);
+            // Only this request's own hold: not one a newer tab has taken over.
+            if (!holds[buyerId] || holds[buyerId].nonce !== reservation.nonce || holds[buyerId].paymentIntentId) return;
+            delete holds[buyerId];
             const curReserved = Math.max(
               0, Number(cur.quantityReserved || 0));
             const nextReserved = Math.max(0, curReserved - reservation.qty);
             const update = {
               pendingBuyer: admin.firestore.FieldValue.delete(),
-              pendingUntil: admin.firestore.FieldValue.delete(),
+              ...(Object.keys(holds).length ? {} : {pendingUntil: admin.firestore.FieldValue.delete()}),
               pendingPaymentIntentId: admin.firestore.FieldValue.delete(),
               quantityReserved: nextReserved,
               updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -761,7 +795,7 @@ exports.createPaymentIntent = onRequest(
               update.status = "active";
             }
             tx.update(listingRef, update);
-            tx.delete(HOLD_DOC.ref(db, listingId));
+            HOLD_DOC.write(tx, holdRef, holds, admin.firestore.FieldValue);
           });
         } catch (rollbackErr) {
           logger.error("createPaymentIntent: rollback failed", rollbackErr);
@@ -921,7 +955,6 @@ exports.createPaymentIntent = onRequest(
       }
       const totalAmountCents = reservation.priceCents + shippingCents;
 
-      const stripeClient = stripe(stripeSecret.value());
 
       // Truncate description to Stripe's 1000-char limit, defensively.
       const description = `teebox — ${reservation.title}`.slice(0, 200);
@@ -933,7 +966,9 @@ exports.createPaymentIntent = onRequest(
       // are included for the same reason: a legacy retry and a
       // shipping-aware retry inside one bucket differ in amount/metadata,
       // and Stripe rejects a reused key with different params.
-      const idempotencyKey = `pi_${listingId}_${buyerId}_${reservation.qty}_` +
+      // The nonce changes each time checkout is reopened: without it Stripe would
+      // answer with the payment that was just cancelled.
+      const idempotencyKey = `pi_${listingId}_${buyerId}_${reservation.nonce}_${reservation.qty}_` +
         `${shippingMethod}${shippingCents}_${Math.floor(
           Date.now() / (5 * 60 * 1000)
         )}`;
@@ -1019,6 +1054,14 @@ exports.createPaymentIntent = onRequest(
         throw stripeErr;
       }
 
+      const attached = await HOLD_DOC.attachPayment({db, FV: admin.firestore.FieldValue, listingId, buyerId,
+        nonce: reservation.nonce, paymentIntentId: paymentIntent.id});
+      if (!attached) {
+        await stripeClient.paymentIntents.cancel(paymentIntent.id, {cancellation_reason: "abandoned"})
+            .catch((e) => logger.warn("createPaymentIntent: superseded payment not cancelled", {listingId, error: e && e.message}));
+        return res.status(409).json({error: "Checkout was opened again in another window. Please try again."});
+      }
+
       // Meta InitiateCheckout, server leg (metaCapi.sendServerInitiateCheckout).
       // Runs alongside the listing update and is capped at 1.5s so a slow
       // Meta never delays checkout; it never throws.
@@ -1026,7 +1069,6 @@ exports.createPaymentIntent = onRequest(
         authUser: capiUser, capi, paymentIntent, listingId,
         itemCents: reservation.priceCents, quantity: reservation.qty,
       });
-      await HOLD_DOC.ref(db, listingId).set({paymentIntentId: paymentIntent.id}, {merge: true});
       const icStatus = await Promise.race([
         icSend, new Promise((r) => setTimeout(() => r("timeout"), 1500)),
       ]);
@@ -1928,9 +1970,10 @@ async function recordPaidOrder(pi, stripeClient) {
   await db.runTransaction(async (tx) => {
     alreadyProcessed = false;
     orphaned = false;
-    const [existingOrder, listingSnap] = await Promise.all([
+    const [existingOrder, listingSnap, holdSnap] = await Promise.all([
       tx.get(orderRef),
       listingRef ? tx.get(listingRef) : Promise.resolve(null),
+      listingRef ? tx.get(HOLD_DOC.ref(db, listingId)) : Promise.resolve(null),
     ]);
 
     if (existingOrder.exists) {
@@ -2024,6 +2067,10 @@ async function recordPaidOrder(pi, stripeClient) {
       // Counters, and the one status rule: a payment never puts a listing
       // back on sale (an admin takedown stays removed). See lib/paidListing.
       const next = require("./lib/paidListing").afterSale(listing, orderQty);
+      // This buyer's hold ends; other buyers' holds on other units stay.
+      const holds = HOLD_DOC.read(holdSnap, listing);
+      const payer = HOLD_DOC.ownerOf(holds, pi.id);
+      if (payer) delete holds[payer];
       tx.update(listingRef, {
         status: next.status,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -2035,10 +2082,10 @@ async function recordPaidOrder(pi, stripeClient) {
           soldAt: admin.firestore.FieldValue.serverTimestamp(),
         } : {}),
         pendingBuyer: admin.firestore.FieldValue.delete(),
-        pendingUntil: admin.firestore.FieldValue.delete(),
+        ...(Object.keys(holds).length && !next.fullySold ? {} : {pendingUntil: admin.firestore.FieldValue.delete()}),
         pendingPaymentIntentId: admin.firestore.FieldValue.delete(),
       });
-      tx.delete(HOLD_DOC.ref(db, listingId));
+      HOLD_DOC.write(tx, HOLD_DOC.ref(db, listingId), next.fullySold ? {} : holds, admin.firestore.FieldValue);
     }
   });
 
@@ -2250,9 +2297,14 @@ async function releaseListingOnFailure(pi) {
     const listing = snap.data();
     VAULT.assertOpen(listing);
     const holdRef = HOLD_DOC.ref(db, listingId);
-    const hold = HOLD_DOC.read(await tx.get(holdRef), listing);
+    const holds = HOLD_DOC.read(await tx.get(holdRef), listing);
+    const owner = HOLD_DOC.ownerOf(holds, pi.id);
+    // Cancelled because its buyer reopened checkout: the units are still theirs.
+    if (Object.values(holds).some((h) => h.replacing === pi.id)) return;
 
-    const matchesThisPI = hold.paymentIntentId === pi.id;
+    const matchesThisPI = !!owner;
+    if (owner) delete holds[owner];
+    const others = Object.keys(holds).length > 0;
     const isPending = listing.status === "pending";
     // We decrement quantityReserved whenever this PI matches even on
     // multi-stock listings that stayed `active` — otherwise concurrent
@@ -2262,14 +2314,14 @@ async function releaseListingOnFailure(pi) {
         0, Number(listing.quantityReserved || 0));
     const nextReserved = Math.max(0, curReserved - releasedQty);
 
-    if (matchesThisPI) tx.delete(holdRef);
+    if (matchesThisPI) HOLD_DOC.write(tx, holdRef, holds, admin.firestore.FieldValue);
     if (isPending && matchesThisPI) {
       tx.update(listingRef, {
         status: "active",
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         quantityReserved: nextReserved,
         pendingBuyer: admin.firestore.FieldValue.delete(),
-        pendingUntil: admin.firestore.FieldValue.delete(),
+        ...(others ? {} : {pendingUntil: admin.firestore.FieldValue.delete()}),
         pendingPaymentIntentId: admin.firestore.FieldValue.delete(),
       });
       logger.info(`Released listing ${listingId} after PI ${pi.id} failed`);
@@ -2279,10 +2331,10 @@ async function releaseListingOnFailure(pi) {
         quantityReserved: nextReserved,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         pendingBuyer: admin.firestore.FieldValue.delete(),
-        pendingUntil: admin.firestore.FieldValue.delete(),
+        ...(others ? {} : {pendingUntil: admin.firestore.FieldValue.delete()}),
         pendingPaymentIntentId: admin.firestore.FieldValue.delete(),
       });
-    } else if (curReserved > 0 && hold.paymentIntentId == null) {
+    } else if (curReserved > 0 && !others) {
       // Stale reservation cleanup edge-case: no PI pointer but reserved
       // count > 0. Best-effort decrement so we don't leak units.
       tx.update(listingRef, {

@@ -4895,7 +4895,6 @@ window.tbEvent = function (name, surface) {
   .shop-tile:has(> img)::after { content: attr(aria-label); position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%);
     font-family: var(--font-body); font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.01em; color: var(--gray-900); white-space: nowrap;
     opacity: 0; transition: opacity 180ms ease; pointer-events: none; }
-  .shop-tile.no-caption::after { content: none !important; }
   .shop-tile:focus-visible img { transform: scale(1.06); filter: drop-shadow(0 4px 6px rgba(28, 28, 24, 0.22)); }
   .shop-tile:focus-visible::after { opacity: 1; }
   .shops-rail:has(.shop-tile:focus-visible) .shop-tile:not(:focus-visible):not(:hover) img { opacity: 0.6; }
@@ -6285,8 +6284,26 @@ window.tbEvent = function (name, surface) {
     const ms = pu && typeof pu.toMillis === 'function' ? pu.toMillis()
       : (pu && pu._seconds ? pu._seconds * 1000 : (typeof pu === 'number' ? pu : 0));
     if (!ms) return true; // no window recorded → trust the status
-    return ms > Date.now();
+    return ms > Date.now() && !window.tbIsMyHold(p.id);
   };
+  // 2026-12-15: the hold may be this buyer's own. Opening checkout holds the
+  // item for 15 minutes; closing it and coming back said "Another buyer is
+  // checking out" to the very buyer holding it. The listing is public and no
+  // longer says who holds it, so this browser remembers the checkouts it
+  // opened. Only a hint: the server decides every time.
+  const __holdWho = () => (window.CURRENT_USER && window.CURRENT_USER.uid) || 'guest';
+  const __holds = () => { try { return JSON.parse(localStorage.getItem('tb_my_holds') || '{}') || {}; } catch (_e) { return {}; } };
+  window.tbMarkMyHold = function(listingId, paymentId) {
+    const now = Date.now(); const keep = {};
+    Object.entries(__holds()).forEach(([k, v]) => { if (v && v.t > now) keep[k] = v; });
+    keep[String(listingId)] = { t: now + 15 * 60 * 1000, u: __holdWho(), ...(paymentId ? { p: String(paymentId) } : {}) };
+    try { localStorage.setItem('tb_my_holds', JSON.stringify(keep)); } catch (_e) {}
+  };
+  window.tbIsMyHold = function(listingId) {
+    const h = __holds()[String(listingId)];
+    return !!h && h.t > Date.now() && h.u === __holdWho();
+  };
+  window.tbMyHoldPayment = (listingId) => (window.tbIsMyHold(listingId) && __holds()[String(listingId)].p) || null;
 
   window.safeImgUrl = function(u) {
     if (!u) return '';
@@ -6756,7 +6773,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r479</span></div>
+        <span class="auth-build" aria-hidden="true">r481</span></div>
     </div>
   </div>
 </div>
@@ -8698,8 +8715,8 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r479"></script>
-      <script async src="/js/feed-rank.js?v=r479"></script>
+      <script async src="/js/feed-rank-config.js?v=r481"></script>
+      <script async src="/js/feed-rank.js?v=r481"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -10094,6 +10111,7 @@ async function mountPaymentElement(product) {
     if (!data.clientSecret) throw new Error('Payment could not be started. Try again.');
 
     checkoutClientSecret = data.clientSecret;
+    if (window.tbMarkMyHold) window.tbMarkMyHold(product.id);
     // Meta Purchase (2026-10-29): remember what this PaymentIntent is for, so
     // BOTH browser legs (on-page and the 3DS/wallet redirect, which has no
     // page state) can send the same content_ids + ITEM value as the server
@@ -11072,21 +11090,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r479"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r479"></script>
-<script defer src="/js/checkout-guest.js?v=r479"></script>
-<script defer src="/js/grid-window.js?v=r479"></script>
-<script defer src="/js/search.js?v=r479"></script>
-<script defer src="/js/browse.js?v=r479"></script>
-<script defer src="/js/pull-refresh.js?v=r479"></script>
+<script defer src="/js/ship-info.js?v=r481"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r481"></script>
+<script defer src="/js/checkout-guest.js?v=r481"></script>
+<script defer src="/js/grid-window.js?v=r481"></script>
+<script defer src="/js/search.js?v=r481"></script>
+<script defer src="/js/browse.js?v=r481"></script>
+<script defer src="/js/pull-refresh.js?v=r481"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r479" data-bingo="/js/bingo.js?v=r479" data-s9="/js/sunday-nine.js?v=r479"></script>
-<script defer src="/js/refund-relist.js?v=r479"></script>
-<script defer src="/js/shop-remove.js?v=r479"></script>
-<script type="module" src="/js/app-auth.js?v=r479"></script>
-<script type="module" src="/js/featured-shops.js?v=r479"></script>
+<script defer src="/js/deeplinks.js?v=r481" data-bingo="/js/bingo.js?v=r481" data-s9="/js/sunday-nine.js?v=r481"></script>
+<script defer src="/js/refund-relist.js?v=r481"></script>
+<script defer src="/js/shop-remove.js?v=r481"></script>
+<script type="module" src="/js/app-auth.js?v=r481"></script>
+<script type="module" src="/js/featured-shops.js?v=r481"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
