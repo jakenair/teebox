@@ -17,7 +17,7 @@
 const EBAY_SELLERS = Object.freeze([
   Object.freeze({key: "baygolf", uid: "lH4T9H5Ox2ep4mEMmMsSC40f5HS2", name: "Bay Golf",
     ledger: "bulkUploads/admin_baygolf_ebay_20261208/rows", staging: "baygolfStaging", guardAll: true}),
-  Object.freeze({key: "gimmie609", uid: "pQDAkfVaRDPGBv2lUYq3M37Ianv1", name: "It's a Gimmie 609",
+  Object.freeze({key: "gimmie609", uid: "tvMKM6jWeif52EUPpLdoWKR1YT22", name: "It's a Gimmie 609",
     ledger: "bulkUploads/admin_gimmie609_ebay_20261214/rows", staging: "gimmie609Staging", guardAll: false}),
 ]);
 const BAYGOLF_SELLER = EBAY_SELLERS[0].uid;
