@@ -1980,6 +1980,10 @@ window.tbEvent = function (name, surface) {
   .marketing-reopt-banner.show { display: block; }
   /* Never over the ship-from form: it covered the title on phones. */
   body:has(#shippingSettingsBackdrop.open) .marketing-reopt-banner { visibility: hidden; }
+  /* Save stays on screen on every phone size, with any error right above it. */
+  @media (max-width: 600px) {
+    #shippingSettingsFoot { position: sticky; bottom: 0; z-index: 2; background: var(--white); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); }
+  }
   .marketing-reopt-banner .mrb-title { font-size: 15px; font-weight: 700; color: var(--gray-900); margin-bottom: 4px; }
   .marketing-reopt-banner .mrb-body { font-size: 13px; line-height: 1.45; color: var(--gray-600); margin-bottom: 10px; }
   .marketing-reopt-banner .mrb-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -7274,6 +7278,7 @@ window.tbEvent = function (name, surface) {
       <button class="modal-close" data-action="close-info" aria-label="Close" data-ico="close"></button>
     </div>
     <div class="info-body" id="shippingSettingsBody">
+      <p id="shippingSettingsStep" hidden style="margin:0 0 10px;font-weight:700;color:var(--gray-900)">One last step: add the address you ship from.</p>
       <p class="info-meta" style="margin-bottom:14px">
         Your ship-from address appears as the return address on every label
         you generate. We never share this with buyers; they only see it
@@ -7311,10 +7316,12 @@ window.tbEvent = function (name, surface) {
           <input id="shipFromPhone" maxlength="20" placeholder="(555) 123-4567" autocomplete="tel" inputmode="tel">
         </div>
       </div>
+      <div id="shippingSettingsFoot">
       <div id="shippingSettingsError" style="color:var(--red-500);font-size:13px;margin-top:8px;min-height:18px"></div>
       <div class="profile-actions" style="margin-top:14px">
         <button class="btn-full ghost" data-action="close-info">Cancel</button>
         <button class="btn-full green" data-action="save-shipping-settings" id="shippingSettingsSaveBtn">Save</button>
+      </div>
       </div>
     </div>
   </div>
@@ -9806,9 +9813,14 @@ let paymentElementLoading = false; // guard against double-fire on rapid re-clic
         // 2026-12-15: ask for the ship-from address straight after Stripe, so
         // payout setup is one trip. Skipped when there is one already.
         if (window.tbShipFromReady && window.openShippingSettings && !(await window.tbShipFromReady())) {
-          window.showToast && window.showToast('One last step: add the address you ship from.', 'info');
-          window.openShippingSettings({ then: () => window.showToast && window.showToast(ready
-            ? 'You\'re all set to sell.' : 'Address saved. Stripe is still checking your details.') });
+          // In the form, not a toast: the toast sat on top of Save on phones.
+          const step = document.getElementById('shippingSettingsStep');
+          if (step) step.hidden = false;
+          window.openShippingSettings({ then: () => {
+            if (step) step.hidden = true;
+            window.showToast && window.showToast(ready
+              ? 'You\'re all set to sell.' : 'Address saved. Stripe is still checking your details.');
+          } });
         }
         // The post-publish push pre-prompt is held while the payout pop-up is
         // up; a web seller who went to Stripe from it lands back here on a
