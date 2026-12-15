@@ -782,6 +782,11 @@
     "at": "2026-09-11",
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
+  "searchListings": {
+    "sha": "d0a4a0ea4e757bba04bd970bb8096cc1e94b7f4d",
+    "at": "2026-12-15",
+    "region": "us-central1"
+  },
   "sellerApi": {
     "sha": "52c24d70c685d31e79db57b4e1d8f86512420708",
     "at": "2026-12-15",
