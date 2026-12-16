@@ -261,6 +261,8 @@
       mode: 'payment', currency: 'usd',
       amount: Math.max(50, q.amountCents || q.itemCents || 50),
       paymentMethodTypes: ['card', 'link'],
+      // Must match the payment's on_behalf_of or Stripe refuses the card.
+      ...(q.onBehalfOf ? { onBehalfOf: q.onBehalfOf } : {}),
       appearance,
     });
     stripeElements = G.elements;

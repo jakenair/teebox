@@ -589,7 +589,11 @@ exports.createPaymentIntent = onRequest(
           return res.json({quoteOnly: true, itemCents: itemCentsQ, shippingCents: ship.shippingCents,
             carrierCents: ship.q ? ship.q.carrierCents : 0, protectionCents: ship.q ? ship.q.protectionCents : 0,
             shippingPending: ship.pending, shippingMethod: ship.method,
-            amountCents: itemCentsQ + (ship.pending ? 0 : ship.shippingCents)});
+            amountCents: itemCentsQ + (ship.pending ? 0 : ship.shippingCents),
+            // The guest form is built before the payment exists, so Stripe makes
+            // it name the same account as on_behalf_of below, or refuses every
+            // card (2026-12-16). Not a secret: Stripe.js needs it in the page.
+            onBehalfOf: sd.stripeAccountId});
         }
       }
 

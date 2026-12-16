@@ -19,6 +19,8 @@ process.env.UNSUBSCRIBE_SECRET = "unsub_stub";
 
 const REPO = path.join(__dirname, "..", "..", "..");
 const FN = path.join(REPO, "functions");
+// The fixture addresses are example.test, which the 2026-12-07 domain check skips.
+require(path.join(FN, "lib", "email.js")).__setDomainCheckForTests(null);
 const OUT = process.env.GUEST_E2E_OUT || fs.mkdtempSync(path.join(require("os").tmpdir(), "guest-e2e-"));
 fs.mkdirSync(OUT, {recursive: true});
 const PORT = Number(process.env.E2E_PORT) || 8787;
@@ -81,6 +83,16 @@ async function deliver(type, obj) {
 app.post("/__stub/confirm", async (req, res) => {
   const pi = S.pis.get(req.body.pi);
   if (!pi) return res.status(404).json({error: {message: "no pi"}});
+  // Real Stripe refuses a payment form whose settings differ from the payment
+  // (2026-12-16: the fake accepted anything, so a guest form without the
+  // seller's account passed here while every real guest card was refused).
+  const f = req.body.form;
+  if (f) {
+    const bad = f.obo !== (pi.on_behalf_of || null) ? `on_behalf_of (${pi.on_behalf_of}) does not match the expected on_behalf_of (${f.obo})` :
+      f.amount !== pi.amount ? "amount" : f.currency !== pi.currency ? "currency" :
+        JSON.stringify(f.types) !== JSON.stringify(pi.payment_method_types) ? "payment_method_types" : null;
+    if (bad) return res.json({error: {type: "invalid_request_error", message: "The provided " + bad}});
+  }
   pi.status = "succeeded"; pi.latest_charge = "ch_stub_" + pi.id; pi.shipping = req.body.shipping || pi.shipping;
   const st = await deliver("payment_intent.succeeded", pi);
   res.json({paymentIntent: {id: pi.id, status: "succeeded", amount: pi.amount}, webhook: st});
@@ -143,6 +155,7 @@ window.Stripe = function () {
       const els = { opts, created: [], updates: [] };
       window.__stripeStub.elements.push(els);
       return {
+        __opts: els.opts,
         update(o) { els.updates.push(o); Object.assign(els.opts, o); },
         async submit() { window.__stripeStub.submits++; return {}; },
         create(type, o) {
@@ -172,7 +185,8 @@ window.Stripe = function () {
       const pi = String(secret).split('_secret_')[0];
       window.__stripeStub.confirms.push({ pi, params: args.confirmParams, deferred: !!args.clientSecret });
       const r = await fetch('/__stub/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pi, shipping: args.confirmParams && args.confirmParams.shipping }) }).then((x) => x.json());
+        body: JSON.stringify({ pi, shipping: args.confirmParams && args.confirmParams.shipping,
+          form: args.clientSecret ? { obo: args.elements.__opts.onBehalfOf || null, amount: args.elements.__opts.amount, currency: args.elements.__opts.currency, types: args.elements.__opts.paymentMethodTypes || null } : null }) }).then((x) => x.json());
       if (r.error) return { error: r.error };
       return { paymentIntent: r.paymentIntent };
     } };
