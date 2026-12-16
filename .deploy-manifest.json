@@ -42,8 +42,8 @@
     "region": "us-central1"
   },
   "approveFlaggedListing": {
-    "sha": "ea58bf3d4110173bbd7abfbe7cce2d5d8bbff2b3",
-    "at": "2026-12-06",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "backfillGlobalStats": {
@@ -78,13 +78,13 @@
     "note": "raw gcloud, topic teebox-budget-guard, env FUNCTION_SIGNATURE_TYPE=cloudevent GUARD_BUDGET_ID GUARD_EMAIL, RESEND_API_KEY"
   },
   "bulkCreateListings": {
-    "sha": "52c24d70c685d31e79db57b4e1d8f86512420708",
-    "at": "2026-12-15",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "bulkPhotoSweep": {
-    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
-    "at": "2026-12-08",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "capiPurchaseOnOrderCreated": {
@@ -206,10 +206,9 @@
     "region": "us-central1"
   },
   "deleteListing": {
-    "sha": "064de28",
-    "at": "2026-11-23",
-    "region": "us-central1",
-    "note": "created with raw gcloud, deletelisting-00001-kov"
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "deleteUserAccount": {
     "sha": "696642758c6cedeca18911ab0f714ad25841febd",
@@ -222,8 +221,8 @@
     "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
   },
   "doubleSaleRefund": {
-    "sha": "033f381f810be661cfd7685c6d879ab3c1e4d24a",
-    "at": "2026-12-15",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "draftListingFromPhotos": {
@@ -252,8 +251,8 @@
     "region": "us-central1"
   },
   "finishBulkListings": {
-    "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
-    "at": "2026-12-08",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "freezeAccount": {
@@ -315,8 +314,8 @@
     "region": "us-central1"
   },
   "getStripeAccountStatus": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
-    "at": "2026-12-03",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "handleUnsubscribe": {
@@ -449,8 +448,8 @@
     "region": "us-central1"
   },
   "notifySellerInterest": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
-    "at": "2026-12-03",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "onBingoWinAggregate": {
@@ -585,8 +584,8 @@
     "sha": null
   },
   "publishShipFromHeld": {
-    "sha": "cfc2451fd2f398a4dd2c68bdf2afde5eb72fda87",
-    "at": "2026-11-24",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "pushBingoDailyReminder": {
@@ -677,8 +676,8 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "refundOrder": {
-    "sha": "f97af7b41e7903e8db11fe1f8c88b19a63a2a393",
-    "at": "2026-12-10",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "regenerateSitemap": {
@@ -692,8 +691,8 @@
     "region": "us-central1"
   },
   "releaseExpiredReservations": {
-    "sha": "033f381f810be661cfd7685c6d879ab3c1e4d24a",
-    "at": "2026-12-15",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "releaseHold": {
@@ -771,8 +770,8 @@
     "region": "us-central1"
   },
   "sellerApi": {
-    "sha": "52c24d70c685d31e79db57b4e1d8f86512420708",
-    "at": "2026-12-15",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "sendBrandedPasswordReset": {
@@ -855,23 +854,23 @@
     "region": "us-central1"
   },
   "shopifyDisconnect": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifyDoubleSaleAlert": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifyDoubleSaleWorker": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifyEventWorker": {
-    "sha": "ce553e1b1e3978606c518a094df3ae16142474bf",
-    "at": "2026-12-15",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifyGetStatus": {
@@ -900,18 +899,18 @@
     "region": "us-central1"
   },
   "shopifyPublishWorker": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifyReconcile": {
-    "sha": "ce553e1b1e3978606c518a094df3ae16142474bf",
-    "at": "2026-12-15",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifyRevokeWorker": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifySaveReview": {
@@ -930,8 +929,8 @@
     "region": "us-central1"
   },
   "shopifyStockCheck": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifyWebhook": {
@@ -964,8 +963,8 @@
     "region": "us-central1"
   },
   "stripeWebhook": {
-    "sha": "a50c30afc36f86d2adc97b541864ef3537ab4da4",
-    "at": "2026-12-15",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "suggestListingPrice": {
@@ -1024,8 +1023,8 @@
     "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
   },
   "updateListing": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "updateMarketingConsent": {
