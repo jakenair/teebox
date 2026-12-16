@@ -526,7 +526,7 @@ window.tbEvent = function (name, surface) {
        muted text colors); define them in the ramp. */
     --gray-50: #f9f9f7;
     --gray-100: #f4f4f2; --gray-200: #e8e8e4; --gray-300: #d0d0ca;
-    --gray-400: #a8a89e; --gray-500: #7a7a72; --gray-600: #5a5a54; --gray-700: #3c3c38; --gray-800: #2a2a26; --gray-900: #1c1c18;
+    --gray-400: #a8a89e; --gray-500: #6c6c64; --gray-600: #5a5a54; --gray-700: #3c3c38; --gray-800: #2a2a26; --gray-900: #1c1c18;
     --red-500: #c0392b; --red-100: #fde8e6;
     --blue-700: #1d4ed8; --blue-500: #3b82f6; --blue-100: #dbeafe;
     --heart-red: #e74c3c;
@@ -3244,15 +3244,15 @@ window.tbEvent = function (name, surface) {
   .drop-btn { background: var(--green-600); color: var(--white); border: none; border-radius: 50px; padding: 8px 18px; font-family: var(--font-body); font-size: 13px; font-weight: 600; cursor: pointer; }
 
   /* HOW */
-  .how-section { background: var(--green-900); padding: 4rem 2rem; margin: 2rem 0; }
+  .how-section { background: var(--green-900); padding: 4rem 2rem; margin: 2rem 0 0; }
   .how-inner { max-width: 1240px; margin: 0 auto; }
   .how-title { font-family: var(--font-display); font-size: 2rem; font-weight: 700; color: var(--white); text-align: center; margin-bottom: 3rem; }
   .how-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 2rem; }
   .how-card { text-align: center; padding: 2rem; border-radius: var(--radius-lg); background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); transition: var(--transition); }
   .how-card:hover { background: rgba(255,255,255,0.09); transform: translateY(-3px); }
-  .how-icon { font-size: 2rem; display: block; margin-bottom: 1rem; }
+  .how-icon { font-size: 2rem; display: block; margin-bottom: 1rem; color: var(--gold-400); }
   .how-card h3 { font-size: 1.1rem; font-weight: 700; color: var(--white); margin-bottom: 0.5rem; }
-  .how-card p { font-size: 13.5px; color: rgba(255,255,255,0.55); line-height: 1.6; }
+  .how-card p { font-size: 13.5px; color: rgba(255,255,255,0.72); line-height: 1.6; }
 
   /* TRUST */
   .trust-bar { background: var(--white); border-top: 1px solid var(--gray-200); border-bottom: 1px solid var(--gray-200); padding: 1.25rem 2rem; display: flex; align-items: center; justify-content: center; gap: 3rem; flex-wrap: wrap; }
@@ -3309,6 +3309,9 @@ window.tbEvent = function (name, surface) {
   .btn-full.green { background: var(--green-600); color: var(--white); }
   .btn-full.green:hover { background: var(--green-500); }
   .btn-full.ghost { background: var(--gray-100); color: var(--gray-700); }
+  /* r484: Report and Block stay one tap away without being the loudest thing on a shop page */
+  .profile-mod-actions { justify-content: flex-start; margin-top: 4px !important; }
+  .profile-mod-actions .btn-full.ghost { width: auto; flex: 0 0 auto; min-height: 44px; margin: 0; padding: 0 12px 0 0; background: none; color: var(--gray-600); font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
   /* r421: a disabled Pay/Continue reads as disabled (it carries the reason:
      "Enter your email", "Confirm you're 18+ to continue", ...). */
   .btn-full.green:disabled { background: var(--gray-300); color: var(--gray-700); cursor: not-allowed; }
@@ -3383,7 +3386,9 @@ window.tbEvent = function (name, surface) {
     .detail-body > .detail-info { display: flex; flex-direction: column; }
     .detail-info > #detailBrand, .detail-info > #detailName, .detail-info > .detail-price-row,
     .detail-info > #detailSignals, .detail-info > #detailShipNote { order: -2; }
-    .detail-info > #detailQtyRow, .detail-info > .detail-actions { order: -1; }
+    .detail-info > #detailQtyRow, .detail-info > .detail-actions { order: -2; }
+    /* r484: who is selling it sits right under the buttons, before the description */
+    .detail-info > .detail-seller { order: -1; margin-top: 0; }
     .detail-info > .detail-actions { margin-bottom: 16px; }
   }
   /* min-width:0 so this grid item can't be blown past the 1fr column by
@@ -3927,7 +3932,7 @@ window.tbEvent = function (name, surface) {
   .upload-count { font-size: 12px; color: var(--gray-400); }
 
   /* FOOTER */
-  footer { background: var(--green-950); color: rgba(255,255,255,0.5); padding: 3rem 2rem 2rem; margin-top: 3rem; }
+  footer { background: var(--green-950); color: rgba(255,255,255,0.5); padding: 3rem 2rem 2rem; margin-top: 0; }
   .footer-inner { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr; gap: 2rem; margin-bottom: 2rem; }
   .footer-logo { font-family: var(--font-display); font-size: 1.8rem; font-weight: 900; color: var(--gold-300); margin-bottom: 0.75rem; }
   .footer-logo span { color: var(--white); }
@@ -4003,7 +4008,9 @@ window.tbEvent = function (name, surface) {
     /* Filter trailing buttons cluster right and wrap as a unit */
     #filterClear { margin-left: auto; }
     /* Detail action buttons: 2x2 grid */
-    .detail-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .detail-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
+    .detail-actions > .btn-make-offer { margin-top: 0 !important; }
+    .detail-actions > .detail-trust-strip, .detail-actions > .btn-link-muted, .detail-actions > #detailNotBuyableNote { grid-column: 1 / -1; margin-top: 0; }
     /* Bingo cell-mark always sits above cell-num if they touch */
     .bingo-cell-mark { z-index: 2; }
     .bingo-cell-num { z-index: 1; }
@@ -6773,7 +6780,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r483</span></div>
+        <span class="auth-build" aria-hidden="true">r484</span></div>
     </div>
   </div>
 </div>
@@ -8721,8 +8728,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r483"></script>
-      <script async src="/js/feed-rank.js?v=r483"></script>
+      <script async src="/js/feed-rank-config.js?v=r484"></script>
+      <script async src="/js/feed-rank.js?v=r484"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -9019,7 +9026,7 @@ window.tbEvent = function (name, surface) {
       <!-- "More like this" — populated by openDetailModal. Hidden when no
            same-category siblings exist; spans both columns of the grid. -->
       <div class="more-like-this" id="detailMoreLikeThis" style="display:none">
-        <div class="more-like-this-title">More like this</div>
+        <div class="more-like-this-title">You might also like</div>
         <div class="more-like-this-row" id="detailMoreLikeThisRow"></div>
       </div>
     </div>
@@ -11112,21 +11119,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r483"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r483"></script>
-<script defer src="/js/checkout-guest.js?v=r483"></script>
-<script defer src="/js/grid-window.js?v=r483"></script>
-<script defer src="/js/search.js?v=r483"></script>
-<script defer src="/js/browse.js?v=r483"></script>
-<script defer src="/js/pull-refresh.js?v=r483"></script>
+<script defer src="/js/ship-info.js?v=r484"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r484"></script>
+<script defer src="/js/checkout-guest.js?v=r484"></script>
+<script defer src="/js/grid-window.js?v=r484"></script>
+<script defer src="/js/search.js?v=r484"></script>
+<script defer src="/js/browse.js?v=r484"></script>
+<script defer src="/js/pull-refresh.js?v=r484"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r483" data-bingo="/js/bingo.js?v=r483" data-s9="/js/sunday-nine.js?v=r483"></script>
-<script defer src="/js/refund-relist.js?v=r483"></script>
-<script defer src="/js/shop-remove.js?v=r483"></script>
-<script type="module" src="/js/app-auth.js?v=r483"></script>
-<script type="module" src="/js/featured-shops.js?v=r483"></script>
+<script defer src="/js/deeplinks.js?v=r484" data-bingo="/js/bingo.js?v=r484" data-s9="/js/sunday-nine.js?v=r484"></script>
+<script defer src="/js/refund-relist.js?v=r484"></script>
+<script defer src="/js/shop-remove.js?v=r484"></script>
+<script type="module" src="/js/app-auth.js?v=r484"></script>
+<script type="module" src="/js/featured-shops.js?v=r484"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
