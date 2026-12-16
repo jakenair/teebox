@@ -3331,6 +3331,8 @@ window.tbEvent = function (name, surface) {
   #checkoutBackdrop .modal-header { flex: 0 0 auto; }
   #checkoutBackdrop .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   #checkoutBackdrop .modal-footer { flex: 0 0 auto; padding-top: 1rem; border-top: 1px solid var(--gray-200); background: var(--white); }
+  /* r488: guests pay by card or wallet; Link is off in their form */
+  body.guest-checkout .co-badge-link { display: none; }
   /* r444: on a short phone screen the guest's email box is the first thing in
      checkout (it sat below the fold while Pay said "Enter your email"). */
   @media (max-width: 600px) and (max-height: 900px) {
@@ -9767,7 +9769,7 @@ window.tbEvent = function (name, surface) {
         <span style="font-size:10px;font-weight:800;color:#1a1f71;background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.5px;">VISA</span>
         <span style="font-size:10px;font-weight:800;color:#eb001b;background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">MC</span>
         <span style="font-size:10px;font-weight:800;color:#006fcf;background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">AMEX</span>
-        <span style="font-size:10px;font-weight:700;color:var(--gray-700);background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">Link</span>
+        <span class="co-badge-link" style="font-size:10px;font-weight:700;color:var(--gray-700);background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">Link</span>
       </div>
     </div>
   </div>
