@@ -8,21 +8,24 @@
 // No ML. The math lives in js/feed-rank.js; nothing in there needs editing to
 // change how the feed behaves.
 window.TB_FEED_CONFIG = {
-  version: 'fy1-2026-11-17',
+  version: 'fy2-2026-12-16',
 
   weights: {
-    fresh: 2.0,       // new listings start high and decay (see freshHalfLifeDays)
+    fresh: 1.0,       // new listings start high and decay (see freshHalfLifeDays)
     affinity: 2.5,    // signed-in only: matches the buyer's categories/brands/price/flex
     popularity: 0.6,  // likes (watchlistCount), log-scaled
     quality: 1.0,     // penalties only: overpriced, stale, no brand (see quality)
-    explore: 1.6,     // seeded random: rotates the whole catalog between visits
+    explore: 3.0,     // seeded random: rotates the whole catalog between visits
     seen: 1.0,        // penalty for listings this device already scrolled past a lot
   },
 
   // Freshness: 1.0 when just listed, 0.5 after this many days, 0.25 after 2x.
   freshHalfLifeDays: 4,
 
-  popularity: { likesForFull: 8 }, // 8+ likes = full popularity credit
+  // 8+ likes = full like credit. Views only count for viewsShare of the total
+  // and stop counting at viewsForFull: most views are people an ad dropped on
+  // that listing, so a heavily advertised item must not win on views.
+  popularity: { likesForFull: 8, viewsShare: 0.2, viewsForFull: 12 },
 
   quality: {
     noBrandPenalty: 0.15,
@@ -48,19 +51,35 @@ window.TB_FEED_CONFIG = {
     maxEvents: 300,
   },
 
-  // Diversity: in any `window` consecutive cards, at most maxPerSeller from one
-  // seller and maxPerCategory from one category (relaxed only if nothing else fits).
-  diversity: { window: 6, maxPerSeller: 2, maxPerCategory: 3 },
+  // Diversity, relaxed only when nothing else fits (mildest rule first):
+  //   - one seller: at most maxPerSeller in any sellerWindow consecutive cards,
+  //     and lateMaxPerSeller once lateFrom cards have been shown
+  //   - one kind of item (driver, putter, polo ...): maxPerGroup in any `window`
+  //   - one broad category: maxPerCategory in any `window`
+  diversity: { sellerWindow: 12, maxPerSeller: 2, lateFrom: 160, lateMaxPerSeller: 4,
+    window: 6, maxPerGroup: 2, maxPerCategory: 4 },
+
+  // The first `size` cards: what a visitor decides on. 3 of every 4 go to the
+  // lead kinds; caps are the most of one kind allowed. Anything that can't be
+  // bought right now never appears here. A signed-in buyer's own taste replaces
+  // the lead rule and the caps, except the ones in alwaysCap.
+  top: {
+    size: 24,
+    lead: ['driver', 'wood', 'iron', 'wedge', 'putter'],
+    caps: { putter: 4, driver: 4, wood: 4, iron: 5, wedge: 4, apparel: 3, shoes: 2, accessories: 2, headcovers: 1, balls: 1, shafts: 1, bags: 1 },
+    alwaysCap: ['putter'],
+  },
 
   // Discovery: these card positions (0 = first card) go to listings that
   // would otherwise rank below `fromRank`, least-seen first, rotating every
-  // visit. Guarantees older listings get seen. [] turns it off.
+  // visit. Guarantees older listings get seen. [] turns it off. The rules
+  // above still apply to them.
   discovery: { slots: [4, 10, 16, 22], fromRank: 24 },
 
   // Exposure: each time a card is actually seen (>= 50% on screen for 0.6s)
-  // without a click, it drops a little on this device, so the rest of the
-  // catalog gets a turn. Forgotten after forgetDays.
-  exposure: { perImpression: 0.12, maxPenalty: 0.8, forgetDays: 4 },
+  // it drops on this device from the NEXT visit on, so a returning visitor
+  // meets mostly new cards. Forgotten after forgetDays.
+  exposure: { perImpression: 1, maxPenalty: 2, forgetDays: 4 },
 
   // A visit = until 30 min of inactivity; the explore seed changes per visit,
   // never while scrolling.

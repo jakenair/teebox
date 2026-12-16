@@ -3,7 +3,8 @@
 // A weighted score per listing, tuned ONLY in js/feed-rank-config.js:
 //   score = fresh·freshness + affinity·match + popularity·likes
 //           + explore·seededRandom − quality·penalties − seen·exposure
-// then a diversity pass (no wall of one seller / one category).
+// then a variety pass: caps per seller and per kind of item, and the mix of
+// the first 24 cards (cfg.diversity, cfg.top).
 //
 // Runs entirely on the client over listings the page already loads (the
 // whole active catalog), so it adds no request and no server. The pure core
@@ -47,6 +48,21 @@
   function catKey(p) {
     const sc = lc(p && p.specCategory);
     return (sc && sc !== 'other') ? sc : lc(p && p.cat);
+  }
+  // The kind of item a buyer would call it, for the variety rules. Sellers
+  // leave the club type blank or on "other", so the title is the fallback.
+  function groupOf(p) {
+    const cat = lc(p && p.cat), sc = lc(p && p.specCategory);
+    if (cat && cat !== 'clubs') return cat;
+    const read = (t) => /putter/.test(t) ? 'putter' : /wedge/.test(t) ? 'wedge' : /driver/.test(t) ? 'driver'
+      : /fairway|hybrid|rescue|\bwood\b/.test(t) ? 'wood' : /iron/.test(t) ? 'iron' : '';
+    return (sc && sc !== 'other' && read(sc)) || read(lc(p && (p.title || p.name))) || 'club';
+  }
+  // On sale, but a buyer tapping it now would be stopped: every unit is in
+  // someone's checkout, or it has no price. Stays in the feed, never up top.
+  function buyableNow(p) {
+    const left = Math.max(1, Number(p.quantity || 1)) - Math.max(0, Number(p.quantitySold || 0)) - Math.max(0, Number(p.quantityReserved || 0));
+    return left > 0 && askOf(p) > 0;
   }
   function flexOf(p) { return lc(p && p.specs && p.specs.flex); }
   function askOf(p) { const n = Number(p && p.ask); return Number.isFinite(n) && n > 0 ? n : 0; }
@@ -193,7 +209,9 @@
     const fresh = Math.pow(0.5, ageDays / Math.max(0.5, cfg.freshHalfLifeDays || 4));
     const aff = affinity(p, ctx.profile, cfg);
     const likes = Math.max(0, Number(p.watchlistCount || 0));
-    const pop = Math.min(1, Math.log1p(likes) / Math.log1p((cfg.popularity && cfg.popularity.likesForFull) || 8));
+    const P = cfg.popularity || {}, vs = Math.min(1, Math.max(0, Number(P.viewsShare) || 0));
+    const sat = (n, full) => Math.min(1, Math.log1p(Math.max(0, Number(n) || 0)) / Math.log1p(full));
+    const pop = (1 - vs) * sat(likes, P.likesForFull || 8) + vs * sat(p.views7d, P.viewsForFull || 12);
     const explore = hash01(String(ctx.seed) + ':' + String(p.id));
     const q = qualityPenalty(p, ctx);
     const E = cfg.exposure || {};
@@ -212,66 +230,66 @@
   }
 
   // Greedy re-rank: walk the scored list, always taking the best remaining
-  // listing that keeps the last `window` cards within the seller/category
-  // caps. Relax the category cap, then both, only when nothing else fits.
-  function diversify(sorted, cfg) {
-    const D = cfg.diversity || {};
-    const W = Math.max(2, D.window || 6), mS = D.maxPerSeller || 2, mC = D.maxPerCategory || 3;
-    // 2.6.8 (scroll smoothness): same greedy walk, without rescanning the
-    // whole pool at every step (O(n²); ~1 s per re-rank of 1,000 listings on
-    // a throttled phone, and the feed re-ranks on every page it fetches).
-    // All listings sharing a (seller, category) pair are equally allowed or
-    // blocked at any step, so "the first allowed listing in the pool" is
-    // always the front of one pair's queue: compare those fronts only.
-    const sel = (p) => String(p.sellerId || ''), cat = (p) => lc(p.cat);
-    const pairs = new Map(); // "seller\u0000cat" -> {s, c, q: [index...], h: head}
+  // listing that breaks no rule in cfg.diversity / cfg.top. When every
+  // remaining listing breaks one, take the mildest break.
+  // Listings sharing (seller, category, kind, buyable) are equally allowed or
+  // blocked at any step, so only the front of each such queue is compared
+  // (2.6.8 scroll smoothness: no rescan of the whole pool per card).
+  // Discovery slots take the least-seen listing from below `fromRank` instead
+  // of the best-scored one, under the same rules.
+  function diversify(sorted, cfg, o) {
+    const D = cfg.diversity || {}, T = cfg.top || {}, X = cfg.discovery || {};
+    const ctx = o || {}, seen = ctx.seen || {}, personal = !!ctx.profile;
+    const sW = Math.max(2, D.sellerWindow || 12), gW = Math.max(2, D.window || 6);
+    const topN = T.size || 0, caps = T.caps || {}, lead = new Set(T.lead || []), always = new Set(T.alwaysCap || []);
+    const from = Math.max(0, X.fromRank || 24);
+    const slots = new Set(sorted.length > from && ctx.seed != null ? (X.slots || []) : []);
+    const queues = new Map();
     sorted.forEach((p, idx) => {
-      const s = sel(p), c = cat(p), k = s + '\u0000' + c;
-      let e = pairs.get(k); if (!e) { e = {s, c, q: [], h: 0}; pairs.set(k, e); }
+      const e0 = {s: String(p.sellerId || ''), c: lc(p.cat), g: groupOf(p), ok: buyableNow(p)};
+      const k = e0.s + '\u0000' + e0.c + '\u0000' + e0.g + '\u0000' + e0.ok;
+      let e = queues.get(k); if (!e) { e = Object.assign(e0, {q: [], h: 0}); queues.set(k, e); }
       e.q.push(idx);
     });
-    const live = Array.from(pairs.values());
-    const out = [], keys = []; // keys[i] = [seller, cat] of out[i]
-    for (let left = sorted.length; left > 0; left--) {
-      const win = keys.slice(-(W - 1));
-      const nS = new Map(), nC = new Map();
-      win.forEach(([s, c]) => { nS.set(s, (nS.get(s) || 0) + 1); nC.set(c, (nC.get(c) || 0) + 1); });
-      let best = null, bestSel = null, bestAny = null;
-      for (const e of live) {
-        if (e.h >= e.q.length) continue;
-        const at = e.q[e.h];
-        if (!bestAny || at < bestAny.q[bestAny.h]) bestAny = e;
-        if ((nS.get(e.s) || 0) >= mS) continue;
-        if (!bestSel || at < bestSel.q[bestSel.h]) bestSel = e;
-        if ((nC.get(e.c) || 0) >= mC) continue;
-        if (!best || at < best.q[best.h]) best = e;
+    let live = Array.from(queues.values());
+    const out = [], keys = [], used = {};
+    const tally = (n, f) => { const m = new Map(); for (let i = Math.max(0, keys.length - n + 1); i < keys.length; i++) { const v = keys[i][f]; m.set(v, (m.get(v) || 0) + 1); } return m; };
+    while (out.length < sorted.length) {
+      const k = out.length, top = k < topN;
+      const nS = tally(sW, 's'), nG = tally(gW, 'g'), nC = tally(gW, 'c');
+      const mS = k >= (D.lateFrom || Infinity) ? (D.lateMaxPerSeller || 4) : (D.maxPerSeller || 2);
+      // Higher = worse. 0 breaks nothing.
+      const broken = (e) => {
+        if (top && !e.ok) return 64;
+        let v = 0;
+        if (top && caps[e.g] && (used[e.g] || 0) >= caps[e.g] && (!personal || always.has(e.g))) v += 32;
+        if ((nS.get(e.s) || 0) >= mS) v += 16;
+        if ((nC.get(e.c) || 0) >= (D.maxPerCategory || 4)) v += 4;
+        if (!personal && (nG.get(e.g) || 0) >= (D.maxPerGroup || 2)) v += 2;
+        if (top && !personal && k % 4 !== 3 && !lead.has(e.g)) v += 8;
+        return v;
+      };
+      let best = null, bV = Infinity, bI = Infinity;
+      for (const e of live) { const v = broken(e), at = e.q[e.h]; if (v < bV || (v === bV && at < bI)) { best = e; bV = v; bI = at; } }
+      let at = bI;
+      if (slots.has(k)) {
+        let dS = Infinity, dH = Infinity, hit = null;
+        for (const e of live) {
+          if (broken(e) > bV) continue;
+          for (let i = e.h; i < e.q.length; i++) {
+            if (e.q[i] < from) continue;
+            const id = String(sorted[e.q[i]].id), n = seen[id] || 0;
+            if (n > dS) continue;
+            const h = hash01(ctx.seed + '#d' + id);
+            if (n < dS || h < dH) { dS = n; dH = h; hit = e; at = e.q[i]; }
+          }
+        }
+        if (hit) best = hit; else at = bI;
       }
-      const e = best || bestSel || bestAny;
-      out.push(sorted[e.q[e.h++]]); keys.push([e.s, e.c]);
-    }
-    return out;
-  }
-
-  // Discovery slots: a few fixed positions near the top go to listings that
-  // would otherwise sit below `fromRank` — least-seen on this device first,
-  // then the visit seed — so every active listing rotates into view.
-  function discovery(list, ctx) {
-    const D = ctx.cfg.discovery || {};
-    const slots = (D.slots || []).filter((i) => i < list.length).sort((a, b) => a - b);
-    const from = Math.max(0, D.fromRank || 24);
-    if (!slots.length || list.length <= from) return list;
-    const out = list.slice();
-    const S = (ctx.cfg.diversity || {}).maxPerSeller || 2, W = (ctx.cfg.diversity || {}).window || 6;
-    const dh = new Map(); const hd = (p) => { let v = dh.get(p); if (v === undefined) { v = hash01(ctx.seed + '#d' + p.id); dh.set(p, v); } return v; };
-    for (const slot of slots) {
-      const tail = out.slice(Math.max(from, slot + 1));
-      if (!tail.length) break;
-      tail.sort((a, b) => (((ctx.seen[String(a.id)] || 0) - (ctx.seen[String(b.id)] || 0)) ||
-        (hd(a) - hd(b))));
-      const near = out.slice(Math.max(0, slot - W + 1), slot);
-      const pick = tail.find((p) => near.filter((x) => String(x.sellerId) === String(p.sellerId)).length < S) || tail[0];
-      out.splice(out.indexOf(pick), 1);
-      out.splice(slot, 0, pick);
+      if (at === best.q[best.h]) best.h++; else best.q.splice(best.q.indexOf(at, best.h), 1);
+      if (best.h >= best.q.length) live = live.filter((e) => e !== best);
+      out.push(sorted[at]); keys.push(best);
+      if (top) used[best.g] = (used[best.g] || 0) + 1;
     }
     return out;
   }
@@ -296,14 +314,14 @@
     // array order, so the result doesn't depend on how the data arrived.
     scored.forEach((x) => { x.t = hash01(ctx.seed + String(x.p.id)); });
     scored.sort((a, b) => (b.s.score - a.s.score) || (a.t - b.t));
-    const list = discovery(diversify(scored.map((x) => x.p), cfg), ctx);
+    const list = diversify(scored.map((x) => x.p), cfg, ctx);
     const byId = new Map(scored.map((x) => [String(x.p.id), x.s]));
     const meta = new Map();
     list.forEach((p, i) => { const s = byId.get(String(p.id)); meta.set(String(p.id), {pos: i, score: Math.round(s.score * 1000) / 1000, parts: s.parts}); });
     return {list, meta, mode: ctx.profile ? 'personal' : 'default'};
   }
 
-  const api = {rank, score, buildProfile, diversify, discovery, isEligible, affinity, hash01, catKey, _toMs: toMs};
+  const api = {rank, score, buildProfile, diversify, groupOf, buyableNow, isEligible, affinity, hash01, catKey, _toMs: toMs};
 
   // ── browser glue ──────────────────────────────────────────────────────
   if (typeof root.localStorage !== 'undefined' || typeof root.document !== 'undefined') {
@@ -339,11 +357,12 @@
     }
     api.touchVisit = function () { const v = LS.get(SEED_KEY, null); if (v) { v.last = Date.now(); LS.set(SEED_KEY, v); } };
 
-    function loadSeen(now) {
+    // Cards seen during the visit `seed` don't count yet: a reload must not reshuffle.
+    function loadSeen(now, seed) {
       const forget = (cfg().exposure && cfg().exposure.forgetDays || 4) * DAY;
       const raw = LS.get(SEEN_KEY, {});
       const out = {};
-      Object.keys(raw || {}).forEach((id) => { const r = raw[id]; if (r && now - r.t < forget) out[id] = r.n; });
+      Object.keys(raw || {}).forEach((id) => { const r = raw[id]; const n = r && now - r.t < forget ? (r.v === seed ? r.p || 0 : r.n) : 0; if (n) out[id] = n; });
       return out;
     }
 
@@ -353,7 +372,8 @@
       const now = Date.now();
       if (snap && snap.uid === (uid || null)) return snap;
       const events = uid ? LS.get(sigKey(uid), []) : [];
-      snap = {uid: uid || null, now, seed: visitSeed(now), seen: loadSeen(now),
+      const seed = visitSeed(now);
+      snap = {uid: uid || null, now, seed, seen: loadSeen(now, seed),
         profile: uid ? buildProfile(events, catalog || [], now, cfg()) : null};
       return snap;
     }
@@ -428,8 +448,8 @@
       seenThisLoad.add(id);
       const now = Date.now();
       const raw = LS.get(SEEN_KEY, {});
-      const r = raw[id] || {n: 0, t: now};
-      raw[id] = {n: r.n + 1, t: now};
+      const r = raw[id] || {n: 0}, v = api.seed();
+      raw[id] = {n: r.n + 1, t: now, v, p: r.v === v ? r.p || 0 : r.n}; // p = count before this visit
       // Keep the map small: drop the oldest beyond 600 ids.
       const ids = Object.keys(raw);
       if (ids.length > 600) ids.sort((a, b) => raw[a].t - raw[b].t).slice(0, ids.length - 600).forEach((k) => delete raw[k]);

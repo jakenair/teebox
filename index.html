@@ -6773,7 +6773,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r482</span></div>
+        <span class="auth-build" aria-hidden="true">r483</span></div>
     </div>
   </div>
 </div>
@@ -8715,8 +8715,14 @@ window.tbEvent = function (name, surface) {
       <!-- 2026-11-17 For You: ranking config + engine, loaded before the
            first-paint feed so the boot cards are already in For You order
            (no reshuffle when the full loader takes over). ~4 KB gzipped. -->
-      <script async src="/js/feed-rank-config.js?v=r482"></script>
-      <script async src="/js/feed-rank.js?v=r482"></script>
+      <script>
+      // Shops whose items are dated too old to be among the newest 200 the feed
+      // loads first. Their newest few join that first load (here and in
+      // js/app-auth.js), so they can appear near the top at all.
+      window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
+      </script>
+      <script async src="/js/feed-rank-config.js?v=r483"></script>
+      <script async src="/js/feed-rank.js?v=r483"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -8742,21 +8748,37 @@ window.tbEvent = function (name, surface) {
           // listings): first photo's 400px thumb only — the full loader swaps in
           // the sharper srcset a moment later.
           var fields = ['title', 'brand', 'ask', 'photoVariants.`0`.w400', 'createdAt',
-               'sellerId', 'cat', 'specCategory', 'specs.flex', 'watchlistCount', 'quantity', 'quantitySold', 'priceEstimate.mid'];
+               'sellerId', 'cat', 'specCategory', 'specs.flex', 'watchlistCount', 'quantity', 'quantitySold', 'quantityReserved', 'views7d', 'priceEstimate.mid'];
           var rank = null;
           var ranker = function () { return window.TBFeedRank && window.TB_FEED_CONFIG && window.TBFeedRank.rankForHome; };
           var whenRanker = function (cb) {
             var t = 0; (function poll() { if (ranker() || t > 1200) return cb(); t += 30; setTimeout(poll, 30); })();
           };
-          var body = JSON.stringify({structuredQuery: {from: [{collectionId: 'listings'}],
-            select: {fields: fields.map(function (f) { return {fieldPath: f}; })},
-            where: {fieldFilter: {field: {fieldPath: 'status'}, op: 'EQUAL', value: {stringValue: 'active'}}},
-            orderBy: [{field: {fieldPath: 'createdAt'}, direction: 'DESCENDING'}], limit: 300}});
+          var isActive = {fieldFilter: {field: {fieldPath: 'status'}, op: 'EQUAL', value: {stringValue: 'active'}}};
+          // Newest 200 plus the pool shops: the same listings the full loader
+          // ranks, so the cards don't change when it takes over.
+          var runQ = function (where, n) {
+            return fetch('https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents:runQuery', {method: 'POST', headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({structuredQuery: {from: [{collectionId: 'listings'}],
+                select: {fields: fields.map(function (f) { return {fieldPath: f}; })},
+                where: where, orderBy: [{field: {fieldPath: 'createdAt'}, direction: 'DESCENDING'}], limit: n}})})
+              .then(function (r) { return r.ok ? r.json() : []; });
+          };
+          var pool = window.TB_FEED_POOL_SHOPS || {ids: []};
+          var runPool = function () {
+            return Promise.all([runQ(isActive, 200)].concat(pool.ids.map(function (id) {
+              return runQ({compositeFilter: {op: 'AND', filters: [isActive, {fieldFilter: {field: {fieldPath: 'sellerId'}, op: 'EQUAL', value: {stringValue: id}}}]}}, pool.limit).catch(function () { return []; });
+            }))).then(function (sets) {
+              var have = {};
+              return [].concat.apply([], sets).filter(function (row) {
+                var k = row && row.document && row.document.name; if (!k || have[k]) return false; return (have[k] = true);
+              });
+            });
+          };
           // 2026-12-03 listing fast path: on a ?listing= landing, let that
           // listing's photo go first (loaded, failed, nothing to paint, or 3 s).
           var heroFirst = (window.__tbFL && window.__tbFL.heroDone) || Promise.resolve();
-          heroFirst.then(function () { return fetch('https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents:runQuery', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body}); })
-            .then(function (r) { return r.ok ? r.json() : []; })
+          heroFirst.then(runPool)
             .then(function (rows) { return new Promise(function (res) { whenRanker(function () { rank = ranker() || null; res(rows); }); }); })
             .then(function (rows) {
               if (window.__listingsLoaded || !grid.isConnected || grid.children.length) return;
@@ -8774,7 +8796,7 @@ window.tbEvent = function (name, surface) {
                   var sv = function (k) { return f[k] && f[k].stringValue || ''; };
                   return {id: id, status: 'active', title: sv('title'), brand: sv('brand'), cat: sv('cat'), specCategory: sv('specCategory'),
                     sellerId: sv('sellerId'), ask: num(f.ask), watchlistCount: num(f.watchlistCount),
-                    quantity: num(f.quantity) || 1, quantitySold: num(f.quantitySold),
+                    quantity: num(f.quantity) || 1, quantitySold: num(f.quantitySold), quantityReserved: num(f.quantityReserved), views7d: num(f.views7d),
                     createdAt: f.createdAt && f.createdAt.timestampValue || 0,
                     specs: {flex: (mf(f.specs, 'flex') || {}).stringValue || ''},
                     priceEstimate: {mid: num(mf(f.priceEstimate, 'mid'))}};
@@ -11090,21 +11112,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r482"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r482"></script>
-<script defer src="/js/checkout-guest.js?v=r482"></script>
-<script defer src="/js/grid-window.js?v=r482"></script>
-<script defer src="/js/search.js?v=r482"></script>
-<script defer src="/js/browse.js?v=r482"></script>
-<script defer src="/js/pull-refresh.js?v=r482"></script>
+<script defer src="/js/ship-info.js?v=r483"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r483"></script>
+<script defer src="/js/checkout-guest.js?v=r483"></script>
+<script defer src="/js/grid-window.js?v=r483"></script>
+<script defer src="/js/search.js?v=r483"></script>
+<script defer src="/js/browse.js?v=r483"></script>
+<script defer src="/js/pull-refresh.js?v=r483"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r482" data-bingo="/js/bingo.js?v=r482" data-s9="/js/sunday-nine.js?v=r482"></script>
-<script defer src="/js/refund-relist.js?v=r482"></script>
-<script defer src="/js/shop-remove.js?v=r482"></script>
-<script type="module" src="/js/app-auth.js?v=r482"></script>
-<script type="module" src="/js/featured-shops.js?v=r482"></script>
+<script defer src="/js/deeplinks.js?v=r483" data-bingo="/js/bingo.js?v=r483" data-s9="/js/sunday-nine.js?v=r483"></script>
+<script defer src="/js/refund-relist.js?v=r483"></script>
+<script defer src="/js/shop-remove.js?v=r483"></script>
+<script type="module" src="/js/app-auth.js?v=r483"></script>
+<script type="module" src="/js/featured-shops.js?v=r483"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

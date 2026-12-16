@@ -188,14 +188,25 @@
   window.__tbIsTestListing = (p) => !!p && (p.isTest === true || p.isTestListing === true ||
     /^(mg_|qa_)/.test(String(p.id || '')) || /^(mg_|qa_|pwbuyer_)/.test(String(p.sellerId || '')));
 
+  // The listings the home feed starts with: the newest `cap`, plus the newest
+  // few from each shop in window.TB_FEED_POOL_SHOPS (index.html; their items
+  // are dated too old to make the newest list). Same shape as a query result.
+  // `newest` is the plain query, which is what the scroll cursor follows.
+  async function fetchFeedPool(cap) {
+    const live = where('status', 'in', ['active', 'pending']), byDate = orderBy('createdAt', 'desc');
+    const pool = window.TB_FEED_POOL_SHOPS || { ids: [] };
+    const [newest, ...shops] = await Promise.all([
+      getDocs(query(collection(db, 'listings'), live, byDate, limit(cap))),
+      ...pool.ids.map(id => getDocs(query(collection(db, 'listings'), where('sellerId', '==', id), live, byDate, limit(pool.limit))).catch(() => null)),
+    ]);
+    const have = new Set(newest.docs.map(d => d.id));
+    const extra = shops.flatMap(s => s ? s.docs : []).filter(d => !have.has(d.id) && have.add(d.id));
+    return { docs: [...newest.docs, ...extra], empty: newest.empty, metadata: newest.metadata, newest };
+  }
+
   try {
     // 2026-12-08 P0: status filtered in the query (see loadListings).
-    window.__listingsPrefetch = getDocs(query(
-      collection(db, 'listings'),
-      where('status', 'in', ['active', 'pending']),
-      orderBy('createdAt', 'desc'),
-      limit(200)
-    )).catch(() => null);
+    window.__listingsPrefetch = fetchFeedPool(200).catch(() => null);
   } catch (_e) { window.__listingsPrefetch = null; }
 
   // Perf (r148): paint the feed at boot instead of waiting for auth restore.
@@ -3629,12 +3640,6 @@
       // in JS let 846 staged hidden listings fill the whole page (empty feed).
       // Uses the deployed status ASC + createdAt DESC index. 'pending' kept for
       // parity with the JS filter below.
-      const q = query(
-        collection(db, 'listings'),
-        where('status', 'in', ['active', 'pending']),
-        orderBy('createdAt', 'desc'),
-        limit(LISTINGS_FETCH_CAP)
-      );
       // Perf: the very first load consumes the boot-time prefetch (started at
       // app init, in parallel with auth restoration) so the Firestore round-
       // trip is already in flight — or done — by the time we get here. We null
@@ -3645,9 +3650,9 @@
       if (window.__listingsPrefetch) {
         const prefetched = window.__listingsPrefetch;
         window.__listingsPrefetch = null;
-        snap = (await prefetched) || (await getDocs(q));
+        snap = (await prefetched) || (await fetchFeedPool(LISTINGS_FETCH_CAP));
       } else {
-        snap = await getDocs(q);
+        snap = await fetchFeedPool(LISTINGS_FETCH_CAP);
       }
       // r148: Firestore masks an unreachable backend as an EMPTY snapshot
       // served from the (empty) local cache — getDocs resolves fine and the
@@ -3658,8 +3663,9 @@
         throw new Error('feed query served from empty local cache — offline');
       }
       // Cursor for infinite scroll: more pages exist only if this one was full.
-      window.__feedCursor = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
-      window.__feedHasMore = snap.docs.length >= LISTINGS_FETCH_CAP;
+      const newest = snap.newest.docs;
+      window.__feedCursor = newest.length ? newest[newest.length - 1] : null;
+      window.__feedHasMore = newest.length >= LISTINGS_FETCH_CAP;
       const items = snap.docs
         .map(d => ({ id: d.id, name: d.data().title, ...d.data() }))
         // Hide dead listings from the public feed so they never render as live
