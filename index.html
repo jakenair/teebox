@@ -3309,7 +3309,7 @@ window.tbEvent = function (name, surface) {
   .btn-full.green { background: var(--green-600); color: var(--white); }
   .btn-full.green:hover { background: var(--green-500); }
   .btn-full.ghost { background: var(--gray-100); color: var(--gray-700); }
-  /* r484: Report and Block stay one tap away without being the loudest thing on a shop page */
+  /* r485: Report and Block stay one tap away without being the loudest thing on a shop page */
   .profile-mod-actions { justify-content: flex-start; margin-top: 4px !important; }
   .profile-mod-actions .btn-full.ghost { width: auto; flex: 0 0 auto; min-height: 44px; margin: 0; padding: 0 12px 0 0; background: none; color: var(--gray-600); font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
   /* r421: a disabled Pay/Continue reads as disabled (it carries the reason:
@@ -3387,7 +3387,7 @@ window.tbEvent = function (name, surface) {
     .detail-info > #detailBrand, .detail-info > #detailName, .detail-info > .detail-price-row,
     .detail-info > #detailSignals, .detail-info > #detailShipNote { order: -2; }
     .detail-info > #detailQtyRow, .detail-info > .detail-actions { order: -2; }
-    /* r484: who is selling it sits right under the buttons, before the description */
+    /* r485: who is selling it sits right under the buttons, before the description */
     .detail-info > .detail-seller { order: -1; margin-top: 0; }
     .detail-info > .detail-actions { margin-bottom: 16px; }
   }
@@ -6780,7 +6780,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r484</span></div>
+        <span class="auth-build" aria-hidden="true">r485</span></div>
     </div>
   </div>
 </div>
@@ -8728,8 +8728,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r484"></script>
-      <script async src="/js/feed-rank.js?v=r484"></script>
+      <script async src="/js/feed-rank-config.js?v=r485"></script>
+      <script async src="/js/feed-rank.js?v=r485"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -11119,21 +11119,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r484"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r484"></script>
-<script defer src="/js/checkout-guest.js?v=r484"></script>
-<script defer src="/js/grid-window.js?v=r484"></script>
-<script defer src="/js/search.js?v=r484"></script>
-<script defer src="/js/browse.js?v=r484"></script>
-<script defer src="/js/pull-refresh.js?v=r484"></script>
+<script defer src="/js/ship-info.js?v=r485"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r485"></script>
+<script defer src="/js/checkout-guest.js?v=r485"></script>
+<script defer src="/js/grid-window.js?v=r485"></script>
+<script defer src="/js/search.js?v=r485"></script>
+<script defer src="/js/browse.js?v=r485"></script>
+<script defer src="/js/pull-refresh.js?v=r485"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r484" data-bingo="/js/bingo.js?v=r484" data-s9="/js/sunday-nine.js?v=r484"></script>
-<script defer src="/js/refund-relist.js?v=r484"></script>
-<script defer src="/js/shop-remove.js?v=r484"></script>
-<script type="module" src="/js/app-auth.js?v=r484"></script>
-<script type="module" src="/js/featured-shops.js?v=r484"></script>
+<script defer src="/js/deeplinks.js?v=r485" data-bingo="/js/bingo.js?v=r485" data-s9="/js/sunday-nine.js?v=r485"></script>
+<script defer src="/js/refund-relist.js?v=r485"></script>
+<script defer src="/js/shop-remove.js?v=r485"></script>
+<script type="module" src="/js/app-auth.js?v=r485"></script>
+<script type="module" src="/js/featured-shops.js?v=r485"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
