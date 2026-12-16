@@ -358,6 +358,11 @@
     "at": "2026-11-23",
     "region": "us-central1"
   },
+  "listingVaultSweep": {
+    "sha": "889ff8cb4a23171917c683cd6e2e5d7d9d3a4ccf",
+    "at": "2026-12-16",
+    "region": "us-central1"
+  },
   "markOrderShipped": {
     "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
     "at": "2026-12-08",
