@@ -1518,7 +1518,13 @@ window.__fetchListingForDetail = async function(id) {
       await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
     const snap = await getDoc(doc(getFirestore(), 'listings', String(id)));
     if (!snap.exists()) return null;
-    const d = snap.data();
+    let d = snap.data();
+    if (d.unavailable === true) { // 2026-12-15: private; only its seller can open it
+      const me = window.CURRENT_USER && window.CURRENT_USER.uid;
+      if (!me || d.sellerId !== me) return null;
+      d = (await fillOwnPrivateListings(me, [{ id: snap.id, ...d }]))[0];
+      if (!d) return null;
+    }
     if (['removed', 'flagged', 'expired'].includes(String(d.status || ''))) return null;
     // r422: hidden (saved before payouts / 7-day pause) — a shared or deep
     // link opens it only for its own seller.
@@ -2561,6 +2567,11 @@ async function openChatForListing(listingId) {
     let conversationId;
     if (!existing.empty && existing.docs[0].data().participants.includes(listing.sellerId)) {
       conversationId = existing.docs[0].id;
+      // 2026-12-15: no longer for sale; keep the title the chat was started with.
+      if (listing.unavailable === true) listing.title = existing.docs[0].data().listingTitle || listing.title;
+    } else if (listing.unavailable === true) {
+      showToast('This listing is no longer available.');
+      return;
     } else {
       const newConv = await addDoc(convsRef, {
         listingId: listing.id,
@@ -3752,21 +3763,18 @@ async function hydrateInboxThumbs(convs) {
   if (ids.length === 0 || __inboxThumbsLoading) return;
   __inboxThumbsLoading = true;
   try {
-    const { getFirestore, doc, getDoc } =
-      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
-    const firestoreDb = getFirestore();
     // Sequential-ish with a small concurrency cap; inbox listing counts are
     // small in practice and we don't want to hammer Firestore on open.
     for (const id of ids) {
       try {
-        const snap = await getDoc(doc(firestoreDb, 'listings', id));
-        if (snap.exists()) {
-          const d = snap.data();
+        const d = await readListingForMe(id);
+        if (d) {
           const raw = d.photos && d.photos[0];
           const photo = raw
             ? (window.safeImgUrl ? window.safeImgUrl(raw) : String(raw))
             : '';
-          __inboxListingCache.set(id, { photo: photo, cat: d.cat || d.listingCat || '', title: d.title || '' });
+          // Private to its seller: no title here, so the row keeps its own.
+          __inboxListingCache.set(id, { photo: photo, cat: d.cat || d.listingCat || '', title: d.unavailable === true ? '' : (d.title || '') });
         } else {
           // Listing deleted / not found -> gray placeholder (no icon).
           __inboxListingCache.set(id, null);
@@ -3910,10 +3918,8 @@ async function openChatFromConversation(conversationId) {
     const conv = convSnap.data();
     let listing = { id: conv.listingId, title: conv.listingTitle, cat: conv.listingCat, brand: '' };
     try {
-      const listingSnap = await getDoc(doc(firestoreDb, 'listings', conv.listingId));
-      if (listingSnap.exists()) {
-        listing = { id: listingSnap.id, ...listingSnap.data() };
-      }
+      const l = await readListingForMe(conv.listingId);
+      if (l) listing = l.unavailable === true ? { ...l, title: conv.listingTitle, cat: conv.listingCat, brand: '' } : l;
     } catch (e) { /* ignore */ }
 
     const otherUserId = conv.participants.find(p => p !== window.CURRENT_USER.uid);
@@ -4109,12 +4115,11 @@ async function fetchNotifOffers() {
     })
     .slice(0, 8);
   // Resolve buyer name + listing title in parallel (best-effort).
-  const { doc, getDoc } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
   await Promise.all(offers.map(async o => {
     try {
       if (o.listingId) {
-        const ls = await getDoc(doc(db, 'listings', String(o.listingId)));
-        if (ls.exists()) o._listingTitle = (ls.data() || {}).title || 'Listing';
+        const l = await readListingForMe(o.listingId);
+        if (l) o._listingTitle = l.title || 'Listing';
       }
     } catch (_e) {}
     try {
@@ -4191,8 +4196,6 @@ async function fetchNotifUnreadMessages() {
   // the live listing (via __inboxListingCache so subsequent inbox-opens
   // are warm) and overlay the fresh title. Same pattern fetchNotifOffers
   // / fetchNotifOrders already use for offers + orders.
-  const { doc, getDoc } =
-    await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
   await Promise.all(convs.map(async (c) => {
     if (!c.listingId) return;
     if (__inboxListingCache.has(c.listingId)) {
@@ -4201,9 +4204,9 @@ async function fetchNotifUnreadMessages() {
       return;
     }
     try {
-      const ls = await getDoc(doc(db, 'listings', String(c.listingId)));
-      if (ls.exists()) {
-        const d = ls.data() || {};
+      const d = await readListingForMe(c.listingId);
+      if (d) {
+        if (d.unavailable === true) d.title = ''; // keep the chat's own title
         const raw = d.photos && d.photos[0];
         const photo = raw
           ? (window.safeImgUrl ? window.safeImgUrl(raw) : String(raw))
@@ -4522,6 +4525,43 @@ async function loadShopData() {
 // Shop dashboard after a successful save without duplicating the load.
 window.loadShopData = loadShopData;
 
+// 2026-12-15: hidden, removed and flagged listings are private. The public
+// listing is a placeholder ({unavailable: true}) with the same id and date; the
+// real one is in listingsPrivate, readable by its seller. This swaps the
+// seller's own placeholders for the real listings; one that can't be read is
+// left out. Pages keep their size and order, so paging is unchanged.
+async function fillOwnPrivateListings(uid, items) {
+  const ids = items.filter(l => l && l.sellerId === uid).filter(l => l && l.unavailable === true).map(l => String(l.id));
+  if (!ids.length) return items;
+  const real = {};
+  try {
+    const { getFirestore, doc, getDoc } =
+      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+    const db = getFirestore();
+    // One read each: the rules refuse a long `documentId in [...]` query.
+    await Promise.all(ids.map(async id => {
+      try {
+        const s = await getDoc(doc(db, 'listingsPrivate', id));
+        if (s.exists()) { const { _vault, ...l } = s.data(); real[id] = { id, ...l }; }
+      } catch (e) { console.warn('private listing not readable', id, e && e.code); }
+    }));
+  } catch (e) { console.warn('private listings lookup failed', e); }
+  return items.map(l => (l && l.unavailable === true) ? real[String(l.id)] : l).filter(Boolean);
+}
+
+// One listing by id: the real one for its seller, the public copy for everyone
+// else (check `unavailable` before showing its title or selling it).
+async function readListingForMe(id) {
+  const { getFirestore, doc, getDoc } =
+    await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+  const snap = await getDoc(doc(getFirestore(), 'listings', String(id)));
+  if (!snap.exists()) return null;
+  const l = { id: snap.id, ...snap.data() };
+  const me = window.CURRENT_USER && window.CURRENT_USER.uid;
+  if (l.unavailable !== true || !me || l.sellerId !== me) return l;
+  return (await fillOwnPrivateListings(me, [l]))[0] || l;
+}
+
 // 2026-12-08: My Shop listing pages. Same query as before (sellerId +
 // createdAt desc, every status: the owner sees all of their own), cursor-paged.
 const SHOP_LISTINGS_PAGE = 100;
@@ -4533,7 +4573,7 @@ async function fetchShopListingsPage(uid, after) {
   parts.push(limit(SHOP_LISTINGS_PAGE));
   const snap = await getDocs(query.apply(null, parts));
   return {
-    items: snap.docs.map(d => ({ id: d.id, ...d.data() })),
+    items: await fillOwnPrivateListings(uid, snap.docs.map(d => ({ id: d.id, ...d.data() }))),
     cursor: snap.docs.length ? snap.docs[snap.docs.length - 1] : after,
     hasMore: snap.docs.length === SHOP_LISTINGS_PAGE,
   };
@@ -4550,7 +4590,8 @@ async function fetchShopSoldListingsFor(orders, loaded) {
     const out = {};
     for (let i = 0; i < ids.length; i += 30) {
       const snap = await getDocs(query(collection(db, 'listings'), where(documentId(), 'in', ids.slice(i, i + 30))));
-      snap.docs.forEach(d => { out[d.id] = { id: d.id, ...d.data() }; });
+      const rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      (await fillOwnPrivateListings(window.CURRENT_USER && window.CURRENT_USER.uid, rows)).forEach(l => { out[l.id] = l; });
     }
     return out;
   } catch (e) { console.warn('shop: sold listing lookup failed', e); return {}; }
@@ -4571,6 +4612,18 @@ async function loadShopTotals(uid) {
     // only some of the view shards (emulator: 2,200 views summed as 0).
     const viewSums = viewFields.map(f => getAggregateFromServer(mine(), { v: sum(f) })
       .then(r => Number(r.data().v) || 0));
+    // 2026-12-15: the seller's hidden, removed and flagged listings. Their
+    // placeholders are already in `all` (one each) and count as removed, so
+    // only the numbers that depend on the real listing are added here.
+    const privBase = collection(getFirestore(), 'listingsPrivate');
+    const priv = (...w) => query(privBase, where('sellerId', '==', uid), ...w);
+    const privTotals = Promise.all([
+      n(priv(where('status', '==', 'hidden'), where('hiddenReason', '==', 'awaiting_payouts'))),
+      n(priv(where('status', '==', 'hidden'), where('hiddenReason', '==', 'payouts_pending'))),
+      n(priv(where('photos', '==', []))),
+      n(priv(where('photos', '==', []), where('status', '==', 'removed'))),
+      ...viewFields.map(f => getAggregateFromServer(priv(), { v: sum(f) }).then(r => Number(r.data().v) || 0)),
+    ]).catch(e => { console.warn('shop: private totals failed', e); return [0, 0, 0, 0]; });
     const [all, active, pending, sold, hidAwait, hidPP, noPhotos, noPhotosSold, noPhotosRemoved, ...views] = await Promise.all([
       n(mine()),
       n(mine(where('status', '==', 'active'))),
@@ -4584,8 +4637,10 @@ async function loadShopTotals(uid) {
       n(mine(where('photos', '==', []), where('status', '==', 'removed'))),
       ...viewSums,
     ]);
-    return { all, active, pending, sold, hiddenAwaiting: hidAwait + hidPP, noPhotos: Math.max(0, noPhotos - noPhotosSold - noPhotosRemoved),
-      views: views.reduce((s, v) => s + v, 0) };
+    const [pAwait, pPP, pNoPhotos, pNoPhotosRemoved, ...pViews] = await privTotals;
+    return { all, active, pending, sold, hiddenAwaiting: hidAwait + hidPP + pAwait + pPP,
+      noPhotos: Math.max(0, noPhotos - noPhotosSold - noPhotosRemoved) + Math.max(0, pNoPhotos - pNoPhotosRemoved),
+      views: views.concat(pViews).reduce((s, v) => s + v, 0) };
   } catch (e) {
     console.warn('shop: totals failed; numbers cover loaded pages only', e);
     return null;
@@ -5314,7 +5369,8 @@ function renderShopTables() {
               return {label: 'Active', color: 'var(--up-green)', title: ''};
             })();
             const expireLabel = exp ? exp.toLocaleDateString(undefined, { month:'short', day:'numeric' }) : '—';
-            const renew = isExpired ? `<button class="renew-btn" data-action="renew-listing" data-listing-id="${escapeHtml(String(l.id))}">Renew</button>` : '';
+            // Hidden, removed and flagged listings can't be renewed (that write is refused).
+            const renew = isExpired && !['hidden', 'removed', 'flagged'].includes(l.status) ? `<button class="renew-btn" data-action="renew-listing" data-listing-id="${escapeHtml(String(l.id))}">Renew</button>` : '';
             // Edit button — opens the sell modal in edit mode. Shown
             // for every row in the active table (active + expired).
             // Locked listings (a reserved/pending buy) are blocked by
@@ -7316,7 +7372,7 @@ async function loadOrdersList() {
         catch { return null; }
       }));
       for (const f of fetched) {
-        if (f) lmap[f.lid] = { title: f.d.title || '', cat: f.d.cat, photo: (Array.isArray(f.d.photos) && f.d.photos[0]) || null };
+        if (f && f.d.unavailable !== true) lmap[f.lid] = { title: f.d.title || '', cat: f.d.cat, photo: (Array.isArray(f.d.photos) && f.d.photos[0]) || null };
       }
     } catch (_e) { /* fall back to order-ref titles */ }
   }
@@ -8082,7 +8138,7 @@ async function payOffer(offerId, listingId, agreedAmount) {
       const { getFirestore, doc, getDoc } =
         await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
       const snap = await getDoc(doc(getFirestore(), 'listings', String(listingId)));
-      if (!snap.exists()) { showToast('That listing is no longer available.'); return; }
+      if (!snap.exists() || snap.data().unavailable === true) { showToast('That listing is no longer available.'); return; }
       p = { id: snap.id, ...snap.data() };
       window.PRODUCTS = window.PRODUCTS || [];
       if (!window.PRODUCTS.some(x => String(x.id) === String(p.id))) window.PRODUCTS.push(p);
@@ -8184,9 +8240,8 @@ async function renderSellerOffers() {
   await Promise.all(offers.map(async o => {
     if (!listingsById[o.listingId]) {
       try {
-        const { getFirestore, doc, getDoc } = await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
-        const snap = await getDoc(doc(getFirestore(), 'listings', o.listingId));
-        if (snap.exists()) listingsById[o.listingId] = { id: snap.id, ...snap.data() };
+        const l = await readListingForMe(o.listingId);
+        if (l) listingsById[o.listingId] = l;
       } catch (_e) {}
     }
   }));
@@ -8278,12 +8333,11 @@ async function acceptOffer(offerId, listingId, buyerId, amount) {
 // auth user as the seller-side participant.
 async function openChatForListingAsSeller(listingId, buyerId, prefillText) {
   if (!window.CURRENT_USER) return;
-  const { getFirestore, doc, getDoc, collection, query, where, getDocs, addDoc, serverTimestamp, orderBy, limit } =
+  const { getFirestore, collection, query, where, getDocs, addDoc, serverTimestamp, limit } =
     await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
   const firestoreDb = getFirestore();
-  const listingSnap = await getDoc(doc(firestoreDb, 'listings', String(listingId)));
-  if (!listingSnap.exists()) { showToast('Listing not found.'); return; }
-  const listing = { id: listingSnap.id, ...listingSnap.data() };
+  const listing = await readListingForMe(listingId);
+  if (!listing) { showToast('Listing not found.'); return; }
   if (listing.sellerId !== window.CURRENT_USER.uid) return;
   // Find existing conversation between buyer + seller for this listing.
   const convsRef = collection(firestoreDb, 'conversations');
@@ -8466,10 +8520,11 @@ async function openMyOffers() {
       const statusCls = status === 'accepted' ? 'accepted' : status === 'declined' ? 'declined' : status === 'countered' ? 'countered' : '';
       const id = window.safeAttr(window.safeId(o.id));
       const lid = window.safeAttr(window.safeId(o.listingId));
+      const gone = listing.unavailable === true && (status === 'accepted' || status === 'countered' || status === 'pending');
       const waitingOnSeller = status === 'accepted' && sellerUnready[o.sellerId] === true;
       // Accepted → Pay button (payment IS the acceptance server-side).
       // Countered → Accept-$X pays the counter; Walk away lets it expire.
-      const actionRow = (status === 'accepted' && !waitingOnSeller)
+      const actionRow = gone ? '' : (status === 'accepted' && !waitingOnSeller)
         ? `<div class="offer-actions" data-feature="offers">
             <button class="btn-accept" data-action="pay-offer" data-offer-id="${id}" data-listing-id="${lid}" data-amount="${Number(o.amount||0)}">Pay $${Number(o.amount||0).toLocaleString()}</button>
            </div>`
@@ -8479,7 +8534,7 @@ async function openMyOffers() {
               <button class="btn-decline" data-action="decline-counter" data-offer-id="${id}">Walk away</button>
              </div>`
           : '';
-      const subText = status === 'pending'
+      const subText = gone ? 'This item is no longer available.' : status === 'pending'
         ? `Awaiting seller · ${window.safeText(timeRemaining(o.expiresAt))}`
         : status === 'accepted'
           ? (waitingOnSeller ? 'Accepted. Waiting on the seller’s payout setup.' : 'Accepted — pay now to lock it in (plus shipping).')
@@ -11390,7 +11445,12 @@ async function openProfile(uid) {
       const { getFirestore, doc, getDoc } =
         await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
       const ps = await getDoc(doc(getFirestore(), 'listings', String(pin)));
-      if (ps.exists() && (ps.data() || {}).sellerId === uid) listings.push({ id: ps.id, ...ps.data() });
+      if (ps.exists() && (ps.data() || {}).sellerId === uid) {
+        const pinned = { id: ps.id, ...ps.data() };
+        const isMe = !!(window.CURRENT_USER && window.CURRENT_USER.uid === uid);
+        if (pinned.unavailable !== true) listings.push(pinned);
+        else if (isMe) listings.push(...await fillOwnPrivateListings(uid, [pinned]));
+      }
     }
   } catch (_e) { /* no Featured block this time */ }
   renderProfileView(profile, listings, reviews, recentSold);
@@ -11414,14 +11474,29 @@ async function fetchProfileListingsPage(uid, isMe, after) {
   if (!isMe) parts.push(where('status', '==', 'active'));
   else parts.push(where('status', 'in', ['active', 'expired', 'flagged', 'hidden']));
   parts.push(orderBy('createdAt', 'desc'));
-  if (after) parts.push(startAfter(after));
+  // 2026-12-15: the owner's flagged and hidden listings are in listingsPrivate,
+  // paged alongside. `after` is {pub, priv}; null means that side is finished.
+  const at = after || { pub: undefined, priv: isMe ? undefined : null };
+  if (at.pub) parts.push(startAfter(at.pub));
   parts.push(limit(PROFILE_LISTINGS_PAGE));
-  const snap = await getDocs(query.apply(null, parts));
-  return {
-    items: snap.docs.map(d => ({ id: d.id, ...d.data() })),
-    cursor: snap.docs.length ? snap.docs[snap.docs.length - 1] : after,
-    hasMore: snap.docs.length === PROFILE_LISTINGS_PAGE,
-  };
+  const ownPrivate = () => getDocs(query(collection(getFirestore(), 'listingsPrivate'), where('sellerId', '==', uid),
+    where('status', 'in', ['flagged', 'hidden']), orderBy('createdAt', 'desc'),
+    ...(at.priv ? [startAfter(at.priv)] : []), limit(PROFILE_LISTINGS_PAGE)))
+    .catch(e => { console.warn('profile: private listings failed', e); return { docs: [] }; });
+  const [snap, priv] = await Promise.all([
+    at.pub === null ? { docs: [] } : getDocs(query.apply(null, parts)),
+    at.priv === null ? { docs: [] } : ownPrivate(),
+  ]);
+  const next = (s) => s.docs.length === PROFILE_LISTINGS_PAGE ? s.docs[s.docs.length - 1] : null;
+  const cursor = { pub: next(snap), priv: next(priv) };
+  const items = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  if (priv.docs.length) {
+    const have = new Set(items.map(l => String(l.id)));
+    priv.docs.forEach(d => { const { _vault, ...l } = d.data(); if (!have.has(d.id)) items.push({ id: d.id, ...l }); });
+    const ms = (l) => (l.createdAt && l.createdAt.toMillis) ? l.createdAt.toMillis() : 0;
+    items.sort((a, b) => ms(b) - ms(a));
+  }
+  return { items, cursor, hasMore: !!(cursor.pub || cursor.priv) };
 }
 async function loadProfileCounts(uid, isMe) {
   try {
@@ -11430,8 +11505,12 @@ async function loadProfileCounts(uid, isMe) {
     const base = collection(getFirestore(), 'listings');
     const n = async (status) => (await getAggregateFromServer(
       query(base, where('sellerId', '==', uid), where('status', '==', status)), { n: count() })).data().n || 0;
+    // 2026-12-15: plus the owner's private ones (flagged and hidden).
+    const privateCount = !isMe ? [] : [getAggregateFromServer(query(collection(getFirestore(), 'listingsPrivate'),
+      where('sellerId', '==', uid), where('status', 'in', ['flagged', 'hidden'])), { n: count() })
+      .then(r => r.data().n || 0).catch(() => 0)];
     const [active, sold, ...extra] = await Promise.all(
-      ['active', 'sold'].concat(isMe ? ['expired', 'flagged', 'hidden'] : []).map(n));
+      ['active', 'sold'].concat(isMe ? ['expired', 'flagged', 'hidden'] : []).map(n).concat(privateCount));
     return { active, sold, ownerExtra: extra.reduce((s, v) => s + v, 0) };
   } catch (e) {
     console.warn('profile counts failed', e);
@@ -15553,18 +15632,12 @@ async function moderationCardAction(el, kind) {
           (r.backfilled ? ` Rebuilt ${r.backfilled} thumbnail${r.backfilled === 1 ? '' : 's'}.` : ''), 'success');
       }
     } else if (kind === 'reject') {
-      // Delete photos, then listing doc, then queue mirror.
-      try {
-        const st = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js');
-        const { getStorage, ref: sref, listAll, deleteObject } = st;
-        const storage = getStorage();
-        const folder = sref(storage, `listings/${sellerId}/${listingId}`);
-        const items = await listAll(folder);
-        await Promise.allSettled(items.items.map(it => deleteObject(it)));
-      } catch (storageErr) {
-        console.warn('moderation reject: photo cleanup failed (non-fatal):', storageErr);
-      }
-      await deleteDoc(doc(db, 'listings', listingId)).catch(() => {});
+      // 2026-12-15: the listing is private now, so the server deletes it and
+      // its photos. If it refuses (sold, in checkout), nothing is lost and the
+      // card stays in the queue.
+      const { getFunctions, httpsCallable } =
+        await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js');
+      await httpsCallable(getFunctions(), 'deleteListing')({ listingId });
       await deleteDoc(doc(db, 'flaggedListings', listingId)).catch(() => {});
       if (window.showToast) window.showToast('Rejected + deleted.', 'success');
     } else if (kind === 'skip') {
