@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const {ebaySource, BAYGOLF_SELLER} = require("../../lib/ebaySource");
+const {ebaySource, ebaySeller, EBAY_SELLERS, BAYGOLF_SELLER} = require("../../lib/ebaySource");
 
 const FN = path.resolve(__dirname, "../..");
 const built = (n) => path.join(FN, "emails-build", "transactional", n + ".js");
@@ -43,4 +43,17 @@ test("other sellers: still the unchanged OrderPlacedSeller template and trigger 
   assert.match(src, /template: ebay \? "OrderPlacedSellerEbay" : "OrderPlacedSeller"/);
   const push = fs.readFileSync(path.join(FN, "pushTriggers.js"), "utf8");
   assert.match(push, /title: ebay \? `END THIS ON EBAY NOW: #\$\{ebay\.itemId\}` : `Your item sold for/);
+});
+
+test("2026-12-14: the one seller list covers both shops; nobody else, and no hand-made listing", () => {
+  assert.deepEqual(EBAY_SELLERS.map((x) => x.key), ["baygolf", "gimmie609"]);
+  for (const f of ["key", "uid", "name", "ledger", "staging"]) assert.equal(new Set(EBAY_SELLERS.map((x) => x[f])).size, EBAY_SELLERS.length, f + " is unique");
+  const g = EBAY_SELLERS[1].uid;
+  assert.deepEqual(ebaySource({sellerId: g, ebaySourceItemId: "880165359104"}), {itemId: "880165359104", url: "https://www.ebay.com/itm/880165359104"});
+  assert.equal(ebaySource({sellerId: g}), null); assert.equal(ebaySeller("someoneElse"), null); assert.equal(ebaySeller(BAYGOLF_SELLER).name, "Bay Golf");
+  // No other file keeps its own copy of a shop's uid or ledger.
+  for (const f of ["baygolfGuard.js", "baygolfEbaySync.js", "lib/baygolfSync.js", "pushTriggers.js", "emailTriggers.js", "index.js"]) {
+    const src = fs.readFileSync(path.join(FN, f), "utf8");
+    for (const x of EBAY_SELLERS) assert.ok(!src.includes(x.uid) && !src.includes(x.ledger), `${f} hard-codes ${x.key}`);
+  }
 });

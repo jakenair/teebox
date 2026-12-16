@@ -1,5 +1,7 @@
 "use strict";
-// Hourly Bay Golf eBay sync (see lib/baygolfSync.js). 8 AM CT run also sends Jake the daily summary.
+// Hourly eBay sync for every imported shop (see lib/baygolfSync.js and the list in lib/ebaySource.js). The 8 AM CT
+// run also sends Jake the daily summary, per shop, with the listings removed. An alert goes out at once only for a
+// real failure; a routine removal is not one (Jake 2026-12-14).
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {defineSecret} = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
@@ -8,27 +10,32 @@ const {opsAlert, OPS_ALERT_WEBHOOK} = require("./opsAlert");
 const EBAY_APP_ID = defineSecret("EBAY_APP_ID");
 const EBAY_CERT_ID = defineSecret("EBAY_CERT_ID");
 
+/** One hourly run. deps: {S (lib/baygolfSync), db, FieldValue, checkItem, alert(sev, title, details), log, now()} */
+async function hourly({S, db, FieldValue, checkItem, alert, log = logger, now = Date.now}) {
+  let failed = null;
+  try {
+    const out = await S.runSync({db, FieldValue, checkItem, now});
+    log.info("baygolfEbaySync", {...out, removed: out.removed.length, priceChanges: out.priceChanges.length, errors: out.errors.length,
+      ...(out.removed.length ? {removedItems: out.removed.map((r) => `${r.seller} ${r.itemId}`).slice(0, 50)} : {})});
+    for (const a of S.alertsFor(out)) await alert("warn", a.title, a.details);
+  } catch (e) {
+    failed = e;
+    await alert("warn", "eBay sync: the hourly run failed", {error: String(e && e.message || e).slice(0, 300)});
+  }
+  const hour = Number(new Date(now()).toLocaleString("en-US", {timeZone: "America/Chicago", hour: "numeric", hour12: false}));
+  if (hour === 8) await alert("info", "eBay sync: daily summary", await S.dailySummary(db, now()));
+  if (failed) throw failed;
+}
+
 const baygolfEbaySync = onSchedule(
     {schedule: "every 60 minutes", timeZone: "America/Chicago", region: "us-central1", memory: "256MiB", timeoutSeconds: 540,
       secrets: [EBAY_APP_ID, EBAY_CERT_ID, OPS_ALERT_WEBHOOK]},
     async () => {
       if (!admin.apps.length) admin.initializeApp();
-      const db = admin.firestore();
       const {checkItem} = require("./lib/ebayBrowse");
-      const S = require("./lib/baygolfSync");
       const keys = {appId: EBAY_APP_ID.value(), certId: EBAY_CERT_ID.value()};
-      const out = await S.runSync({db, FieldValue: admin.firestore.FieldValue, checkItem: (id) => checkItem(id, {...keys, timeoutMs: 8000})});
-      logger.info("baygolfEbaySync", {...out, removed: out.removed.length, priceChanges: out.priceChanges.length, errors: out.errors.length});
-      if (out.removed.length || out.skippedMidCheckout.length) {
-        await opsAlert("warn", `Bay Golf: ${out.removed.length} listing(s) removed, sold/ended on eBay`,
-            {removed: out.removed.map((r) => `${r.itemId} ${r.title}`).slice(0, 20), midCheckout: out.skippedMidCheckout.map((r) => r.itemId)});
-      }
-      if (out.errors.length >= 10) await opsAlert("warn", `Bay Golf eBay sync: ${out.errors.length} eBay errors this run`, {sample: out.errors.slice(0, 5)});
-      const hour = Number(new Date().toLocaleString("en-US", {timeZone: "America/Chicago", hour: "numeric", hour12: false}));
-      if (hour === 8) {
-        const sum = await S.dailySummary(db);
-        await opsAlert("info", "Bay Golf eBay sync: daily summary", sum);
-      }
+      await hourly({S: require("./lib/baygolfSync"), db: admin.firestore(), FieldValue: admin.firestore.FieldValue,
+        checkItem: (id) => checkItem(id, {...keys, timeoutMs: 8000}), alert: opsAlert});
     });
 
-module.exports = {baygolfEbaySync};
+module.exports = {baygolfEbaySync, _hourly: hourly};

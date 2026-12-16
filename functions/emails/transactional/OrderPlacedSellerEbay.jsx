@@ -7,9 +7,9 @@ const {
 // (emailTriggers.js). When false (v1 default) the CTA points to a help page
 // and the copy says "use any carrier"; when true it points at the in-app
 // label flow. Templates are pure renderers — the boolean is passed via ctx.
-// 2026-12-09: Bay Golf Exchange only. Same sale email as OrderPlacedSeller, led by an "end it on eBay"
-// block, because the item is still listed in Matt's eBay store. Chosen in onOrderCreatedEmail only when
-// lib/ebaySource says the listing is one of his eBay imports; no other seller ever gets this template.
+// 2026-12-09: imported eBay shops only (lib/ebaySource). Same sale email as OrderPlacedSeller, led by an "end it on eBay"
+// block, because the item is still listed in the seller's eBay store. Chosen in onOrderCreatedEmail only when
+// lib/ebaySource says the listing is one of their eBay imports; no other seller ever gets this template.
 function OrderPlacedSellerEbay({order = {}, seller = {}, listing = {}, shippoEnabled = false, ebay = null}) {
   const orderId = order.id || "—";
   const title = listing.title || "your item";
