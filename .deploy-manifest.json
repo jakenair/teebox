@@ -147,8 +147,8 @@
     "region": "us-central1"
   },
   "createShippingLabel": {
-    "sha": "2618409c653b4f431c0e80249f8eae617e10fb54",
-    "at": "2026-11-24",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "createStripeLoginLink": {
@@ -166,8 +166,8 @@
     "sha": "57dc61d14a11724c23c729c453b763861cf1f185"
   },
   "dailyActivityDigest": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "dailyBingoMonitor": {
@@ -191,14 +191,14 @@
     "region": "us-central1"
   },
   "dailyFounderBriefing": {
-    "at": "2026-10-02",
-    "region": "us-central1",
-    "sha": "b78eb5e6fadf480c0410c6f111017c3497363d21"
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "dailyFounderBriefingManual": {
-    "at": "2026-06-26",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "decideAuthReview": {
     "sha": "0a8a1a6a5323979b7b0066d41bfb09dd1e647c64",
@@ -247,9 +247,9 @@
     "sha": null
   },
   "exportMyData": {
-    "at": "2026-06-12",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "finishBulkListings": {
     "sha": "414bdb55138bf82fa0b4e0d0d6cb9fd83d8ca1ed",
@@ -310,8 +310,8 @@
     "sha": null
   },
   "getShippingQuote": {
-    "sha": "8ea2f7847c97ad3c601474f3bfd3f0b4b7344719",
-    "at": "2026-11-24",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "getStripeAccountStatus": {
@@ -330,13 +330,14 @@
     "region": "us-central1"
   },
   "incrementListingMessage": {
-    "at": "2026-07-31",
-    "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "incrementListingView": {
-    "at": "2026-05-15",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "listApiConnections": {
     "sha": "ea58bf3d4110173bbd7abfbe7cce2d5d8bbff2b3",
@@ -349,8 +350,8 @@
     "region": "us-central1"
   },
   "listAuthReviews": {
-    "sha": "9707bbd79e80ff335269f0fbe66a31647b877156",
-    "at": "2026-11-24",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "listMessageHolds": {
@@ -413,9 +414,9 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "notifyLike": {
-    "at": "2026-06-19",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "notifyOnNewMessage": {
     "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
@@ -423,13 +424,13 @@
     "region": "us-central1"
   },
   "notifyOnOfferCreated": {
-    "at": "2026-05-29",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "notifyOnOfferUpdated": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
-    "at": "2026-12-02",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "notifyOnSavedSearchMatch": {
@@ -463,23 +464,18 @@
     "region": "us-central1"
   },
   "onDisputeOpenedEmail": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
-    "region": "us-central1",
-    "flags": {
-      "secrets": [
-        "SMOKE_ALERT_WEBHOOK"
-      ]
-    }
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "onListingLive": {
-    "sha": "3a07701f5e7732223ea612ea0780bf8b59e288ff",
-    "at": "2026-12-05",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "onListingPriceUpdate": {
-    "sha": "e9e470c3f62eda298bb22de06a3d6cf5812c06bc",
-    "at": "2026-11-17",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "onMessageHoldCreated": {
@@ -488,54 +484,34 @@
     "region": "us-central1"
   },
   "onOrderCreatedEmail": {
-    "sha": "956389212b23e3718b52963317b24cfabcd5838c",
-    "at": "2026-12-10",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "onOrderLabelEmail": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
-    "region": "us-central1",
-    "flags": {
-      "secrets": [
-        "SMOKE_ALERT_WEBHOOK"
-      ]
-    }
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "onOrderShippingStatusEmail": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
-    "region": "us-central1",
-    "flags": {
-      "secrets": [
-        "SMOKE_ALERT_WEBHOOK"
-      ]
-    }
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "onPayoutReleasedEmail": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
-    "region": "us-central1",
-    "flags": {
-      "secrets": [
-        "SMOKE_ALERT_WEBHOOK"
-      ]
-    }
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "onPriceDropEventEmail": {
-    "sha": "e9e470c3f62eda298bb22de06a3d6cf5812c06bc",
-    "at": "2026-11-17",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "onRefundEmail": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
-    "region": "us-central1",
-    "flags": {
-      "secrets": [
-        "SMOKE_ALERT_WEBHOOK"
-      ]
-    }
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "onReportCreate": {
     "at": "2026-05-15",
@@ -569,15 +545,14 @@
     "sha": "abdeaf622eae4f5b34602997bc61d87b48a124fd"
   },
   "payoutSetupReminders": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
-    "at": "2026-12-02",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "photoGapAuditMonthly": {
-    "at": "2026-10-16",
-    "note": "created via firebase deploy --only (scheduler job firebase-schedule-photoGapAuditMonthly-us-central1, 0 6 1 * * America/Chicago)",
-    "region": "us-central1",
-    "sha": "9f41cc8bba7c2a7f5752020d48584913bb504ef8"
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "proCanceledEmail": {
     "at": "2026-05-29",
@@ -635,27 +610,29 @@
     "sha": null
   },
   "pushOnOfferCreated": {
-    "at": "2026-05-15",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "pushOnOfferUpdated": {
-    "sha": "5b5fa42ac97f7c178d11776e721a64d640a9288e",
-    "at": "2026-12-02",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "pushOnOrderCreated": {
-    "sha": "956389212b23e3718b52963317b24cfabcd5838c",
-    "at": "2026-12-10",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "pushOnOrderUpdated": {
-    "at": "2026-08-27",
-    "sha": "59ad7e8b71c017f3f51140790f1d4b6fea8e185d"
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "pushOnPayoutReleased": {
-    "at": "2026-08-27",
-    "sha": "59ad7e8b71c017f3f51140790f1d4b6fea8e185d"
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "pushSavedSearchDailyDigest": {
     "at": "2026-05-15",
@@ -686,12 +663,13 @@
     "sha": null
   },
   "reconcileWatchlistCounts": {
-    "at": "2026-07-31",
-    "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "recordListingView": {
-    "sha": "82a682c0c1adfbd516a0f4c58b23462de503b53f",
-    "at": "2026-11-19",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "redeemReferralCredit": {
@@ -807,8 +785,8 @@
     "region": "us-central1"
   },
   "sendMessage": {
-    "sha": "0a8a1a6a5323979b7b0066d41bfb09dd1e647c64",
-    "at": "2026-11-24",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "sendSecurityEmail": {
@@ -834,6 +812,11 @@
     "at": "2026-09-29",
     "region": "us-central1",
     "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
+  },
+  "setWatch": {
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "sharePassportRound": {
     "deployedAt": "2026-10-19T20:26:00Z",
@@ -907,8 +890,8 @@
     "region": "us-central1"
   },
   "shopifyOnListingSold": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "shopifyPublishItems": {
@@ -1011,8 +994,9 @@
     "region": "us-central1"
   },
   "syncWatchlistCount": {
-    "at": "2026-07-31",
-    "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
+    "region": "us-central1"
   },
   "takeDownListing": {
     "sha": "cc4ee715f26c7f6410dcae1cdf2ce25b993edca8",
@@ -1030,8 +1014,8 @@
     "region": "us-central1"
   },
   "updateCheckoutShipping": {
-    "sha": "8ea2f7847c97ad3c601474f3bfd3f0b4b7344719",
-    "at": "2026-11-24",
+    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
+    "at": "2026-12-16",
     "region": "us-central1"
   },
   "updateEmailPreferences": {
