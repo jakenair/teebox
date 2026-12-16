@@ -6,6 +6,7 @@
 // name, email or address.
 const {isTestListingDoc, isTestUserDoc} = require("./testAccounts");
 const metaGate = require("./metaGate");
+const vault = require("./listingVault");
 
 const TZ = "America/Chicago";
 const TEST_UID = /^(mg_|qa_|pwbuyer_)/;
@@ -90,7 +91,9 @@ async function collect(db, date, ctx = {}) {
     active, holdsPending, highValueNew, recent, email, activeDocs, hiddenAwaiting, started, aiDrafts, authUsers, metaCfg] = await Promise.all([
     safe("orders", async () => data(await range("orders", "createdAt").get()), []),
     safe("refunds", async () => data(await range("orders", "refundedAt").get()), []),
-    safe("listings", async () => data(await range("listings", "createdAt").select("cat", "ask", "sellerId", "isTest", "isTestListing", "title", "status").limit(1000).get()), []),
+    // Private listings count with their own details; their placeholders never do.
+    safe("listings", async () => vault.mergeRows(...await Promise.all(["listings", vault.VAULT].map(async (c) => data(await range(c, "createdAt")
+        .select("cat", "ask", "sellerId", "isTest", "isTestListing", "title", "status", "unavailable").limit(1000).get())))), []),
     safe("users", async () => data(await range("users", "createdAt").select("isTestAccount").limit(2000).get()), []),
     safe("views", async () => data(await range("listingViews", "lastViewedAt").select("listingId", "uid").limit(3000).get()), []),
     safe("conversations", () => count(range("conversations", "createdAt")), null),
@@ -107,7 +110,11 @@ async function collect(db, date, ctx = {}) {
         .select("status", "createdAt", "shippedAt", "trackingNumber", "livemode", "refundedAt", "buyerId", "sellerId", "listingId", "fulfillmentStatus").get()), []),
     safe("email", async () => { const s = await db.doc(`emailMetrics/${date}`).get(); return s.exists ? s.data() : {}; }, {}),
     safe("activeSellers", async () => data(await db.collection("listings").where("status", "==", "active").select("sellerId", "isTest", "isTestListing").limit(5000).get()), null),
-    safe("hiddenAwaiting", () => count(db.collection("listings").where("status", "==", "hidden").where("hiddenReason", "==", "awaiting_payouts")), null),
+    safe("hiddenAwaiting", async () => {
+      const ids = await Promise.all(["listings", vault.VAULT].map(async (c) => (await db.collection(c).where("status", "==", "hidden")
+          .where("hiddenReason", "==", "awaiting_payouts").select("status").limit(5000).get()).docs.map((d) => d.id)));
+      return new Set(ids.flat()).size;
+    }, null),
     // Who opened the sell flow: the web's ListingStarted (capiRelay writes it) and photo drafts from either app.
     safe("listingStarts", async () => { const s = await db.doc(`metrics_events/${date}`).get(); return s.exists ? (s.data().listingStartedUids || []) : []; }, null),
     safe("aiDrafts", async () => data(await range("aiDraftLogs", "at").select("uid").limit(2000).get()).map((d) => d.uid), null),
@@ -158,7 +165,7 @@ async function collect(db, date, ctx = {}) {
   const per = {};
   for (const v of realViews) if (v.listingId) per[v.listingId] = (per[v.listingId] || 0) + 1;
   const topIds = Object.entries(per).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 8);
-  const topDocs = topIds.length ? await safe("top", () => db.getAll(...topIds.map(([id]) => db.doc(`listings/${id}`))), []) : [];
+  const topDocs = topIds.length ? await safe("top", () => vault.getMany(db, topIds.map(([id]) => id)), []) : [];
   const top = topDocs.map((d, i) => d.exists ? {id: d.id, title: String(d.data().title || "").slice(0, 80), askCents: Math.round(n(d.data().ask) * 100),
     status: d.data().status || "", views: topIds[i][1]} : null).filter((x) => x && !TEST_UID.test(x.id)).slice(0, 5);
   const now = end.getTime();

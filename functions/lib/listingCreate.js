@@ -25,6 +25,7 @@
 //   bulk upload never locks a seller out of the Sell form.
 
 const schema = require("./listingSchema");
+const vault = require("./listingVault");
 const {sellerConsentStatus, CONFIRM_MESSAGE} = require("./sellerConsent");
 
 const CAP_STANDARD = 25;
@@ -155,14 +156,14 @@ async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, 
  */
 async function hideIfPhotoless({db, FieldValue, uid, listingId}) {
   const ref = db.doc(`listings/${listingId}`);
-  await db.runTransaction(async (tx) => {
+  await vault.withOpen(db, listingId, () => db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const l = snap.exists ? snap.data() || {} : null;
     if (!l || l.sellerId !== uid || (Array.isArray(l.photos) && l.photos.length)) return;
     if (l.status !== "active" && !(l.status === "hidden" && l.hiddenReason === "awaiting_payouts")) return;
     tx.update(ref, {status: "hidden", hiddenReason: "photos_missing",
       hiddenAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()});
-  });
+  }), {sellerId: uid});
 }
 
 /**
@@ -178,11 +179,12 @@ async function attachListingPhotos({db, FieldValue, uid, listingId, urls, isPhot
   // Our bucket only, except in the API sandbox, which stores no files.
   const okUrl = isPhotoUrl || ((u) => schema.STORAGE_URL_RE.test(u));
   const ref = db.doc(`listings/${listingId}`);
-  return db.runTransaction(async (tx) => {
+  return vault.withOpen(db, listingId, () => db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return {ok: false, photos: 0, reason: "missing"};
     const l = snap.data() || {};
     if (l.sellerId !== uid) return {ok: false, photos: 0, reason: "not-yours"};
+    vault.assertOpen(l);
     const all = [...(Array.isArray(l.photos) ? l.photos : []), ...(urls || [])]
         .filter((u) => typeof u === "string" && okUrl(u));
     const photos = [...new Set(all)].slice(0, schema.MAX_PHOTOS);
@@ -200,7 +202,7 @@ async function attachListingPhotos({db, FieldValue, uid, listingId, urls, isPhot
       {status: "active", hiddenReason: FieldValue.delete()} : {hiddenReason: "awaiting_payouts"};
     tx.update(ref, {photos, ...back, updatedAt: FieldValue.serverTimestamp()});
     return {ok: true, photos: photos.length};
-  });
+  }), {sellerId: uid});
 }
 
 module.exports = {

@@ -39,6 +39,7 @@ const {LIMITS} = require("./sellerApiConfig");
 // Shared with Shopify sync since 2026-12-03 (design 2.2): moved, not changed.
 const edit = require("./listingEdit");
 const cwp = require("./listingCreateWithPhotos");
+const vault = require("./listingVault");
 
 const {ApiError} = keys;
 const {LOCKED, toSchemaInput, validationError, authReviewAfterEdit, patchedQuantity, patchedValue, guardEditable,
@@ -365,11 +366,14 @@ async function loadOwnListing(deps, ctx, id, tx) {
   const ref = deps.db.doc(`listings/${id}`);
   // About to write: the keys and the seller must still be good.
   if (tx) await keys.recheck(deps, ctx, tx);
-  const snap = tx ? await tx.get(ref) : await ref.get();
+  // Hidden, removed and flagged listings are private (lib/listingVault): a
+  // read gets the real one, a write needs it open.
+  const snap = tx ? await tx.get(ref) : await vault.get(deps.db, id);
   // Someone else's listing looks exactly like a missing one.
   if (!snap.exists || (snap.data() || {}).sellerId !== ctx.uid) {
     throw notFound();
   }
+  if (tx) vault.assertOpen(snap.data());
   return {ref, data: snap.data() || {}};
 }
 
@@ -438,7 +442,7 @@ async function createWithPhotos(deps, ctx, value, urls, seller, idem) {
   const created = (id, l, photoErrors) => ({status: 201, listingId: id, body: {
     listing: l && l.sellerId === ctx.uid ? serializeListing(id, l, deps.cfg, {partnerId: ctx.partnerId}) : heldListing(deps, ctx, id, value),
     photo_errors: photoErrors}});
-  const read = async (id) => { const s = await db.doc(`listings/${id}`).get(); return s.exists ? s.data() || {} : null; };
+  const read = async (id) => { const s = await vault.get(db, id); return s.exists ? s.data() || {} : null; };
 
   // A retry of a create that already made its listing carries on with it.
   let listingId = idem && idem.listingId ? idem.listingId : null;
@@ -542,15 +546,26 @@ async function listListings(deps, ctx, query) {
   }
 
   const page = limit + 1;
-  const base = () => db.collection("listings").where("sellerId", "==", ctx.uid);
-  let qa = base().where("updatedAt", ">=", Timestamp.fromMillis(cur.s)).orderBy("updatedAt").orderBy("__name__");
-  if (cur.a) qa = qa.startAfter(cursorTime(Timestamp, cur.a), cur.a[1]);
-  let qb = base().where("createdAt", ">=", Timestamp.fromMillis(cur.s)).orderBy("createdAt").orderBy("__name__");
-  if (cur.b) qb = qb.startAfter(cursorTime(Timestamp, cur.b), cur.b[1]);
-  const [sa, sb] = await Promise.all([qa.limit(page).get(), qb.limit(page).get()]);
-
-  const A = sa.docs.map((d) => ({id: d.id, l: d.data(), k: ms(d.data().updatedAt), ns: subMs(d.data().updatedAt)}));
-  const B = sb.docs.map((d) => ({id: d.id, l: d.data(), k: ms(d.data().createdAt), ns: subMs(d.data().createdAt), skip: ms(d.data().updatedAt) != null}));
+  const before = (x, y) => x.k < y.k || (x.k === y.k && (x.ns < y.ns || (x.ns === y.ns && x.id < y.id)));
+  // One page of one stream, from listings and from the private ones. A
+  // placeholder has no updatedAt, and is stepped over in the other stream.
+  const read = async (field, pos) => {
+    const snaps = await Promise.all(["listings", ...(db.noVault ? [] : [vault.VAULT])].map((c) => {
+      let q = db.collection(c).where("sellerId", "==", ctx.uid).where(field, ">=", Timestamp.fromMillis(cur.s)).orderBy(field).orderBy("__name__");
+      if (pos) q = q.startAfter(cursorTime(Timestamp, pos), pos[1]);
+      return q.limit(page).get();
+    }));
+    const rows = snaps.map((s) => s.docs.map((d) => ({id: d.id, l: d.data(), k: ms(d.data()[field]), ns: subMs(d.data()[field])})));
+    if (rows.length === 1) return rows[0];
+    const pub = new Map(rows[0].map((r) => [r.id, r]));
+    const priv = new Map(rows[1].map((r) => [r.id, r]));
+    // Both copies exist while a listing is open: the public one is the truth.
+    return [...rows[0].map((r) => !vault.isPlaceholder(r.l) ? r : priv.has(r.id) ? {...priv.get(r.id), l: vault.strip(priv.get(r.id).l)} : {...r, skip: true}),
+      ...rows[1].filter((r) => !pub.has(r.id)).map((r) => ({...r, l: vault.strip(r.l)}))]
+        .sort((x, y) => before(x, y) ? -1 : 1).slice(0, page);
+  };
+  const [A, B] = await Promise.all([read("updatedAt", cur.a), read("createdAt", cur.b)]);
+  for (const r of B) if (ms(r.l.updatedAt) != null) r.skip = true;
   const aMore = A.length === page; const bMore = B.length === page;
   if (aMore) A.pop();
   if (bMore) B.pop();
@@ -558,7 +573,6 @@ async function listListings(deps, ctx, query) {
   const out = [];
   let ia = 0; let ib = 0;
   let posA = cur.a; let posB = cur.b;
-  const before = (x, y) => x.k < y.k || (x.k === y.k && (x.ns < y.ns || (x.ns === y.ns && x.id < y.id)));
   while (out.length < limit) {
     const ha = ia < A.length ? A[ia] : null;
     const hb = ib < B.length ? B[ib] : null;
@@ -568,7 +582,7 @@ async function listListings(deps, ctx, query) {
     if (!ha && !hb) break;
     if (ha && (!hb || before(ha, hb))) {
       ia++; posA = position(ha);
-      out.push(ha);
+      if (!ha.skip) out.push(ha);
     } else {
       ib++; posB = position(hb);
       if (!hb.skip) out.push(hb); // has updatedAt: stream A reports it
@@ -647,18 +661,18 @@ async function savePatch(deps, ctx, id, body, newUrls, need, degraded) {
       stored = await storePhotos(deps, ctx, id, pre.photos, photoErrors);
       if (stored.length < need) throw photoShortError(stored.length, photoErrors);
     }
-    await db.runTransaction(async (tx) => {
+    await vault.withOpen(db, id, () => db.runTransaction(async (tx) => {
       const {ref, data: cur} = await loadOwnListing(deps, ctx, id, tx);
       const r = edit.editUpdate(cur, body, {stored, degraded, nowMs: clock(deps), FieldValue});
       prevPhotos = r.prevPhotos;
       tx.update(ref, r.update);
-    });
+    }), {sellerId: ctx.uid});
   } catch (e) {
     // Nothing was saved, so the files just uploaded belong to nobody. Keep any
     // the listing does reference, in case the save went through after all.
     if (stored && stored.length && deps.deleteRemovedPhotos) {
       try {
-        const s = await db.doc(`listings/${id}`).get();
+        const s = await vault.get(db, id);
         await deps.deleteRemovedPhotos(stored, s.exists ? photosOf(s.data() || {}) : [], id);
       } catch (e2) { if (deps.logError) deps.logError("sellerApi: upload cleanup failed", e2); }
     }
@@ -667,7 +681,7 @@ async function savePatch(deps, ctx, id, body, newUrls, need, degraded) {
   if (stored && deps.deleteRemovedPhotos) {
     try { await deps.deleteRemovedPhotos(prevPhotos, stored, id); } catch (_e) { /* best-effort, like updateListing */ }
   }
-  const snap = await db.doc(`listings/${id}`).get();
+  const snap = await vault.get(db, id);
   return {status: 200, listingId: id, body: {listing: serializeListing(id, snap.data() || {}, deps.cfg, await originOf(deps, ctx, id)),
     ...(newUrls ? {photo_errors: photoErrors} : {})}};
 }
@@ -675,15 +689,16 @@ async function savePatch(deps, ctx, id, body, newUrls, need, degraded) {
 async function endListing(deps, ctx, id, reason) {
   const {db, FieldValue} = deps;
   let already = false;
-  await db.runTransaction(async (tx) => {
+  await vault.withOpen(db, id, () => db.runTransaction(async (tx) => {
+    already = false;
     const {ref, data: l} = await loadOwnListing(deps, ctx, id, tx);
     const update = edit.endUpdate(l, {nowMs: clock(deps), FieldValue, fields: {
       removedReason: reason === "sold_elsewhere" ? "seller_sold_elsewhere" : "seller_ended",
       removedVia: "api", removedByPartner: ctx.partnerId}});
     if (!update) { already = true; return; }
     tx.update(ref, update);
-  });
-  const snap = await db.doc(`listings/${id}`).get();
+  }), {sellerId: ctx.uid});
+  const snap = await vault.get(db, id);
   return {status: 200, listingId: id, body: {listing: serializeListing(id, snap.data() || {}, deps.cfg, await originOf(deps, ctx, id)),
     already_ended: already}};
 }

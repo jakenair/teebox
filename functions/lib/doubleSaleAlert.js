@@ -127,7 +127,7 @@ async function sendDoubleSaleAlert(deps, incidentId) {
   let failed = false;
   const needImported = !(rec.productGid && rec.productTitle && rec.sku);
   const [lsnap, csnap, orders, imported] = await Promise.all([
-    rec.listingId ? deps.db.doc(`listings/${rec.listingId}`).get() : Promise.resolve({exists: false}),
+    rec.listingId ? require("./listingVault").get(deps.db, rec.listingId) : Promise.resolve({exists: false}),
     rec.shopDomain ? deps.db.doc(`shopifyConnections/${rec.shopDomain}`).get() : Promise.resolve({exists: false}),
     rec.listingId ? recentOrders(deps.db, rec.listingId).catch(() => []) : Promise.resolve([]),
     needImported ? importedProduct(deps.db, rec.itemId).catch(() => null) : Promise.resolve(null),
@@ -222,7 +222,7 @@ async function sendOutcome(deps, incidentId) {
   const rec = {...rec0, id: incidentId};
   const stage = outcomeStage(rec);
   const [lsnap, csnap, imported] = await Promise.all([
-    rec.listingId ? deps.db.doc(`listings/${rec.listingId}`).get() : Promise.resolve({exists: false}),
+    rec.listingId ? require("./listingVault").get(deps.db, rec.listingId) : Promise.resolve({exists: false}),
     rec.shopDomain ? deps.db.doc(`shopifyConnections/${rec.shopDomain}`).get() : Promise.resolve({exists: false}),
     importedProduct(deps.db, rec.itemId).catch(() => null),
   ]);

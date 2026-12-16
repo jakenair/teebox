@@ -71,8 +71,11 @@ function reconcile(listings, objectPaths) {
  * @return {Promise<object>} reconcile() result + generatedAt
  */
 async function runPhotoGapAudit(db, bucket) {
-  const snap = await db.collection("listings").get();
-  const listings = snap.docs.map((d) => ({id: d.id, data: d.data()}));
+  // Private listings still use their photos (lib/listingVault).
+  const {VAULT, mergeRows} = require("./listingVault");
+  const [pub, priv] = await Promise.all(["listings", VAULT].map(async (c) =>
+    (await db.collection(c).get()).docs.map((d) => ({...d.data(), id: d.id}))));
+  const listings = mergeRows(pub, priv).map(({id, ...data}) => ({id, data}));
   const [files] = await bucket.getFiles({prefix: "listings/", autoPaginate: true});
   const paths = files.map((f) => f.name);
   return {...reconcile(listings, paths), generatedAt: new Date().toISOString()};

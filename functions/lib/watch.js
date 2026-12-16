@@ -12,6 +12,8 @@
 // Pure functions over an injected Firestore so they run against the emulator
 // in tests without a project.
 
+const vault = require("./listingVault");
+
 function _code(code, message) {
   return Object.assign(new Error(message), {code});
 }
@@ -29,8 +31,12 @@ async function setWatch({db, FieldValue, uid, listingId, on}) {
   const userRef = db.collection("users").doc(uid);
   return db.runTransaction(async (tx) => {
     const [lSnap, wSnap] = await Promise.all([tx.get(listingRef), tx.get(watcherRef)]);
-    if (!lSnap.exists) throw _code("not-found", "That listing no longer exists.");
-    const count = Math.max(0, Number(lSnap.get("watchlistCount") || 0));
+    const gone = lSnap.exists && vault.isPlaceholder(lSnap.data());
+    if (!lSnap.exists || (gone && on)) throw _code("not-found", "That listing no longer exists.");
+    // Taken off sale: the like goes, the count lives with the private record.
+    const vRef = db.doc(`${vault.VAULT}/${id}`);
+    const vSnap = gone ? await tx.get(vRef) : null;
+    const count = Math.max(0, Number((vSnap && vSnap.exists ? vSnap : lSnap).get("watchlistCount") || 0));
     const has = wSnap.exists;
     if (Boolean(on) === has) return {on: has, count, changed: false};
     if (on) {
@@ -44,7 +50,8 @@ async function setWatch({db, FieldValue, uid, listingId, on}) {
     }
     tx.delete(watcherRef);
     tx.set(userRef, {watchlist: {[id]: FieldValue.delete()}}, {merge: true});
-    tx.set(listingRef, {watchlistCount: Math.max(0, count - 1)}, {merge: true});
+    if (!gone) tx.set(listingRef, {watchlistCount: Math.max(0, count - 1)}, {merge: true});
+    else if (vSnap.exists) tx.update(vRef, {watchlistCount: Math.max(0, count - 1)});
     return {on: false, count: Math.max(0, count - 1), changed: true};
   });
 }
@@ -68,7 +75,7 @@ async function syncWatchersFromMapDiff({db, FieldValue, uid, before, after}) {
       const listingRef = db.collection("listings").doc(id);
       const watcherRef = listingRef.collection("watchers").doc(uid);
       const [lSnap, wSnap] = await Promise.all([tx.get(listingRef), tx.get(watcherRef)]);
-      if (!lSnap.exists || wSnap.exists) return 0;
+      if (!lSnap.exists || wSnap.exists || vault.isPlaceholder(lSnap.data())) return 0;
       const doc = {addedAt: entry.addedAt || FieldValue.serverTimestamp()};
       if (Number(entry.priceWhenAdded) > 0) doc.priceWhenAdded = Number(entry.priceWhenAdded);
       tx.set(watcherRef, doc);
@@ -82,8 +89,12 @@ async function syncWatchersFromMapDiff({db, FieldValue, uid, before, after}) {
       const watcherRef = listingRef.collection("watchers").doc(uid);
       const [lSnap, wSnap] = await Promise.all([tx.get(listingRef), tx.get(watcherRef)]);
       if (!wSnap.exists) return 0;
+      const gone = lSnap.exists && vault.isPlaceholder(lSnap.data());
+      const vRef = db.doc(`${vault.VAULT}/${id}`);
+      const vSnap = gone ? await tx.get(vRef) : null;
       tx.delete(watcherRef);
-      if (lSnap.exists) tx.set(listingRef, {watchlistCount: Math.max(0, Number(lSnap.get("watchlistCount") || 0) - 1)}, {merge: true});
+      if (vSnap && vSnap.exists) tx.update(vRef, {watchlistCount: Math.max(0, Number(vSnap.get("watchlistCount") || 0) - 1)});
+      else if (lSnap.exists && !gone) tx.set(listingRef, {watchlistCount: Math.max(0, Number(lSnap.get("watchlistCount") || 0) - 1)}, {merge: true});
       return 1;
     });
   }
@@ -95,6 +106,7 @@ async function recountListing({db, listingRef}) {
   const agg = await listingRef.collection("watchers").count().get();
   const want = agg.data().count || 0;
   const snap = await listingRef.get();
+  if (snap.exists && vault.isPlaceholder(snap.data())) return {have: want, want, healed: false}; // recounted once it is back
   const have = Math.max(0, Number((snap.data() || {}).watchlistCount || 0));
   if (snap.exists && have !== want) {
     await listingRef.set({watchlistCount: want}, {merge: true});

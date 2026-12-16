@@ -84,7 +84,7 @@ async function isTestListingId(listingId, ctx) {
   if (!listingId) return false;
   if (TEST_LISTING_ID_RE.test(String(listingId))) return true;
   try {
-    const snap = await ctx.db.collection("listings").doc(String(listingId)).get();
+    const snap = await require("./listingVault").get(ctx.db, String(listingId));
     if (!snap.exists) return false;
     return isTestListing(snap.data(), String(listingId), ctx);
   } catch (_e) {

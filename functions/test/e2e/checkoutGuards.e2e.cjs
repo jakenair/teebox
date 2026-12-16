@@ -25,7 +25,8 @@ global.fetch = async () => { throw new Error("network blocked"); };
 const fns = require(path.join(FN, "index.js"));
 const admin = require("firebase-admin"); const db = admin.firestore(); const TS = admin.firestore.Timestamp;
 let n = 0; const ok = (m) => { n++; console.log("ok", n, m); };
-const get = async (p) => { const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
+const real = require("./realListing.cjs");
+const get = async (p) => { if (p.startsWith("listings/")) return real.read(db, p.slice(9)); const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
 let ev = 0;
 async function hook(type, pi) {
   const body = Buffer.from(JSON.stringify({id: "evt_" + (++ev), type, created: Math.floor(Date.now() / 1000), data: {object: pi}}));

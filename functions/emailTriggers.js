@@ -256,7 +256,7 @@ async function loadOrderParties(order) {
   const [buyerSnap, sellerSnap, listingSnap] = await Promise.all([
     order.buyerId ? db.collection("users").doc(order.buyerId).get() : null,
     order.sellerId ? db.collection("users").doc(order.sellerId).get() : null,
-    order.listingId ? db.collection("listings").doc(order.listingId).get() : null,
+    order.listingId ? require("./lib/listingVault").get(db, order.listingId) : null,
   ]);
   // r421 guest checkout: an unclaimed guest has no users doc. Stand in a
   // party built from the order so every buyer email (confirmation, label,

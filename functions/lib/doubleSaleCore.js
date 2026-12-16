@@ -1,4 +1,5 @@
 "use strict";
+const vault = require("./listingVault");
 // Double sale: the automatic refund (founder decision, 2026-12-11).
 //
 // A Shopify-synced item sold on TeeBox after it had already sold on the
@@ -175,7 +176,7 @@ async function processConfirmed(deps, incidentId) {
     let mirrored = false; let lastErr = null;
     for (let n = 1; n <= 3 && !mirrored; n++) {
       try {
-        await db.runTransaction(async (tx) => {
+        await vault.withOpen(db, order.listingId, () => db.runTransaction(async (tx) => {
           const os = await tx.get(orderRef);
           if (!os.exists) throw new Error("order vanished");
           const o = os.data();
@@ -183,6 +184,7 @@ async function processConfirmed(deps, incidentId) {
           const lref = o.listingId ? db.doc(`listings/${o.listingId}`) : null;
           const ls = lref ? await tx.get(lref) : null;
           if (lref && ls.exists) {
+            vault.assertOpen(ls.data());
             const a = listingAfter(ls.data(), qty, orderId);
             const u = {...a.set};
             for (const k of a.del) u[k] = FV.delete();
@@ -192,7 +194,7 @@ async function processConfirmed(deps, incidentId) {
           tx.update(orderRef, {refundId: refundId || null, refundedAt: FV.serverTimestamp(), refundedAmountCents: amountCents,
             refunded: true, status: "refunded", fulfillmentStatus: "refunded", relistOffer: "na",
             refundedBy: "system_double_sale", doubleSaleIncidentId: incidentId});
-        });
+        }));
         mirrored = true;
       } catch (e) { lastErr = e; if (n < 3) await new Promise((r) => setTimeout(r, 200 * n)); }
     }

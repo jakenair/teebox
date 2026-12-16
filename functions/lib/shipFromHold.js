@@ -6,6 +6,7 @@
 // /ship-from/ page saves it, else on the half-hourly sweep. No onUpdate
 // trigger (#34).
 const {hasShipFrom, needsShipFrom} = require("./buyable");
+const vault = require("./listingVault");
 
 const REASON = "awaiting_ship_from";
 
@@ -14,8 +15,13 @@ async function publishHeld(db, FieldValue, uid) {
   const us = await db.collection("users").doc(uid).get();
   const u = us.exists ? us.data() : null;
   if (!hasShipFrom(u)) return 0;
-  const snap = await db.collection("listings").where("sellerId", "==", uid).where("status", "==", "hidden")
-      .where("hiddenReason", "==", REASON).limit(200).get();
+  const held = (c) => c.where("sellerId", "==", uid).where("status", "==", "hidden")
+      .where("hiddenReason", "==", REASON).limit(200);
+  return vault.withOpenWhere(db, held, () => publishOpen(db, FieldValue, held(db.collection("listings"))));
+}
+
+async function publishOpen(db, FieldValue, query) {
+  const snap = await query.get();
   if (snap.empty) return 0;
   const now = Date.now();
   const batch = db.batch();
@@ -35,9 +41,10 @@ async function publishHeld(db, FieldValue, uid) {
 
 /** Every seller with held listings (small set). @return {Promise<number>} */
 async function sweep(db, FieldValue) {
-  const snap = await db.collection("listings").where("status", "==", "hidden").where("hiddenReason", "==", REASON).limit(200).get();
+  const snaps = await Promise.all(["listings", vault.VAULT].map((c) =>
+    db.collection(c).where("status", "==", "hidden").where("hiddenReason", "==", REASON).limit(200).get()));
   let n = 0;
-  for (const uid of new Set(snap.docs.map((d) => String(d.data().sellerId || "")).filter(Boolean))) n += await publishHeld(db, FieldValue, uid);
+  for (const uid of new Set(snaps.flatMap((s) => s.docs).map((d) => String(d.data().sellerId || "")).filter(Boolean))) n += await publishHeld(db, FieldValue, uid);
   return n;
 }
 

@@ -164,7 +164,7 @@ exports.notifySellerInterest = onCall(
         throw new HttpsError("invalid-argument", "listingId required");
       }
       const db = admin.firestore();
-      const lSnap = await db.collection("listings").doc(listingId).get();
+      const lSnap = await db.collection("listings").doc(listingId).get(); // a private one reads as removed
       if (!lSnap.exists) throw new HttpsError("not-found", "Listing not found");
       const listing = {id: lSnap.id, ...lSnap.data()};
       if (listing.sellerId === buyerId) {
@@ -264,6 +264,7 @@ exports.hideUnonboardedListings = onSchedule(
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           }));
           await batch.commit();
+          await require("./lib/listingVault").closeMany(db, rows.map((r) => r.id));
           summary.hidden += rows.length;
         } catch (e) {
           logger.error(`[hideUnonboarded] batch failed for ${uid}`, e);
@@ -310,11 +311,11 @@ exports.hideUnonboardedListings = onSchedule(
       // = owners of hidden listings ∪ sellers with un-notified interest.
       const candidates = new Set();
       try {
-        const hidden = await db.collection("listings")
+        const hidden = await Promise.all(["listings", require("./lib/listingVault").VAULT].map((c) => db.collection(c)
             .where("status", "==", HIDDEN_STATUS)
             .where("hiddenReason", "==", HIDDEN_REASON)
-            .limit(500).get();
-        hidden.docs.forEach((d) => { const s = d.data().sellerId; if (s) candidates.add(s); });
+            .limit(500).get()));
+        hidden.flatMap((s) => s.docs).forEach((d) => { const s = d.data().sellerId; if (s) candidates.add(s); });
         const waiting = await db.collection("listingInterest")
             .where("notifiedAt", "==", null).limit(500).get();
         waiting.docs.forEach((d) => { const s = d.data().sellerId; if (s) candidates.add(s); });

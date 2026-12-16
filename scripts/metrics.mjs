@@ -44,9 +44,12 @@ do {
 (await db.collection("users").where("isTestAccount", "==", true).select().get())
   .forEach((d) => testUids.add(d.id));
 
-const L = await db.collection("listings").select("status", "createdAt", "sellerId", "isTest", "source").get();
+// Listings buyers can't see are in listingsPrivate; listings/ keeps a placeholder for each.
+const [L, P] = await Promise.all(["listings", "listingsPrivate"].map((c) =>
+  db.collection(c).select("status", "createdAt", "sellerId", "isTest", "source", "unavailable").get()));
+const openIds = new Set(L.docs.filter((d) => d.get("unavailable") !== true).map((d) => d.id));
 const listings = { total: 0, byStatus: {}, d7: 0, d30: 0, fromBingo: 0, sellers: new Set() };
-L.forEach((d) => {
+[...L.docs.filter((d) => openIds.has(d.id)), ...P.docs.filter((d) => !openIds.has(d.id))].forEach((d) => {
   const x = d.data();
   if (x.isTest || testUids.has(x.sellerId)) return;
   listings.total++;

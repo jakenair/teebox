@@ -7,6 +7,9 @@
  * transaction, then clean up its photos (best-effort, as the app did).
  * No payment code.
  *
+ * An admin may delete any listing that isn't sold or being paid for (the queue's
+ * Reject): a private listing can't be deleted from the browser.
+ *
  * Input:  {listingId}
  * Output: {ok: true}
  */
@@ -15,6 +18,8 @@ const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
 const {inCheckout, DELETE_BLOCKED} = require("./lib/checkoutHold");
+const vault = require("./lib/listingVault");
+const {isAdminAuth} = require("./lib/adminGate");
 
 // Named: a gcloud-created function has no storageBucket in FIREBASE_CONFIG.
 const BUCKET = "teebox-market.firebasestorage.app";
@@ -28,11 +33,14 @@ exports.deleteListing = onCall(
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(listingId)) throw new HttpsError("invalid-argument", "listingId required");
       const db = admin.firestore();
       const ref = db.doc(`listings/${listingId}`);
+      let sellerId = "";
       await db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
+        // The real listing, also when buyers can't see it (lib/listingVault).
+        const snap = await vault.get(db, listingId, tx);
         if (!snap.exists) throw new HttpsError("not-found", "Listing not found.");
         const l = snap.data();
-        if (l.sellerId !== uid) throw new HttpsError("permission-denied", "You can only delete your own listings.");
+        if (l.sellerId !== uid && !isAdminAuth(req.auth)) throw new HttpsError("permission-denied", "You can only delete your own listings.");
+        sellerId = String(l.sellerId || "");
         if (l.status === "sold") throw new HttpsError("failed-precondition", "A sold listing can't be deleted.");
         const now = Date.now();
         if (inCheckout(l, now)) throw new HttpsError("failed-precondition", DELETE_BLOCKED, {reason: "in_checkout"});
@@ -50,12 +58,13 @@ exports.deleteListing = onCall(
           }
         }
         tx.delete(ref);
+        tx.delete(db.doc(`${vault.VAULT}/${listingId}`));
       });
       try {
-        await admin.storage().bucket(BUCKET).deleteFiles({prefix: `listings/${uid}/${listingId}/`});
+        if (sellerId) await admin.storage().bucket(BUCKET).deleteFiles({prefix: `listings/${sellerId}/${listingId}/`});
       } catch (e) {
         logger.warn("deleteListing: photo cleanup failed", {listingId, error: String(e && e.message || e)});
       }
-      logger.info("deleteListing", {listingId, uid});
+      logger.info("deleteListing", {listingId, uid, ...(sellerId !== uid ? {byAdmin: true, sellerId} : {})});
       return {ok: true};
     });

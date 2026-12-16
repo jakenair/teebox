@@ -28,7 +28,8 @@ global.fetch = async () => { throw new Error("network blocked"); };
 const fns = require(path.join(FN, "index.js"));
 const admin = require("firebase-admin"); const db = admin.firestore(); const TS = admin.firestore.Timestamp;
 let n = 0; const ok = (m) => { n++; console.log("ok", n, m); };
-const get = async (p) => { const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
+const real = require("./realListing.cjs");
+const get = async (p) => { if (p.startsWith("listings/")) return real.read(db, p.slice(9)); const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
 let ev = 0;
 async function hook(type, pi) {
   const body = Buffer.from(JSON.stringify({id: "evt_r" + (++ev), type, created: Math.floor(Date.now() / 1000), data: {object: pi}}));
@@ -90,7 +91,7 @@ async function sold(lid, o = {}) {
   r = await refund({orderId: "pi_t1"}); l = await get("listings/t1");
   assert.deepEqual([r.relistOffer, l.status, l.removedReason, l.refundHoldOrderId], ["na", "removed", "counterfeit", undefined]); ok("taken down before the sale: refund leaves it removed, no question offered");
   r = await refund({orderId: "pi_t1", relist: true}); assert.deepEqual([r.result, (await get("listings/t1")).status], ["unchanged", "removed"]); ok("Yes on that order cannot restore it");
-  await sold("t2"); await refund({orderId: "pi_t2"}); await db.doc("listings/t2").update({removedReason: "counterfeit"}); // admin takes it down while the question is open
+  await sold("t2"); await refund({orderId: "pi_t2"}); await real.update(db, "t2", {removedReason: "counterfeit"}); // admin takes it down while the question is open
   r = await refund({orderId: "pi_t2", relist: true}); l = await get("listings/t2");
   assert.deepEqual([r.relistOffer, r.result, l.status, l.removedReason], ["no", "unavailable", "removed", "counterfeit"]); ok("taken down after the refund: Yes cannot restore it");
   await sold("t3"); await refund({orderId: "pi_t3"}); await db.doc("listings/t3").delete();

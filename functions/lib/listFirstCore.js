@@ -131,45 +131,50 @@ async function onSellerChargesReady(uid) {
   //    (a) the 7-day pause (payouts_pending) and (b) r422 listings saved
   //    before payouts (awaiting_payouts), which publish for the first time.
   const published = [];
+  const vault = require("./listingVault");
+  const mine = (c) => c.where("sellerId", "==", uid).where("status", "==", HIDDEN_STATUS)
+      .where("hiddenReason", "in", [HIDDEN_REASON, AWAITING_REASON]).limit(400);
   try {
-    const [pausedSnap, awaitingSnap] = await Promise.all([HIDDEN_REASON, AWAITING_REASON].map((r) =>
-      db.collection("listings")
-          .where("sellerId", "==", uid)
-          .where("status", "==", HIDDEN_STATUS)
-          .where("hiddenReason", "==", r)
-          .limit(200).get()));
-    // Clubs and bags also need a ship-from address; those wait for it.
-    const {hasShipFrom, needsShipFrom} = require("./buyable");
-    const me = (await db.collection("users").doc(uid).get()).data() || null;
-    const all = [...pausedSnap.docs, ...awaitingSnap.docs];
-    const held = hasShipFrom(me) ? [] : all.filter((d) => needsShipFrom(d.data()));
-    for (const d of held) {
-      await d.ref.update({hiddenReason: require("./shipFromHold").REASON, updatedAt: admin.firestore.FieldValue.serverTimestamp()});
-    }
-    const docs = all.filter((d) => !held.includes(d));
-    if (docs.length) {
-      const batch = db.batch();
-      docs.forEach((d) => {
-        const l = d.data() || {};
-        const expired = l.expiresAt && l.expiresAt.toMillis &&
-          l.expiresAt.toMillis() < now.toMillis();
-        const wasAwaiting = l.hiddenReason === AWAITING_REASON;
-        batch.update(d.ref, {
-          // Past its 60-day life while hidden → hand it to the normal
-          // renew flow instead of resurrecting a stale listing.
-          status: expired ? "expired" : "active",
-          hiddenReason: admin.firestore.FieldValue.delete(),
-          hiddenAt: admin.firestore.FieldValue.delete(),
-          ...(wasAwaiting ? {publishedAt: admin.firestore.FieldValue.serverTimestamp(),
-            listingLiveEmailedAt: admin.firestore.FieldValue.serverTimestamp()} :
-            {relistedAt: admin.firestore.FieldValue.serverTimestamp()}),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    await vault.withOpenWhere(db, mine, async () => {
+      const [pausedSnap, awaitingSnap] = await Promise.all([HIDDEN_REASON, AWAITING_REASON].map((r) =>
+        db.collection("listings")
+            .where("sellerId", "==", uid)
+            .where("status", "==", HIDDEN_STATUS)
+            .where("hiddenReason", "==", r)
+            .limit(200).get()));
+      // Clubs and bags also need a ship-from address; those wait for it.
+      const {hasShipFrom, needsShipFrom} = require("./buyable");
+      const me = (await db.collection("users").doc(uid).get()).data() || null;
+      const all = [...pausedSnap.docs, ...awaitingSnap.docs];
+      const held = hasShipFrom(me) ? [] : all.filter((d) => needsShipFrom(d.data()));
+      for (const d of held) {
+        await d.ref.update({hiddenReason: require("./shipFromHold").REASON, updatedAt: admin.firestore.FieldValue.serverTimestamp()});
+      }
+      const docs = all.filter((d) => !held.includes(d));
+      if (docs.length) {
+        const batch = db.batch();
+        docs.forEach((d) => {
+          const l = d.data() || {};
+          const expired = l.expiresAt && l.expiresAt.toMillis &&
+            l.expiresAt.toMillis() < now.toMillis();
+          const wasAwaiting = l.hiddenReason === AWAITING_REASON;
+          batch.update(d.ref, {
+            // Past its 60-day life while hidden → hand it to the normal
+            // renew flow instead of resurrecting a stale listing.
+            status: expired ? "expired" : "active",
+            hiddenReason: admin.firestore.FieldValue.delete(),
+            hiddenAt: admin.firestore.FieldValue.delete(),
+            ...(wasAwaiting ? {publishedAt: admin.firestore.FieldValue.serverTimestamp(),
+              listingLiveEmailedAt: admin.firestore.FieldValue.serverTimestamp()} :
+              {relistedAt: admin.firestore.FieldValue.serverTimestamp()}),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          if (expired) out.expiredInstead++;
+          else if (wasAwaiting) { out.published++; published.push({id: d.id, ...l}); } else out.relisted++;
         });
-        if (expired) out.expiredInstead++;
-        else if (wasAwaiting) { out.published++; published.push({id: d.id, ...l}); } else out.relisted++;
-      });
-      await batch.commit();
-    }
+        await batch.commit();
+      }
+    });
   } catch (e) {
     logger.error(`[listFirst] relist failed for ${uid}`, e);
   }
@@ -441,7 +446,11 @@ async function recordInterestAndNudge({listing, buyerId, seller, acceptedOffer},
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         notifiedAt: null,
       });
-      tx.set(listingRef, {interestCount: admin.firestore.FieldValue.increment(1)}, {merge: true});
+      // A private listing's placeholder carries no counts (lib/listingVault).
+      const vault = require("./listingVault");
+      if (!vault.isPlaceholder(listing) && !vault.isPrivateStatus(listing)) {
+        tx.set(listingRef, {interestCount: admin.firestore.FieldValue.increment(1)}, {merge: true});
+      }
       return true;
     });
   }
@@ -509,7 +518,7 @@ const interestTapAllowed = (uid) => rollingLimitAllowed(uid, "interestTap", 20, 
 async function buyerWaiting({listingId, buyerId, acceptedOffer}, deps = {}) {
   try {
     const db = deps.db || admin.firestore();
-    const snap = await db.collection("listings").doc(String(listingId)).get();
+    const snap = await require("./listingVault").get(db, String(listingId));
     if (!snap.exists) return {ok: false, reason: "listing-gone"};
     const listing = {id: snap.id, ...snap.data()};
     if (!listing.sellerId || listing.sellerId === buyerId) return {ok: false, reason: "own-listing"};

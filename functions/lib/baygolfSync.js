@@ -100,6 +100,7 @@ async function runSync(deps, o = {}) {
             updatedAt: FieldValue.serverTimestamp(), ebayGone: {why: String(v.why || ""), via: "sync", at: FieldValue.serverTimestamp()}});
           return "removed";
         });
+        if (did === "removed") await require("./listingVault").settle(db, x.id);
       }
       const rec = {listingId: x.id, itemId: x.itemId, title: String(x.l.title || "").slice(0, 70), why: v.why, result: write ? did : "would remove"};
       if (did === "mid-checkout") out.skippedMidCheckout.push(rec); else out.removed.push(rec);

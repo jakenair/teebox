@@ -21,6 +21,7 @@ const shopApi = require("./shopApi");
 const edit = require("../listingEdit");
 const {inCheckout, heldUnits} = require("../checkoutHold");
 const {MAX_QTY} = require("./mapping");
+const vault = require("../listingVault");
 
 const ITEM_LEASE_MS = 60000;
 const RECONCILE_BATCH = 50; // items per page
@@ -95,9 +96,10 @@ async function logSync(deps, entry) {
  */
 async function endForShopify(deps, {listingId, uid, reason}) {
   const ref = deps.db.doc(`listings/${listingId}`);
-  return deps.db.runTransaction(async (tx) => {
+  return vault.withOpen(deps.db, listingId, () => deps.db.runTransaction(async (tx) => {
     const s = await tx.get(ref);
     const l = s.exists ? s.data() : null;
+    if (l && l.sellerId === uid) vault.assertOpen(l);
     if (!l || l.sellerId !== uid || l.status === "removed") return "already";
     if (inCheckout(l, deps.now())) return "held";
     const u = edit.endUpdate(l, {nowMs: deps.now(), FieldValue: deps.FieldValue, fields: {
@@ -105,7 +107,7 @@ async function endForShopify(deps, {listingId, uid, reason}) {
     if (!u) return "already";
     tx.update(ref, u);
     return "ended";
-  }).catch((e) => {
+  }), {sellerId: uid}).catch((e) => {
     if (e && e.code === "listing_sold") return "already";
     throw e;
   });
@@ -115,13 +117,14 @@ async function endForShopify(deps, {listingId, uid, reason}) {
 async function editForShopify(deps, {listingId, uid, body}) {
   const ref = deps.db.doc(`listings/${listingId}`);
   try {
-    await deps.db.runTransaction(async (tx) => {
+    await vault.withOpen(deps.db, listingId, () => deps.db.runTransaction(async (tx) => {
       const s = await tx.get(ref);
       const l = s.exists ? s.data() : null;
       if (!l || l.sellerId !== uid) throw Object.assign(new Error("listing_missing"), {code: "listing_missing"});
+      vault.assertOpen(l);
       const {update} = edit.editUpdate(l, body, {stored: null, degraded: false, nowMs: deps.now(), FieldValue: deps.FieldValue});
       tx.update(ref, update);
-    });
+    }), {sellerId: uid});
     return "edited";
   } catch (e) {
     if (e && e.code === "checkout_in_progress") return "held";
@@ -151,7 +154,7 @@ async function syncItem(deps, itemId) {
     await release({lastError: String((e && e.code) || "shopify_error").slice(0, 60)});
     return "retry";
   }
-  const lsnap = await deps.db.doc(`listings/${item.listingId}`).get();
+  const lsnap = await vault.get(deps.db, item.listingId);
   const p = plan(lsnap.exists ? lsnap.data() : null, item, s, {currency: ctx.connection.currency, nowMs: deps.now()});
   const base = {lastAvailable: s.exists ? s.available : null, lastSyncedAt: deps.serverNow(), lastError: null};
   let outcome = p.kind;

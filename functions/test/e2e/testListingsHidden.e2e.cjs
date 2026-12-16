@@ -207,6 +207,7 @@ async function uploadPreset(ctx, who, file, presetId) {
   const {chromium} = require(path.join(REPO, "node_modules/playwright"));
   const browser = await chromium.launch();
   const ctx = await browser.newContext({bypassCSP: true});
+  await ctx.route(/cloudfunctions\.net|\.run\.app|facebook\.|tiktok\.|posthog|google-analytics|googletagmanager/, (r) => r.abort()); // a test never reaches a live function or a pixel
 
   const qa = await mkUser("qa_h10_seller", "qa-h10-seller@example.test");
   const flagged = await mkUser("h10flaggedSeller", "h10-flagged@example.test", {isTestAccount: true});
@@ -250,8 +251,10 @@ async function uploadPreset(ctx, who, file, presetId) {
 
   // Same Generic file: a users.isTestAccount seller (not a qa_ uid), and a real seller (control).
   const ctx2 = await browser.newContext({bypassCSP: true});
+  await ctx2.route(/cloudfunctions\.net|\.run\.app|facebook\.|tiktok\.|posthog|google-analytics|googletagmanager/, (r) => r.abort()); // a test never reaches a live function or a pixel
   await uploadPreset(ctx2, flagged, "qa-generic.csv", "generic");
   const ctx3 = await browser.newContext({bypassCSP: true});
+  await ctx3.route(/cloudfunctions\.net|\.run\.app|facebook\.|tiktok\.|posthog|google-analytics|googletagmanager/, (r) => r.abort()); // a test never reaches a live function or a pixel
   await uploadPreset(ctx3, real, "qa-generic.csv", "generic");
   for (const u of [flagged, real]) for (const l of await listingsOf(u.uid)) { created.listings.add(l.id); await runCreateTrigger(l.id); }
   const flL = await listingsOf(flagged.uid); const reL = await listingsOf(real.uid);

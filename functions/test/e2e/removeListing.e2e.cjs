@@ -8,7 +8,8 @@ const {setListingRemoved} = req("./setListingRemoved"); const db = admin.firesto
 let n = 0; const ok = (m) => console.log("ok", ++n, m);
 const call = (id, removed, uid = "s1") => setListingRemoved.run({data: {listingId: id, removed}, auth: uid ? {uid, token: {}} : undefined, rawRequest: {}});
 const put = (id, o = {}) => db.doc("listings/" + id).set({title: "Wedge", sellerId: "s1", ask: 100, status: "active", quantity: 1, quantitySold: 0, photos: ["p"], desc: "d", ...o});
-const get = async (id) => (await db.doc("listings/" + id).get()).data();
+const real = require("./realListing.cjs");
+const get = (id) => real.read(db, id);
 const refused = async (p, reason) => { try { await p; } catch (e) { assert.equal((e.details && e.details.reason) || e.code, reason, e.message); return; } assert.fail("expected " + reason); };
 const later = TS.fromMillis(Date.now() + 9e5); const past = TS.fromMillis(Date.now() - 1000);
 const gone = {status: "removed", removedReason: "seller_removed"};
@@ -31,7 +32,7 @@ const gone = {status: "removed", removedReason: "seller_removed"};
     assert.equal((await call("h", false)).status, st); l = await get("h"); assert.deepEqual([l.status, l.removedFrom, l.removedReason], [st, undefined, undefined]);
   } ok("hidden, flagged, expired: removed, then back as they were, not live");
   await put("hp", {status: "hidden", hiddenReason: "awaiting_payouts"}); await call("hp", true); assert.equal((await call("hp", false)).status, "active"); assert.equal((await get("hp")).hiddenReason, undefined); ok("hidden for payouts that are set up now: goes live");
-  await put("fc", {status: "flagged", moderationFlags: {reason: "x"}}); await call("fc", true); await db.doc("listings/fc").update({moderationFlags: admin.firestore.FieldValue.delete()}); assert.equal((await call("fc", false)).status, "active"); ok("flag cleared while removed: goes live");
+  await put("fc", {status: "flagged", moderationFlags: {reason: "x"}}); await call("fc", true); await real.update(db, "fc", {moderationFlags: admin.firestore.FieldValue.delete()}); assert.equal((await call("fc", false)).status, "active"); ok("flag cleared while removed: goes live");
   await put("wd", {status: "weird"}); await refused(call("wd", true), "bad_status"); ok("unknown status refused");
   for (const r of ["admin_takedown", "admin_ban", "seller_sold_elsewhere", undefined]) { await put("t", {status: "removed", ...(r ? {removedReason: r} : {})}); await refused(call("t", false), "not_seller_removed"); } ok("admin takedown, ban and eBay sale can't be put back");
   await put("r", {...gone, authReviewState: "rejected"}); await refused(call("r", false), "auth_rejected"); ok("failed authenticity review can't be put back");

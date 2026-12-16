@@ -436,6 +436,8 @@ exports.shopifyOnListingSold = onDocumentUpdated({...WORKER, ...SHOPIFY_EGRESS, 
   // published by Shopify sync (source "shopify") whose sold count went up.
   const before = event.data && event.data.before && event.data.before.data();
   const after = event.data && event.data.after && event.data.after.data();
+  // A listing going private or coming back (lib/listingVault) isn't a sale or a refund.
+  if (require("./lib/listingVault").isVaultMove(before, after)) return;
   const push = soldSync.shouldPush(before, after);
   // 2026-12-11: the sold count went DOWN (a refund): keep the sync's count in step.
   const down = !push && soldSync.soldDecreased(before, after);

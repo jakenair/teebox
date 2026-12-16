@@ -339,7 +339,7 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
 
   // ── F. End ────────────────────────────────────────────────────────────────
   r = await api("POST", `/v1/listings/${L1.id}/end`, A1);
-  const doc1e = (await db.doc("listings/" + L1.id).get()).data();
+  const doc1e = await require("./realListing.cjs").read(db, L1.id);
   check("6a end -> status ended (stored as removed, logged with the partner)", r.status === 200 && r.body.listing.status === "ended" &&
       r.body.listing.ended_at && doc1e.status === "removed" && doc1e.removedByPartner === acme.partnerId && doc1e.removedVia === "api", r.body);
   r = await api("POST", `/v1/listings/${L1.id}/end`, A1);
@@ -349,7 +349,7 @@ const DRIVER = (over) => ({title: "TaylorMade Qi10 Driver 10.5", brand: "TaylorM
   const L3 = (await api("POST", "/v1/listings", {...A1, body: DRIVER({title: "Cobra driver sold elsewhere"})})).body.listing;
   r = await api("PATCH", "/v1/listings/" + L3.id, {...A1, body: {quantity_available: 0}});
   check("6d quantity_available 0 on its own -> ended (sold elsewhere)", r.status === 200 && r.body.listing.status === "ended" &&
-      (await db.doc("listings/" + L3.id).get()).data().removedReason === "seller_sold_elsewhere", r.body);
+      (await require("./realListing.cjs").read(db, L3.id)).removedReason === "seller_sold_elsewhere", r.body);
 
   // ── G. updated_since ──────────────────────────────────────────────────────
   // An app-made listing has createdAt but no updatedAt (the Sell form doesn't stamp it).

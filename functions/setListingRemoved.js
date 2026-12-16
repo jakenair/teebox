@@ -17,6 +17,7 @@ const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
 const {inCheckout} = require("./lib/checkoutHold");
+const vault = require("./lib/listingVault");
 
 const REASON = "seller_removed";
 const REMOVABLE = ["active", "pending", "hidden", "flagged", "expired"];
@@ -71,10 +72,11 @@ exports.setListingRemoved = onCall(
       const db = admin.firestore();
       const FV = admin.firestore.FieldValue;
       const ref = db.doc(`listings/${listingId}`);
-      const status = await db.runTransaction(async (tx) => {
+      const status = await vault.withOpen(db, listingId, () => db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         if (!snap.exists) throw new HttpsError("not-found", "Listing not found.");
         const l = snap.data();
+        if (l.sellerId === uid) vault.assertOpen(l);
         if (l.sellerId !== uid) throw new HttpsError("permission-denied", "You can only change your own listings.");
         const isRemoved = l.status === "removed";
         if (isRemoved === removed) return l.status || "active"; // already so: a double tap is fine
@@ -89,7 +91,7 @@ exports.setListingRemoved = onCall(
         tx.update(ref, {status: to, removedReason: FV.delete(), removedAt: FV.delete(), removedFrom: FV.delete(),
           ...(to === "active" ? {hiddenReason: FV.delete()} : {}), updatedAt: FV.serverTimestamp()});
         return to;
-      });
+      }), {sellerId: uid});
       logger.info("setListingRemoved", {listingId, uid, removed, status});
       return {ok: true, status};
     });

@@ -48,7 +48,8 @@ const fns = require(path.join(FN, "index.js"));
 const admin = require("firebase-admin"); const db = admin.firestore();
 const BG = "lH4T9H5Ox2ep4mEMmMsSC40f5HS2";
 let n = 0; const ok = (m) => { n++; console.log("ok", n, m); };
-const get = async (p) => { const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
+const real = require("./realListing.cjs");
+const get = async (p) => { if (p.startsWith("listings/")) return real.read(db, p.slice(9)); const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
 async function idToken(uid) {
   const t = await admin.auth().createCustomToken(uid);
   const r = await realFetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=fake`,

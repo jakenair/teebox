@@ -812,6 +812,8 @@ exports.onListingPriceUpdate = onDocumentUpdated(
         const after = event.data && event.data.after &&
             event.data.after.data();
         if (!before || !after) return;
+        // A listing going private or coming back is not a price change.
+        if (require("./lib/listingVault").isVaultMove(before, after)) return;
 
         const beforeAsk = Number(before.ask);
         const afterAsk = Number(after.ask);
@@ -902,6 +904,7 @@ exports.onPriceDropEventEmail = onDocumentCreated(
           db.collection("listings").doc(evt.listingId).get(),
         ]);
         if (!userSnap.exists || !listingSnap.exists) return;
+        if (listingSnap.data().unavailable === true) return; // off sale since
         if (await require("./lib/testAccounts").isTestListing(listingSnap.data(), listingSnap.id, require("./lib/testAccounts").adminCtx())) return;
         const user = await withAuthEmail({uid: userSnap.id, ...userSnap.data()});
         if (!user.email) return;

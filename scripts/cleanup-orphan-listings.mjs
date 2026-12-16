@@ -49,6 +49,7 @@ async function main() {
   for (const docSnap of snap.docs) {
     const d = docSnap.data();
     const photos = d.photos;
+    if (d.unavailable === true) continue; // a private listing's placeholder (functions/lib/listingVault)
     const isEmpty = !Array.isArray(photos) || photos.length === 0;
     if (!isEmpty) continue;
 

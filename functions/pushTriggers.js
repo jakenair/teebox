@@ -55,7 +55,7 @@ const SCHEDULED_BATCH = {
 async function _lookupListing(listingId) {
   if (!listingId) return {};
   try {
-    const snap = await admin.firestore().collection("listings").doc(listingId).get();
+    const snap = await require("./lib/listingVault").get(admin.firestore(), listingId);
     return snap.exists ? snap.data() : {};
   } catch (_e) {
     return {};

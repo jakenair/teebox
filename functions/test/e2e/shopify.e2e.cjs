@@ -167,9 +167,10 @@ const check = (name, ok, detail) => {
 };
 const rejects = async (p) => { try { await p; return null; } catch (e) { return e; } };
 const sign = (params) => { const q = new URLSearchParams(params).toString(); return q + "&hmac=" + crypto.createHmac("sha256", APP_SECRET).update(oauth.signedMessage(q)).digest("hex"); };
-const doc = async (p) => { const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
+const real = require("./realListing.cjs");
+const doc = async (p) => { if (p.startsWith("listings/")) return real.read(db, p.slice(9)); const s = await db.doc(p).get(); return s.exists ? s.data() : null; };
 const req = (uid, data) => ({auth: uid ? {uid, token: {auth_time: Math.floor(Date.now() / 1000)}} : undefined, data, rawRequest: {}});
-const snap = async (p) => db.doc(p).get();
+const snap = async (p) => p.startsWith("listings/") ? real.snap(db, p.slice(9)) : db.doc(p).get();
 const none = {exists: false, data: () => undefined};
 const ev = (params, before, after) => ({id: crypto.randomUUID(), params, data: {before, after}});
 
@@ -462,7 +463,7 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   // Put the test listing back on sale for the sections below (test set-up only; TeeBox itself never relists it).
   await db.doc("orders/pi_e2e_big").delete();
   shop.stock = 3;
-  await db.doc("listings/" + listingId).update({status: "active", removedReason: admin.firestore.FieldValue.delete(),
+  await real.update(db, listingId, {status: "active", removedReason: admin.firestore.FieldValue.delete(),
     removedVia: admin.firestore.FieldValue.delete(), removedAt: admin.firestore.FieldValue.delete()});
   await db.doc(itemPath).update({state: "live"});
 
