@@ -292,7 +292,9 @@
 
     paymentElement = G.elements.create('payment', {
       layout: { type: 'tabs', defaultCollapsed: false },
-      wallets: { applePay: 'auto', googlePay: 'auto' },
+      // link: 'never' removes Stripe's pre-ticked "Save my information" box, which
+      // made a phone number required before a new buyer could pay (2026-12-16).
+      wallets: { applePay: 'auto', googlePay: 'auto', link: 'never' },
     });
     const shownFrom = Date.now();
     paymentElement.on('ready', () => { if (G === mine) window.coEvent && window.coEvent('payment_form_shown', { ms: Date.now() - shownFrom }); });

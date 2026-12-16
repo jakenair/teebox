@@ -331,6 +331,8 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("guest: opening the sheet holds nothing", lp.status === "active" && !lp.pendingBuyer, {status: lp.status});
   const deferred = await A.page.evaluate(() => { const e = window.__stripeStub.elements.slice(-1)[0]; return e && e.opts; });
   check("guest: deferred Elements (mode payment, card+link, $50 = 40 + 10 apparel ship)", deferred && deferred.mode === "payment" && !deferred.clientSecret && JSON.stringify(deferred.paymentMethodTypes) === '["card","link"]' && deferred.amount === 5000, deferred && {mode: deferred.mode, amount: deferred.amount});
+  const payOpts = await A.page.evaluate(() => { const e = window.__stripeStub.elements.filter((x) => x.opts.mode).pop(); const p = e && e.created.find((c) => c.type === "payment"); return p && p.o; });
+  check("guest: Link save box is off, wallets stay on", payOpts && payOpts.wallets.link === "never" && payOpts.wallets.applePay === "auto" && payOpts.wallets.googlePay === "auto", payOpts);
   await A.page.waitForTimeout(500);
   check("guest: Pay waits for email", /Enter your email/.test(await A.page.textContent("#payBtn")));
   await shot(A.page, "F-guest-sheet-390-empty");
