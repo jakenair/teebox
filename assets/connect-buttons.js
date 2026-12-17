@@ -1,7 +1,7 @@
 // The "connect your store" buttons and cards. One place, so every page shows the same ones.
 //
-// SHOPIFY_LOGO: Shopify's own Shopping Bag file, unchanged. To go back to plain text everywhere
-// (button and card), set it to ''. That is the only change needed.
+// SHOPIFY_LOGO: Shopify's own Shopping Bag file, unchanged. To go back to plain text everywhere,
+// set it to ''. That is the only change needed.
 export const SHOPIFY_LOGO = '/assets/brand-logos/shopify-glyph.svg';
 
 // eBay's own "Sign in with eBay" button files (Light, large, default and hover), unchanged, from the package at
@@ -16,8 +16,7 @@ const CSS = `.cs-btn{display:block;width:100%;max-width:344px;aspect-ratio:344/4
 @media (hover:hover){.cs-ebay:not(:disabled):hover .d{display:none}.cs-ebay:not(:disabled):hover .h{display:block}.cs-shopify:not(:disabled):hover{border-color:#111820}}
 .cs-shopify{display:flex;align-items:center;justify-content:center;gap:14px;background:#fff;border:1px solid #c7c7c7;color:#111820;font-size:16px;font-weight:400}
 .cs-shopify img{height:25px;width:auto;display:block}
-.cs-line{margin:8px 0 0;color:#5d665f;font-size:.9rem}
-.cs-head{display:flex;align-items:center;gap:12px}.cs-head a{display:block;line-height:0;border-radius:4px}.cs-head img{height:30px;width:auto;display:block}`;
+.cs-line{margin:8px 0 0;color:#5d665f;font-size:.9rem}`;
 
 function css() {
   if (document.getElementById('cs-css')) return;
@@ -38,12 +37,5 @@ export function shopifyButton(onclick) {
   return el('button', { type: 'button', className: 'cs-btn cs-shopify', onclick },
     SHOPIFY_LOGO && el('img', { src: SHOPIFY_LOGO, alt: '' }), el('span', { textContent: 'Connect Shopify' }));
 }
-/** A card heading. Shopify asks that its logo link to shopify.com. */
-export function shopifyHeading(text) {
-  css();
-  return el('div', { className: 'cs-head' },
-    SHOPIFY_LOGO && el('a', { href: 'https://www.shopify.com', target: '_blank', rel: 'noopener' }, el('img', { src: SHOPIFY_LOGO, alt: 'Shopify' })),
-    el('h2', { textContent: text || 'Shopify' }));
-}
 export const ebayCard = (onclick) => el('section', { className: 'card' }, el('h2', { textContent: 'eBay' }), ebayButton(onclick), line('Sync your eBay listings to TeeBox'));
-export const shopifyCard = (onclick) => el('section', { className: 'card' }, shopifyHeading(), shopifyButton(onclick), line('Sync your Shopify store to TeeBox'));
+export const shopifyCard = (onclick) => el('section', { className: 'card' }, el('h2', { textContent: 'Shopify' }), shopifyButton(onclick), line('Sync your Shopify store to TeeBox'));
