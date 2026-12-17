@@ -88,13 +88,13 @@
     "region": "us-central1"
   },
   "capiPurchaseOnOrderCreated": {
-    "sha": "8d1d41e09310e48cd620f6f340847fe8dcf340f1",
-    "at": "2026-12-10",
+    "sha": "8cf029e1b1bd1621752e5e46b45da3bfc3a98744",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "capiRelay": {
-    "sha": "8d1d41e09310e48cd620f6f340847fe8dcf340f1",
-    "at": "2026-12-10",
+    "sha": "8cf029e1b1bd1621752e5e46b45da3bfc3a98744",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "checkEmailUsage": {
@@ -142,8 +142,8 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "b991a82ee198a8031a88990209df0df3c597ff98",
-    "at": "2026-12-16",
+    "sha": "8cf029e1b1bd1621752e5e46b45da3bfc3a98744",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "createShippingLabel": {
