@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found | TeeBox</title>
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com https://connect.facebook.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://www.facebook.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://us-central1-teebox-market.cloudfunctions.net https://*.run.app https://www.facebook.com; frame-src https://teebox-market.firebaseapp.com https://apis.google.com; object-src 'none'; base-uri 'self'">
+<style>html { background: #0b1a0e; }</style>
+</head>
+<body>
+<noscript><p style="color:#fff;font-family:Georgia,serif;text-align:center;padding:20vh 1rem">We couldn't find that page. It may have moved. <a style="color:#c5a253" href="/">TeeBox home</a></p></noscript>
+<script>window.__stuck = setTimeout(function () { location.replace('/'); }, 15000); // sign-in code never loaded</script>
+<script type="module">
+// Uses the normal TeeBox sign-in. Anyone without the server-set claim gets the
+// site's own 404 page. That is only for looks: the data comes from a Cloud
+// Function that checks the caller itself.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js';
+import { initializeAuth, browserLocalPersistence, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js';
+import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
+const app = initializeApp({
+    apiKey: "AIzaSyAQ7vikZutCQfAaXybQnJcfgnlqpXxHTr4",
+    authDomain: "teebox-market.firebaseapp.com",
+    projectId: "teebox-market",
+    storageBucket: "teebox-market.firebasestorage.app",
+    messagingSenderId: "982122063122",
+    appId: "1:982122063122:web:416617dcacf912c907bfcb"
+  });
+const auth = initializeAuth(app, { persistence: browserLocalPersistence }), fns = getFunctions(app, 'us-central1');
+let done = false;
+async function notFound() {
+  if (done) return;
+  done = true;
+  clearTimeout(window.__stuck);
+  let html = '';
+  try { const r = await fetch('/404.html'); if (r.ok) html = await r.text(); } catch (_e) { /* offline */ }
+  if (!html) { location.replace('/'); return; }
+  document.open(); document.write(html); document.close();
+}
+let first = true;
+onAuthStateChanged(auth, async (u) => {
+  if (!first) { if (!u) location.replace('/'); return; } // signed out in another tab
+  first = false;
+  if (!u) return notFound();
+  try {
+    let t = await u.getIdTokenResult();
+    if (t.claims.teamStats !== true) t = await u.getIdTokenResult(true);
+    if (t.claims.teamStats !== true) return notFound();
+    const call = async (data) => (await httpsCallable(fns, 'statsDashboard')(data)).data;
+    const screens = await import('/admin/stats/app.js?v=r490');
+    if (done) return;
+    done = true;
+    clearTimeout(window.__stuck);
+    screens.start(call);
+  } catch (_e) { notFound(); }
+});
+setTimeout(() => { if (first) notFound(); }, 8000);
+</script>
+</body>
+</html>

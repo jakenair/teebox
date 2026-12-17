@@ -8745,6 +8745,8 @@ Object.assign(exports, require("./authReviewAdmin"));
 Object.assign(exports, require("./buyerChecks"));
 // Daily activity digest + admin metrics. See dailyDigest.js.
 { const {dailyActivityDigest, listDailyMetrics} = require("./dailyDigest"); Object.assign(exports, {dailyActivityDigest, listDailyMetrics}); }
+// The Admin section (/admin/stats). See statsDashboard.js.
+{ const {statsDashboard} = require("./statsDashboard"); Object.assign(exports, {statsDashboard}); }
 // Seller delete, refused while a buyer is checking out. See deleteListing.js.
 Object.assign(exports, require("./deleteListing"));
 // Seller takes a listing off sale or puts it back; nothing is deleted. See setListingRemoved.js.

@@ -350,9 +350,35 @@
     }
   }
 
+  // 2026-12-17: an "Admin" entry in the account menu (and the phone drawer),
+  // web only, for accounts whose token carries the server-set teamStats claim.
+  // Cosmetic: the statsDashboard function does its own check.
+  async function tbTeamMenu(user) {
+    const clear = () => document.querySelectorAll('.tb-team-link').forEach((n) => n.remove());
+    clear();
+    if (!user || IS_NATIVE) return;
+    try {
+      const t = await user.getIdTokenResult();
+      if (t.claims.teamStats !== true || currentUser !== user) return;
+      clear();
+      const add = (before, cls, html) => {
+        if (!before) return;
+        const a = document.createElement('a');
+        a.href = '/admin/stats/';
+        a.className = cls + ' tb-team-link';
+        a.innerHTML = html;
+        before.before(a);
+      };
+      add(document.querySelector('#userMenu .user-menu-divider'), 'user-menu-item', 'Admin');
+      add(document.querySelector('.mobile-nav-link[data-action="open-about"]'), 'mobile-nav-link',
+        '<span class="mobile-nav-link-label">Admin</span><span class="mobile-nav-link-chev">›</span>');
+    } catch (_e) { /* no entry */ }
+  }
+
   onAuthStateChanged(auth, async user => {
     currentUser = user;
     window.CURRENT_USER = user;
+    tbTeamMenu(user);
     // For You (js/feed-rank.js): remember who is signed in on this device so
     // the boot-time first paint ranks the same way the full load does.
     window.__authResolved = true;

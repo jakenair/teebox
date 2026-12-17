@@ -33,6 +33,7 @@ const crypto = require("crypto");
 const https = require("https");
 const admin = require("firebase-admin");
 const metaGate = require("./lib/metaGate");
+const statsEvents = require("./lib/statsEvents");
 const tiktok = require("./tiktokEvents");
 
 // Created by the founder in Secret Manager. Until it exists this module is
@@ -615,6 +616,18 @@ exports.capiRelay = onCall(
             .catch((e) => logger.warn("capiRelay: listing-start count failed", {error: String(e && e.message || e)}));
       }
 
+      // 2026-12-17: our own copy of add to cart, checkout started and payment
+      // details entered, for /admin/stats. No ids or contact details are kept.
+      if (statsEvents.TYPES[eventName]) {
+        const sp = d.params || {};
+        const who = {uid: auth && auth.uid, email: auth && auth.token && auth.token.email, claims: auth && auth.token};
+        const saved = await statsEvents.record(admin.firestore(), admin.firestore.FieldValue.serverTimestamp(), {
+          name: eventName, eventId, listingId: Array.isArray(sp.content_ids) ? sp.content_ids[0] : "",
+          valueCents: Number(sp.value) * 100, platform: "web", guest: !auth,
+          internal: !!gate.testEventCode || statsEvents.isOurs(who, relayCfg)});
+        if (saved === "error") logger.warn("capiRelay: stats event not saved", {eventName});
+      }
+
       // 2026-11-15: TikTok Events API copy of the same browser event (same
       // event_id as the TikTok pixel). Same gate as Meta:
       // non-prod never reaches production; a Meta test code also keeps TikTok
@@ -816,6 +829,13 @@ async function sendServerInitiateCheckout(p) {
       testEventCode: c.capiTestCode || cfg.testEventCode,
     });
     if (!gate.send) return "skipped:" + gate.reason;
+    // 2026-12-17: the app has no browser relay, so its checkout start is kept
+    // for /admin/stats here (the web's is kept by capiRelay).
+    if (c.capiPlatform === "ios") {
+      await statsEvents.record(admin.firestore(), admin.firestore.FieldValue.serverTimestamp(), {
+        name: "InitiateCheckout", eventId: "ic_" + p.paymentIntent.id, listingId: p.listingId, valueCents: p.itemCents,
+        platform: "ios", guest: !au.uid, internal: !!gate.testEventCode || statsEvents.isOurs({uid: au.uid, email: au.email, claims: au}, cfg)});
+    }
     const ud = {};
     if (au.uid) ud.external_id = hashExternalId(au.uid);
     const em = hashEmail(au.email);

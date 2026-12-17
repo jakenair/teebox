@@ -43,6 +43,10 @@ const ref = (path) => ({
   set: async (d) => {
     docs[path] = {...(docs[path] || {}), ...d};
   },
+  create: async (d) => {
+    if (docs[path]) throw Object.assign(new Error("6 ALREADY_EXISTS"), {code: 6});
+    docs[path] = d;
+  },
 });
 const db = {doc: ref, collection: (c) => ({doc: (id) => ref(`${c}/${id}`)})};
 const firestore = Object.assign(() => db, {FieldValue: {serverTimestamp: () => "ts", arrayUnion: (x) => [x]}});
@@ -128,4 +132,29 @@ test("relay and server InitiateCheckout: staff account sends, test code beside d
   assert.equal(st, "sent");
   assert.equal(sent[0].body.test_event_code, "TEST123");
   assert.equal("test_event_code" in sent[0].body.data[0], false);
+});
+
+test("our own copy for /admin/stats: saved once, tagged, no personal data (2026-12-17)", async () => {
+  const saved = () => Object.entries(docs).filter(([k]) => k.startsWith("statsEvents/")).map(([, v]) => v);
+  for (const k of Object.keys(docs)) if (k.startsWith("statsEvents/")) delete docs[k];
+  const relay = (auth, data) => capi.capiRelay.run({auth, rawRequest: {ip: "203.0.113.9", headers: {"user-agent": "UA"}},
+    data: {eventName: "AddToCart", eventId: "atc_s1", sourceUrl: "https://teeboxmarket.com/", params: {content_ids: ["real"], value: 24.5}, ...data}});
+  const buyer = {uid: "uidBuyer", token: {email: "buyer@example.net"}};
+  await relay(buyer, {});
+  await relay(buyer, {}); // a retry is the same event
+  assert.deepEqual(saved(), [{type: "add_to_cart", listingId: "real", valueCents: 2450, platform: "web", guest: false, internal: false, at: "ts"}]);
+  await relay({uid: "uidStaff", token: {email: "staff@example.com"}}, {eventId: "atc_s2"});
+  await relay(null, {eventName: "AddPaymentInfo", eventId: "api_s3"});
+  assert.deepEqual(saved().slice(1).map((e) => [e.type, e.guest, e.internal]), [["add_to_cart", false, true], ["payment_details", true, false]]);
+  const before = saved().length;
+  await relay(buyer, {eventName: "ViewContent", eventId: "vc_1"}); // not one of the three
+  await relay(buyer, {eventId: "atc_s4", sourceUrl: "http://localhost:8080/"}); // not the live site
+  await relay(buyer, {eventId: "atc_s5", params: {content_ids: ["qa"]}}); // test listing
+  assert.equal(saved().length, before);
+  const ios = (over) => capi._internal.sendServerInitiateCheckout({authUser: {uid: "uidBuyer"}, capi: {capiPlatform: "ios"},
+    paymentIntent: {id: "pi_app", livemode: true}, listingId: "real", itemCents: 2400, ...over});
+  await ios({}); await ios({});
+  await ios({capi: {capiPlatform: "web", capiIcEventId: "ic_web"}, paymentIntent: {id: "pi_web", livemode: true}}); // the web's comes from capiRelay
+  assert.deepEqual(saved().slice(before).map((e) => [e.type, e.platform, e.valueCents]), [["checkout_started", "ios", 2400]]);
+  assert.ok(!/uidBuyer|uidStaff|@|203\.0/.test(JSON.stringify(saved())));
 });
