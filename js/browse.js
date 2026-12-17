@@ -64,7 +64,8 @@
   // the other filters, and a chip with nothing in it is left out.
   const KIND_CHIPS = [
     ['driver', 'Drivers', ['driver']], ['fairway', 'Fairways', ['fairway']], ['hybrid', 'Hybrids', ['hybrid']],
-    ['iron-set', 'Iron Sets', ['iron-set']], ['wedge', 'Wedges', ['wedge']], ['putter', 'Putters', ['putter']],
+    ['iron-set', 'Iron Sets', ['iron-set']], ['single-iron', 'Single Irons', ['single-iron']],
+    ['wedge', 'Wedges', ['wedge']], ['putter', 'Putters', ['putter']],
     ['bag', 'Bags', ['bag']], ['apparel', 'Apparel', ['apparel', 'shoes']], ['balls', 'Balls', ['balls']],
     ['accessories', 'Accessories', ['accessories', 'headcover', 'shaft']],
   ];
