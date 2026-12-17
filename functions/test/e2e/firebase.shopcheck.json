@@ -1,0 +1,1 @@
+{"firestore":{"rules":"firestore.rules"},"storage":{"rules":"storage.rules"},"emulators":{"hub":{"port":4400},"logging":{"port":4401},"firestore":{"port":8180,"websocketPort":4402},"auth":{"port":9190},"storage":{"port":9191},"functions":{"port":5101},"pubsub":{"port":8185},"eventarc":{"port":4403},"tasks":{"port":4404},"singleProjectMode":true,"ui":{"enabled":false}}}
