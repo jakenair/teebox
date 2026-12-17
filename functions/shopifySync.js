@@ -146,6 +146,12 @@ exports.shopifyClaimConnection = onCall({...CALLABLE, secrets: [RESEND_API_KEY]}
     r = await service.claimConnection(deps(), {uid: req.auth && req.auth.uid,
       authTime: req.auth && req.auth.token && req.auth.token.auth_time, data: req.data});
   } catch (e) { throw toHttps(e); }
+  // Start reading the shop right away, so the items are there when the page opens.
+  if (r.status === "active") {
+    try { await importer.startImport(deps(), {shop: r.shopDomain, uid: req.auth.uid}); } catch (e) {
+      logger.error("shopify: first import not started", {shop: r.shopDomain, error: String(e && e.code || "unexpected")});
+    }
+  }
   await emailOwner(req.auth.uid, "ShopifyConnected", {shopName: r.shopName, shopDomain: r.shopDomain},
       `shopify-connected-${r.shopDomain}-${Date.now()}`);
   return r;
@@ -175,6 +181,7 @@ exports.shopifyGetStatus = onCall(CALLABLE, async (req) => {
 //   shopifyListItems       (callable) the review page's items (Shopify's price, stock and photos read-only)
 //   shopifySetItem         (callable) skip / unskip one item
 //   shopifyPublishItems    (callable) queue up to 25 ready items
+//   shopifyStore           (callable) all of the above and more for the settings page (lib/shopify/store.js)
 //   shopifyStartImport     (callable) start a product import for the seller's shop
 //   shopifyImportWorker    (Firestore) one page of products per step
 //   shopifyPublishWorker   (Firestore) publishes one queued item through the seller API's create path
@@ -188,6 +195,7 @@ const publisher = require("./lib/shopify/publisher");
 const importer = require("./lib/shopify/importer");
 const syncCore = require("./lib/shopify/syncCore");
 const soldSync = require("./lib/shopify/soldSync");
+const store = require("./lib/shopify/store");
 
 async function scanListingText(fields, uid) {
   const {scanFields} = require("./moderation/contentFilter");
@@ -206,6 +214,24 @@ function workerDeps(holder) {
     storePhoto: ({uid, listingId, index, buffer, contentType, ext}) => storeListingPhoto({bucket, uid, listingId, index, buffer, contentType, ext}),
     logError: (m, e) => logger.error(m, {error: String(e && e.code || "unexpected")})};
 }
+
+/**
+ * Everything the settings page does with a connected shop: {op, ...}, answered
+ * in the shape of lib/storeSync/policy.js (VIEW). Logic: lib/shopify/store.js.
+ */
+exports.shopifyStore = onCall({...CALLABLE, memory: "512MiB", timeoutSeconds: 120, secrets: [RESEND_API_KEY]}, async (req) => {
+  let r;
+  try {
+    r = await store.handle({...deps(), FieldValue: admin.firestore.FieldValue, Timestamp: admin.firestore.Timestamp},
+        {uid: req.auth && req.auth.uid, data: req.data, deadlineMs: Date.now() + 60000});
+  } catch (e) { throw toHttps(e); }
+  if (req.data.op !== "disconnect") return r;
+  if (!r.already) {
+    await emailOwner(req.auth.uid, "ShopifyDisconnected", {shopName: r.shopName, shopDomain: r.shop, how: "seller", listings: "end", live: r.live},
+        `shopify-disconnected-${r.shop}-${Date.now()}`);
+  }
+  return {status: r.status, live: r.live};
+});
 
 const WORKER = {region: REGION, memory: "512MiB", timeoutSeconds: 300, maxInstances: 5, secrets: [SHOPIFY_TOKEN_KEY]};
 
@@ -256,10 +282,13 @@ exports.shopifyImportWorker = onDocumentWritten({...WORKER, ...SHOPIFY_EGRESS, d
   const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
   const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
   if (!after || after.status !== "running" || (before && before.step === after.step)) return;
-  await importer.importStep(workerDeps("import-" + event.id), event.params.importId);
+  const d = workerDeps("import-" + event.id);
+  const r = await importer.importStep(d, event.params.importId);
+  if (r === "done") await store.publishWaiting(d, after.shopDomain); // once the seller has started the sync
 });
 
-exports.shopifyPublishWorker = onDocumentUpdated({...WORKER, document: "shopifyItems/{itemId}"}, async (event) => {
+// Few at a time per instance: each publish holds up to a dozen photos in memory.
+exports.shopifyPublishWorker = onDocumentUpdated({...WORKER, concurrency: 4, document: "shopifyItems/{itemId}"}, async (event) => {
   const before = event.data.before.data(); const after = event.data.after.data();
   if (!after || after.state !== "publishing" || (before && before.state === "publishing")) return;
   const r = await publisher.publishOne(workerDeps("publish-" + event.id), event.params.itemId);
@@ -286,7 +315,7 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
   // Leave time for the revoke and alert sweeps below (timeout 540 s). Items not
   // reached this run are picked up next run from the shop's reconcileCursor.
   const deadlineMs = Date.now() + 360 * 1000;
-  const conns = await d.db.collection("shopifyConnections").where("status", "in", ["active", "uninstalled", "disconnected"]).get();
+  const conns = await d.db.collection("shopifyConnections").where("status", "in", ["active", "uninstalled", "disconnected", "pending_claim"]).get();
   for (const c of conns.docs) {
     const x = c.data();
     if (x.status !== "active" && !x.listingsPendingOffSale) continue;
@@ -302,6 +331,9 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
         await soldSync.retryPendingRecords(d, c.id);
         // 2026-12-11: TeeBox sales whose Shopify decrease failed or was skipped.
         const pushes = await soldSync.retryPendingPushes(d, c.id);
+        // Once started: new products, and complete items that were waiting for payouts, a ship-from address or room.
+        const m = await store.maintain(d, c.id);
+        if (m.imported || m.queued) logger.info("shopifyReconcile: ongoing sync", {shop: c.id, imported: m.imported, queued: m.queued});
         if (pushes.length) logger.info("shopifyReconcile: sold pushes retried", {shop: c.id, outcomes: pushes});
       }
       const r = await syncCore.reconcileShop(d, c.id, {deadlineMs});

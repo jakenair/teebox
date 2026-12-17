@@ -12,10 +12,11 @@ const config = require("./config");
 const docs = require("./docs");
 const {ShopifyError} = require("./oauth");
 const {toListingInput} = require("./mapping");
-const {reviewState, AUTO_STATES, connectionUsable} = require("./importer");
+const {reviewState, withDefaults, AUTO_STATES, connectionUsable} = require("./importer");
 const schema = require("../listingSchema");
 const lc = require("../listingCreate");
 const cwp = require("../listingCreateWithPhotos");
+const policy = require("../storeSync/policy");
 
 const DRAFT_FIELDS = ["title", "brand", "description", "category", "browseCategory", "condition", "specs"];
 const MAX_PUBLISH_PER_CALL = 25;
@@ -68,11 +69,19 @@ function cleanDraft(raw) {
  */
 async function saveReview(deps, {uid, itemId, draft, applyToProductType}) {
   const {ref, item} = await ownItem(deps, uid, itemId);
-  await requireWritable(deps, item.shopDomain, uid);
-  if (!AUTO_STATES.includes(item.state)) throw refuse("item_locked", "This item is already published or skipped.", 409);
-  const next = {...(item.draft || {}), ...cleanDraft(draft)};
-  const r = reviewState(item, next);
-  await ref.update({draft: next, state: r.state, validation: r.validation, updatedAt: deps.serverNow()});
+  const {connection} = await requireWritable(deps, item.shopDomain, uid);
+  const locked = () => refuse("item_locked", "This item is already published or skipped.", 409);
+  if (!AUTO_STATES.includes(item.state)) throw locked();
+  const {next, r} = await deps.db.runTransaction(async (tx) => {
+    const s = await tx.get(ref); const cur = s.exists ? s.data() : null;
+    if (!cur || !AUTO_STATES.includes(cur.state)) throw locked();
+    const d = {...(cur.draft || {}), ...cleanDraft(draft)};
+    const v = reviewState(cur, withDefaults(d, connection));
+    // A listing that was already made stays "error" until the publisher finishes it.
+    const state = cur.listingId && v.state === "ready" ? "error" : v.state;
+    tx.update(ref, {draft: d, state, validation: v.validation, lastError: cur.listingId ? cur.lastError || null : null, retryAtMs: null, publishAttempts: 0, updatedAt: deps.serverNow()});
+    return {next: d, r: {...v, state}};
+  });
   const pt = item.snapshot && item.snapshot.productType;
   if (applyToProductType && pt && next.category) {
     const conn = deps.db.doc(`shopifyConnections/${item.shopDomain}`);
@@ -89,7 +98,7 @@ async function saveReview(deps, {uid, itemId, draft, applyToProductType}) {
 /** skip / unskip one item. */
 async function setItem(deps, {uid, itemId, action}) {
   const {ref, item} = await ownItem(deps, uid, itemId);
-  await requireWritable(deps, item.shopDomain, uid);
+  const {connection} = await requireWritable(deps, item.shopDomain, uid);
   if (action === "skip") {
     if (!AUTO_STATES.includes(item.state)) throw refuse("item_locked", "This item is already published.", 409);
     await ref.update({state: "skipped", updatedAt: deps.serverNow()});
@@ -97,7 +106,7 @@ async function setItem(deps, {uid, itemId, action}) {
   }
   if (action === "unskip") {
     if (item.state !== "skipped") return {itemId, state: item.state};
-    const r = reviewState(item, item.draft || {});
+    const r = reviewState(item, withDefaults(item.draft, connection));
     await ref.update({state: r.state, validation: r.validation, updatedAt: deps.serverNow()});
     return {itemId, state: r.state};
   }
@@ -109,8 +118,13 @@ async function queuePublish(deps, {uid, shop, itemIds}) {
   if (!Array.isArray(itemIds) || !itemIds.length) throw refuse("bad_request", "Choose at least one item.", 400);
   if (itemIds.length > MAX_PUBLISH_PER_CALL) throw refuse("bad_request", `Publish at most ${MAX_PUBLISH_PER_CALL} items at a time.`, 400);
   await requireWritable(deps, shop, uid);
+  const pol = await policy.sellerPolicy(deps.db, uid);
+  if (!pol.ready) throw refuse("setup_needed", "Turn on payouts and add a ship-from address first.");
+  const busy = await deps.db.collection("shopifyItems").where("shopDomain", "==", shop).where("state", "==", "publishing").get();
+  const room = policy.roomFor({cap: pol.cap, live: await policy.liveCount(deps.db, uid) + busy.docs.length});
   const queued = []; const skipped = [];
   for (const id of [...new Set(itemIds)]) {
+    if (queued.length >= room) { skipped.push({itemId: id, why: "limit"}); continue; }
     let own;
     try { own = await ownItem(deps, uid, id); } catch (_e) { skipped.push({itemId: id, why: "not_found"}); continue; }
     if (own.item.shopDomain !== shop) { skipped.push({itemId: id, why: "not_found"}); continue; }
@@ -142,6 +156,21 @@ async function leaseForPublish(deps, ref, holder) {
 const scanFieldsOf = (value) => ({title: value.title, brand: value.brand, desc: value.desc,
   cat: value.cat, condition: value.condition, ...schema.specScanFields(value.specs)});
 
+/** Move an item out of "publishing", unless something else already did (a disconnect, a takedown). */
+async function settle(deps, ref, fields) {
+  return deps.db.runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    if (!s.exists || s.data().state !== "publishing") return false;
+    tx.update(ref, {lease: null, ...fields, updatedAt: deps.serverNow()});
+    return true;
+  });
+}
+
+// A started sync tries these again by itself; nothing is wrong with the item.
+const WAIT = {daily_limit_reached: 6 * 3600000, photo_limit_reached: 6 * 3600000, seller_cannot_list: 3600000, not_available: 3600000, setup_needed: 0};
+/** Daily create allowance for a sync: the seller's live cap is the real limit, so this only stops a runaway. Pure. */
+const dailyCapFor = (cap) => (cap === null ? 1000 : Math.min(1000, Math.max(policy.MAX_NEW_PER_RUN, cap)));
+
 /**
  * Publish one queued item. Deps add {auth, FieldValue, Timestamp, nowMs, fetchPhoto,
  * storePhoto, isPhotoUrl, scanText, logError} (the seller API's photo deps).
@@ -152,15 +181,24 @@ async function publishOne(deps, itemId) {
   const holder = deps.holder || "publish";
   const item = await leaseForPublish(deps, ref, holder);
   if (!item) return {state: "skipped"};
-  const fail = async (code) => {
-    await ref.update({state: "error", lease: null, lastError: code, updatedAt: deps.serverNow()});
-    return {state: "error", error: code};
-  };
   const ctx = await ctxFor(deps, item.shopDomain);
+  const started = !!ctx.connection && ctx.connection.started === true;
+  const fail = async (code, extra) => {
+    const cur = await ref.get();
+    const made = cur.exists && !!cur.data().listingId;
+    const waits = started && !made && code in WAIT;
+    const state = waits ? "ready" : "error";
+    await settle(deps, ref, {state, lastError: code, retryAtMs: deps.now() + (waits ? WAIT[code] : 15 * 60000),
+      ...(waits ? {} : {publishAttempts: (Number(item.publishAttempts) || 0) + 1}), ...extra});
+    return {state: (extra && extra.state) || state, error: code};
+  };
   if (!config.writesAllowed(ctx, deps.flags).ok || ctx.connection.uid !== item.uid) return fail("not_available");
 
-  const v = schema.validateListingInput(toListingInput(item, item.draft || {}));
-  if (!v.ok) return fail("validation_failed");
+  const pol = await policy.sellerPolicy(deps.db, item.uid);
+  if (!pol.ready) return fail("setup_needed");
+  const draft = withDefaults(item.draft, ctx.connection);
+  const v = schema.validateListingInput(toListingInput(item, draft));
+  if (!v.ok) return fail("validation_failed", started && !item.listingId ? {state: "needs_info", validation: reviewState(item, draft).validation} : undefined);
   let seller;
   try { seller = await lc.assertSellerCanList({db: deps.db, auth: deps.auth, uid: item.uid}); } catch (_e) { return fail("seller_cannot_list"); }
   const scan = await deps.scanText(scanFieldsOf(v.value), item.uid);
@@ -170,7 +208,9 @@ async function publishOne(deps, itemId) {
   const err = (code) => () => Object.assign(new Error(code), {code});
   try {
     const {listingId} = await cwp.createListingWithPhotos(deps, {
-      uid: item.uid, user: seller.user, value: v.value, urls, seller, source: SOURCE, resumeListingId: item.listingId || null,
+      // The bulk-upload limits (25 or 200 a day) are for uploads; a sync run has its own.
+      uid: item.uid, user: {...seller.user, bulkDailyCap: dailyCapFor(pol.cap)}, value: v.value, urls, seller: {...seller, cap: dailyCapFor(pol.cap)},
+      source: SOURCE, preapproved: pol.featured, resumeListingId: item.listingId || null,
       logLabel: "shopifyPublish",
       // The listing, its Shopify link and the item's listingId land together or not at all.
       withTx: async (tx, newId) => {
@@ -184,7 +224,9 @@ async function publishOne(deps, itemId) {
       },
       errors: {dailyLimit: err("daily_limit_reached"), photoLimit: err("photo_limit_reached"), photoShort: err("photo_fetch_failed")},
     });
-    await ref.update({state: "live", lease: null, lastError: null, publishedAtMs: deps.now(), updatedAt: deps.serverNow()});
+    await settle(deps, ref, {state: "live", lastError: null, retryAtMs: null, publishAttempts: 0, endedReason: null, publishedAtMs: deps.now(),
+      listedPrice: v.value.price, sourcePrice: null, priceDiffers: false});
+    await policy.record(deps, {uid: item.uid, source: SOURCE, kind: "added", title: v.value.title, itemId, listingId});
     return {state: "live", listingId};
   } catch (e) {
     return fail(String((e && e.code) || "publish_failed").slice(0, 60));
@@ -232,4 +274,4 @@ async function listItems(deps, {uid, shop}) {
     importStatus: last ? {status: last.status, items: last.items || 0, startedAtMs: last.startedAtMs || null} : null};
 }
 
-module.exports = {listItems, reviewView, DRAFT_FIELDS, MAX_PUBLISH_PER_CALL, SOURCE, cleanDraft, saveReview, setItem, queuePublish, publishOne, ownItem};
+module.exports = {settle, dailyCapFor, listItems, reviewView, DRAFT_FIELDS, MAX_PUBLISH_PER_CALL, SOURCE, cleanDraft, saveReview, setItem, queuePublish, publishOne, ownItem};

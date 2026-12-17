@@ -20,6 +20,7 @@ const {checkConsent, CONSENT} = require("./consent");
 const {sealedTokenFields} = require("./tokenRefresh");
 const {postTokenRequest, adminGraphql, SHOP_INFO_QUERY, parseShopInfo} = require("./adminClient");
 const {isSuspended} = require("../sellerApiKeys");
+const policy = require("../storeSync/policy");
 
 const {ShopifyError} = oauth;
 const TEXT = {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"};
@@ -144,6 +145,8 @@ async function authCallback(deps, q) {
     // before is remembered, so only that account (or the registered one) can claim.
     tx.set(connRef, {...docs.buildPendingConnection({shopDomain: shop, shopInfo: info, scopes: tokens.scopes, now: deps.serverNow()}),
       previousUid: p.uid || p.previousUid || null, claimHash: claim.hash,
+      // Reconnected before the old listings were all down: they still come down.
+      listingsPendingOffSale: p.listingsPendingOffSale === true,
       categoryMap: p.categoryMap && typeof p.categoryMap === "object" ? p.categoryMap : {}});
     tx.set(deps.db.doc(`shopifySecrets/${shop}`), docs.buildSecretsDoc(sealed, deps.serverNow()));
     tx.set(deps.db.doc(`shopifyClaims/${claim.hash}`), docs.buildClaimDoc({shopDomain: shop, nowMs: deps.now(), at: deps.at}));
@@ -160,6 +163,9 @@ async function requireAllowed(deps, uid) {
   if (!config.uidAllowed(uid, cfg, deps.flags)) throw notAvailableError();
   return cfg;
 }
+
+/** The name Admin shows for the seller. Pure. */
+const nameOf = (user, conn) => (user && (user.displayName || user.username)) || (conn && conn.shopName) || "";
 
 /** Bind a pending connection to the signed-in seller after they agree (design 6.2 step 5). */
 async function claimConnection(deps, {uid, authTime, data}) {
@@ -207,6 +213,7 @@ async function claimConnection(deps, {uid, authTime, data}) {
     tx.update(claimRef, {used: true, usedAtMs: deps.now()});
     tx.set(deps.db.collection("apiConsents").doc(), {event: "granted", uid, partnerId: "shopify", partnerName: "Shopify",
       connectionId: shop, ...agreed, at: deps.serverNow()});
+    policy.adminLog(tx, deps.db, deps.serverNow(), {uid, name: nameOf(user, conn), action: "store_connected", metadata: {store: "Shopify", shop}});
     return {shopDomain: shop, shopName: conn.shopName || "", status, blockedReason: conn.blockedReason || null};
   });
 }
@@ -215,10 +222,9 @@ async function claimConnection(deps, {uid, authTime, data}) {
  * The seller disconnects. While the test-store switch is in force, only a
  * listed shop and a listed account (owner rule: every endpoint refuses the
  * rest). To cut off a shop that is no longer listed, use the registry script.
- * Deletes the tokens and records the revoke. `data.listings` is the seller's
- * choice for listings made from Shopify: "end" takes them off sale (the
- * reconcile job does it, never while a buyer is checking out; no payment code),
- * "keep" leaves them on TeeBox, no longer following Shopify. Not done:
+ * Deletes the tokens and records the revoke. The listings made from Shopify
+ * always come off sale (2026-12-17; "keep" is no longer offered): never while a
+ * buyer is checking out, and what sold or is paid is untouched. Not done:
  * removing webhook subscriptions at Shopify (the tokens are gone, so Shopify's
  * deliveries are refused as not connected) and uninstalling the app there.
  */
@@ -228,21 +234,24 @@ async function disconnect(deps, {uid, data}) {
   const cfg = await requireAllowed(deps, uid);
   const shop = oauth.normalizeShop((data || {}).shopDomain);
   if (!shop) throw new ShopifyError("not_found", "No such connection.", 404);
-  const listings = (data || {}).listings === "end" ? "end" : "keep";
+  const listings = "end";
   if (!config.shopAllowed(shop, cfg, deps.flags)) throw notAvailableError();
   const connRef = deps.db.doc(`shopifyConnections/${shop}`);
+  const up = await deps.db.collection("shopifyItems").where("shopDomain", "==", shop).where("state", "in", ["live", "held"]).get();
+  const live = up.docs.filter((d) => d.data().uid === uid).length;
   return deps.db.runTransaction(async (tx) => {
-    const snap = await tx.get(connRef);
+    const [snap, userSnap] = await tx.getAll(connRef, deps.db.doc(`users/${uid}`));
     const c = snap.exists ? snap.data() : null;
     if (!c || c.uid !== uid) throw new ShopifyError("not_found", "No such connection.", 404);
     if (c.status === "disconnected") return {shopDomain: shop, status: "disconnected", already: true};
     tx.delete(deps.db.doc(`shopifySecrets/${shop}`));
     tx.update(connRef, {status: "disconnected", disconnectedAt: deps.serverNow(), updatedAt: deps.serverNow(),
-      listingsOnDisconnect: listings, listingsPendingOffSale: listings === "end"});
+      listingsOnDisconnect: listings, listingsPendingOffSale: true, started: false});
     tx.set(deps.db.collection("apiConsents").doc(), {event: "revoked", uid, partnerId: "shopify", partnerName: "Shopify",
       connectionId: shop, method: "connected_tools_screen", at: deps.serverNow()});
-    return {shopDomain: shop, shopName: c.shopName || "", status: "disconnected", listings,
-      live: Number((c.counts && c.counts.live) || 0) + Number((c.counts && c.counts.held) || 0)};
+    policy.adminLog(tx, deps.db, deps.serverNow(), {uid, name: nameOf(userSnap.exists ? userSnap.data() : {}, c), action: "store_disconnected",
+      metadata: {store: "Shopify", shop, live}});
+    return {shopDomain: shop, shopName: c.shopName || "", status: "disconnected", listings, live};
   });
 }
 
@@ -273,7 +282,12 @@ async function onUninstall(deps, shop) {
       // Taking synced listings off sale is phase 3 (it writes listings); the
       // flag tells that code there is work waiting.
       tx.update(connRef, {status: "uninstalled", uninstalledAt: deps.serverNow(), claimHash: null,
-        listingsPendingOffSale: true, updatedAt: deps.serverNow()});
+        listingsPendingOffSale: true, started: false, updatedAt: deps.serverNow()});
+      const c = snap.data();
+      if (c.uid && c.status !== "uninstalled" && c.status !== "disconnected") {
+        policy.adminLog(tx, deps.db, deps.serverNow(), {uid: c.uid, name: nameOf(null, c), action: "store_disconnected",
+          reason: "The app was removed in Shopify", metadata: {store: "Shopify", shop}});
+      }
     }
   });
 }

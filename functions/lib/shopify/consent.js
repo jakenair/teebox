@@ -11,11 +11,11 @@
 const crypto = require("node:crypto");
 
 const CONSENT = {
-  version: "2026-12-03-shopify-1",
+  version: "2026-12-17-shopify-2",
   allows: [
     "Read your Shopify products, prices, photos and stock levels",
-    "Create TeeBox listings from the items you choose, once you have filled in what TeeBox needs",
-    "Keep price and quantity on TeeBox matched to Shopify, and take an item off TeeBox when it sells or is removed on Shopify",
+    "Create TeeBox listings from the items you choose, and from items you add to Shopify later, once TeeBox has the details it needs",
+    "Keep quantity on TeeBox matched to Shopify, and take an item off TeeBox when it sells or is removed on Shopify",
     "Lower your Shopify stock when an item sells on TeeBox",
   ],
   never: [
@@ -25,7 +25,9 @@ const CONSENT = {
     "Agree to TeeBox's terms for you",
   ],
   notes: [
-    "Listings appear on TeeBox at your Shopify price. TeeBox's fee and buyer-paid shipping work the same as for your other listings.",
+    "Listings start at your Shopify price. If you change a price in Shopify later, your TeeBox price stays as it is unless you turn on \"Keep prices in sync\".",
+    "If you disconnect, the listings made from Shopify come off TeeBox. Orders already paid are not affected.",
+    "TeeBox's fee and buyer-paid shipping work the same as for your other listings.",
   ],
 };
 CONSENT.hash = crypto.createHash("sha256")

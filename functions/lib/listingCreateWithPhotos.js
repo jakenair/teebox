@@ -56,9 +56,9 @@ async function prefetchPhotos(deps, urls, photoPhaseMs = PHOTO_PHASE_MS) {
  * Count photo downloads before making them. They are never given back.
  * @param {function} limitError (cap, resetAtMs) => Error to throw when over
  */
-async function reservePhotos(deps, {uid, user}, n, limitError) {
+async function reservePhotos(deps, {uid, user, photoCap}, n, limitError) {
   if (!n) return;
-  const cap = lc.photoCapFor(user);
+  const cap = photoCap || lc.photoCapFor(user); // photoCap: store sync, which has its own limits (lib/storeSync/policy)
   const q = await lc.reserveBulkQuota({db: deps.db, Timestamp: deps.Timestamp, uid, want: n, cap,
     nowMs: deps.nowMs ? deps.nowMs() : Date.now(), counter: "apiPhotoDownloads", whole: true});
   if (q.granted < n) throw limitError(cap, q.resetAt);
@@ -82,6 +82,7 @@ async function storePhotos(deps, uid, listingId, photos, photoErrors, logLabel =
  * @param {object} deps {db, FieldValue, Timestamp, nowMs(), fetchPhoto, storePhoto, isPhotoUrl, logError}
  * @param {object} o {uid, user, value (validateListingInput().value), urls, seller ({cap, paymentReady, testAccount}),
  *   source ("api"), resumeListingId (a listing an earlier attempt made, or null), withTx(tx, id),
+ *   photoCap (store sync's own daily photo limit), preapproved (Featured Shop: no $300+ queue), serverFields (store sync only),
  *   errors: {dailyLimit(cap, resetAtMs), photoLimit(cap, resetAtMs), photoShort(got, errors)},
  *   mapError(e) (what to throw for a failure before the listing exists), logLabel}
  * @return {Promise<{listingId: string, photoErrors: object[]}>}
@@ -100,12 +101,13 @@ async function createListingWithPhotos(deps, o) {
   }
   let pre;
   try {
-    await reservePhotos(deps, {uid: o.uid, user: o.user}, o.urls.length, o.errors.photoLimit);
+    await reservePhotos(deps, {uid: o.uid, user: o.user, photoCap: o.photoCap}, o.urls.length, o.errors.photoLimit);
     pre = await prefetchPhotos(deps, o.urls, o.photoPhaseMs);
     if (pre.photos.length < MIN_PHOTOS) throw o.errors.photoShort(pre.photos.length, pre.errors);
     if (!resumed) {
       listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid: o.uid, value: o.value, source: o.source,
-        paymentReady: o.seller.paymentReady, testAccount: o.seller.testAccount, nowMs: now(), withTx: o.withTx});
+        paymentReady: o.seller.paymentReady, testAccount: o.seller.testAccount, nowMs: now(), withTx: o.withTx,
+        preapproved: o.preapproved, serverFields: o.serverFields});
     }
   } catch (e) {
     if (!resumed) await lc.releaseBulkQuota({db, uid: o.uid, n: 1});

@@ -30,7 +30,8 @@ function ebaySeller(uid) {
 
 /** @return {{itemId: string, url: string} | null} */
 function ebaySource(listing) {
-  if (!listing || !byUid.has(listing.sellerId)) return null;
+  // 2026-12-17: listings from a store the seller connected (lib/ebaySync) count too.
+  if (!listing || !(byUid.has(listing.sellerId) || listing.source === "ebay")) return null;
   const id = String(listing.ebaySourceItemId || "").trim();
   if (!/^\d{9,15}$/.test(id)) return null;
   return {itemId: id, url: `https://www.ebay.com/itm/${id}`};

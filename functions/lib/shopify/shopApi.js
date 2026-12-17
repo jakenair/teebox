@@ -209,7 +209,7 @@ function parseAdjust(d) {
 
 // ---------------------------------------------------------------- webhook subscriptions (phase 3)
 
-const SYNC_TOPICS = ["INVENTORY_LEVELS_UPDATE", "PRODUCTS_UPDATE", "PRODUCTS_DELETE", "SHOP_UPDATE"];
+const SYNC_TOPICS = ["INVENTORY_LEVELS_UPDATE", "PRODUCTS_CREATE", "PRODUCTS_UPDATE", "PRODUCTS_DELETE", "SHOP_UPDATE"];
 
 // NEEDS A DEV-STORE TEST: the input field for the address (`uri` per the
 // design's reading of 2026-10; older versions used `callbackUrl`).

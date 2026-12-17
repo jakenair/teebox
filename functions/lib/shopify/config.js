@@ -78,6 +78,20 @@ function readSyncConfig(data) {
   return {paused: d.paused !== false, testUids, testShops};
 }
 
+/**
+ * Where "Connect Shopify" sends the seller: the app's page at Shopify (an
+ * install must start there). From config/shopifySync.installUrl; anything that
+ * isn't an https page of Shopify's own is ignored.
+ * @return {string|null}
+ */
+function installUrl(data) {
+  try {
+    const u = new URL(String((data && data.installUrl) || ""));
+    const ok = u.protocol === "https:" && !u.username && !u.password && !u.port && ["apps.shopify.com", "admin.shopify.com"].includes(u.hostname);
+    return ok ? u.href : null;
+  } catch (_e) { return null; }
+}
+
 /** May this shop use Shopify sync at all? (Its registry row is checked separately.) */
 function shopAllowed(shop, cfg, override) {
   if (!syncEnabled(override)) return false;
@@ -117,5 +131,5 @@ module.exports = {
   SHOPIFY_SYNC_ENABLED, SHOPIFY_SYNC_OPEN, SHOPIFY_SYNC_WEBHOOKS, syncWebhooksOn, API_VERSION, SCOPES,
   FUNCTIONS_ORIGIN, AUTH_FUNCTION_URL, START_PATH, CALLBACK_PATH, APP_URL, REDIRECT_URI, WEBHOOK_URL,
   CONNECTED_TOOLS_URL, STATE_TTL_MS, CLAIM_TTL_MS, REQUEST_SKEW_MS, EVENT_TTL_DAYS, SYNC_LOG_TTL_DAYS, REAUTH_SECONDS,
-  syncEnabled, syncOpen, readSyncConfig, uidAllowed, shopAllowed, writesAllowed,
+  installUrl, syncEnabled, syncOpen, readSyncConfig, uidAllowed, shopAllowed, writesAllowed,
 };

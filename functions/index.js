@@ -863,7 +863,7 @@ exports.createPaymentIntent = onRequest(
               {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why});
           try {
             await Promise.race([
-              opsAlert("warn", `${require("./lib/ebaySource").ebaySeller(reservation.sellerId).name}: eBay check failed at checkout (sale allowed)`,
+              opsAlert("warn", `${(require("./lib/ebaySource").ebaySeller(reservation.sellerId) || {name: "Connected eBay store"}).name}: eBay check failed at checkout (sale allowed)`,
                   {listingId, ebayItemId: reservation.ebay.itemId, why: ev.why}),
               new Promise((r) => setTimeout(r, 800)),
             ]);
@@ -2619,6 +2619,9 @@ exports.deleteUserAccount = onCall({
     await opsAlert("warn", "deleteUserAccount: Shopify disconnect failed",
         {uid, error: String(e && e.message || e).slice(0, 200)});
   }
+
+  // ── 0b. Connected eBay store (2026-12-17): stop syncing, drop the sealed token. Never blocks.
+  if (await require("./ebayStoreSync")._ebayAccountDeleted(uid)) logger.info("deleteUserAccount: eBay store disconnected");
 
   // ── 1. Mark all the seller's listings as removed. Page through with
   // a cursor so we don't silently truncate at 400 like the old code did
@@ -8816,6 +8819,8 @@ Object.assign(exports, require("./setListingRemoved"));
 // Connected tools callables list and revoke connections; they refuse to make
 // new ones until then.
 Object.assign(exports, require("./sellerApi"));
+// Connect eBay (2026-12-17): self-serve store sync, gated to test accounts until eBay answers the license question.
+{ const e = require("./ebayStoreSync"); for (const k of ["ebayConnect", "ebayStore", "ebayStoreRun", "ebayStoreScanNow", "ebayStorePublish"]) exports[k] = e[k]; }
 // 2026-12-03: partner applications on /developers and live-key approval on /admin/api/.
 Object.assign(exports, require("./apiPartnerAdmin"));
 

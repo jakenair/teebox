@@ -54,4 +54,4 @@ async function checkItem(itemId, {appId, certId, fetchImpl = fetch, timeoutMs = 
   }
 }
 
-module.exports = {checkItem, verdict, _reset: () => { cached = {key: "", token: "", expMs: 0}; }};
+module.exports = {checkItem, verdict, token, _reset: () => { cached = {key: "", token: "", expMs: 0}; }};

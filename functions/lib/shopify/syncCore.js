@@ -10,6 +10,9 @@
 //   4. A listing in a buyer's checkout is never edited or ended; the change
 //      waits (pendingEnd / pendingPrice, state "held") and reconcile retries.
 //   5. A listing the seller ended in TeeBox stays ended.
+//   6. The price was copied at import. A later change in Shopify reaches the
+//      listing only if the seller turned on "keep prices in sync"; otherwise it
+//      is noted on the item (sourcePrice, priceDiffers) for Admin.
 // Edits and ends use lib/listingEdit.js, the seller API's own rules.
 //
 // NO payments, payouts, refunds, transfers, orders or the payment processor.
@@ -22,10 +25,13 @@ const edit = require("../listingEdit");
 const {inCheckout, heldUnits} = require("../checkoutHold");
 const {MAX_QTY} = require("./mapping");
 const vault = require("../listingVault");
+const policy = require("../storeSync/policy");
+const reasons = require("./reasons");
 
 const ITEM_LEASE_MS = 60000;
 const RECONCILE_BATCH = 50; // items per page
 const RECONCILE_MAX_PER_RUN = 250; // items per shop per run (about 1 Admin API read each); the cursor resumes the rest
+const OFF_SALE_AT_ONCE = 10;
 const REMOVED_VIA = "shopify";
 // The two "parked" removedReason values the seller's order tools write
 // (kept in step by test/unit/shopifyDoubleSale.test.js).
@@ -35,10 +41,10 @@ const PARKED_REASONS = ["refunded_relist_pending", "refunded_not_relisted", "sel
 /**
  * What the listing should become, given Shopify's state. Pure.
  * @param {object} l the listing @param {object} item the shopifyItems doc
- * @param {object} s shopApi.parseItemState result @param {object} o {nowMs, currency}
+ * @param {object} s shopApi.parseItemState result @param {object} o {nowMs, currency, keepPrices}
  * @return {{kind: "none"|"end"|"edit"|"ended_by_seller"|"sold_out", reason?: string, body?: object, available?: number}}
  */
-function plan(l, item, s, {currency, nowMs = 0}) {
+function plan(l, item, s, {currency, nowMs = 0, keepPrices = false}) {
   const status = (l && l.status) || "missing";
   if (!l) return {kind: "ended_by_seller", reason: "listing_missing"};
   // 2026-12-11: parked by a refund (waiting for the seller's "put it back on sale?" answer).
@@ -54,16 +60,28 @@ function plan(l, item, s, {currency, nowMs = 0}) {
   const unsynced = Math.max(0, (Number(l.quantitySold) || 0) - (Number(item.teeboxSoldSynced) || 0));
   const available = s.available - unsynced;
   if (available <= 0) return {kind: "end", reason: "shopify_sold_out", available};
-  if (s.price == null) return {kind: "end", reason: "shopify_bad_price"};
+  if (keepPrices && s.price == null) return {kind: "end", reason: "shopify_bad_price"};
   const body = {};
   const taken = Math.max(0, Number(l.quantitySold) || 0) + heldUnits(l, nowMs);
   const want = Math.min(available, MAX_QTY, 99 - taken);
   if (want <= 0) return {kind: "none"}; // already at the 99 cap
   const nowAvail = (Number(l.quantity) || 0) - taken;
   if (want !== nowAvail) body.quantity_available = want;
-  if (Number(s.price) !== Number(l.ask)) body.price = Number(s.price);
+  if (keepPrices && Number(s.price) !== Number(l.ask)) body.price = Number(s.price);
   return Object.keys(body).length ? {kind: "edit", body, available} : {kind: "none", available};
 }
+
+/** What the item says about prices after a sync. Pure. */
+function priceFields(l, s, {keepPrices, priced}) {
+  const listed = priced != null ? priced : l && l.ask != null ? Number(l.ask) : null;
+  const differs = !keepPrices && s.exists && s.price != null && listed != null && Number(s.price) !== listed;
+  return {listedPrice: listed, sourcePrice: differs ? Number(s.price) : null, priceDiffers: differs};
+}
+/** Who took it down on TeeBox. Pure. */
+const takenDownBy = (l) => (l && (l.removedBy === "admin" || /^admin_/.test(String(l.removedReason || ""))) ? "admin" : "seller");
+const titleOf = (it) => (it.draft && it.draft.title) || (it.mapped && it.mapped.title) || (it.snapshot && it.snapshot.productTitle) || "";
+const recordRemoved = (deps, it, itemId, reason) => policy.record(deps, {uid: it.uid, source: "shopify", kind: "removed", title: titleOf(it),
+  reason: reasons.endReason(reason), itemId, listingId: it.listingId});
 
 async function leaseItem(deps, ref, holder) {
   return deps.db.runTransaction(async (tx) => {
@@ -155,23 +173,30 @@ async function syncItem(deps, itemId) {
     return "retry";
   }
   const lsnap = await vault.get(deps.db, item.listingId);
-  const p = plan(lsnap.exists ? lsnap.data() : null, item, s, {currency: ctx.connection.currency, nowMs: deps.now()});
-  const base = {lastAvailable: s.exists ? s.available : null, lastSyncedAt: deps.serverNow(), lastError: null};
+  const l = lsnap.exists ? lsnap.data() : null;
+  const keepPrices = ctx.connection.keepPrices === true;
+  const p = plan(l, item, s, {currency: ctx.connection.currency, nowMs: deps.now(), keepPrices});
+  const base = {lastAvailable: s.exists ? s.available : null, lastSyncedAt: deps.serverNow(), lastError: null, endedReason: null,
+    ...priceFields(l, s, {keepPrices})};
   let outcome = p.kind;
   try {
     if (p.kind === "end") {
       const r = await endForShopify(deps, {listingId: item.listingId, uid: item.uid, reason: p.reason});
       outcome = r === "held" ? "held" : "ended";
-      await release({...base, state: r === "held" ? "held" : "ended", pendingEnd: r === "held" ? p.reason : null, pendingPrice: null});
+      await release({...base, state: r === "held" ? "held" : "ended", pendingEnd: r === "held" ? p.reason : null, pendingPrice: null,
+        ...(r === "held" ? {} : {endedReason: p.reason})});
+      if (r === "ended") await recordRemoved(deps, item, itemId, p.reason);
     } else if (p.kind === "edit") {
       const r = await editForShopify(deps, {listingId: item.listingId, uid: item.uid, body: p.body});
       outcome = r;
-      await release({...base, state: r === "held" ? "held" : "live", pendingEnd: null,
+      await release({...base, ...(r === "edited" && p.body.price != null ? priceFields(l, s, {keepPrices, priced: p.body.price}) : {}),
+        state: r === "held" ? "held" : "live", pendingEnd: null,
         pendingPrice: r === "held" && p.body.price != null ? String(p.body.price) : null});
     } else if (p.kind === "ended_by_seller") {
-      await release({...base, state: "ended", listingRemovedBySeller: true, pendingEnd: null, pendingPrice: null});
+      await release({...base, state: "ended", listingRemovedBySeller: true, endedReason: takenDownBy(l), priceDiffers: false, sourcePrice: null,
+        pendingEnd: null, pendingPrice: null});
     } else if (p.kind === "sold_out") {
-      await release({...base, state: "ended", pendingEnd: null, pendingPrice: null});
+      await release({...base, state: "ended", endedReason: "sold_on_teebox", priceDiffers: false, sourcePrice: null, pendingEnd: null, pendingPrice: null});
     } else {
       await release({...base, state: "live", pendingEnd: null, pendingPrice: null});
     }
@@ -180,7 +205,9 @@ async function syncItem(deps, itemId) {
     if (e && e.code === "validation_failed") {
       const r = await endForShopify(deps, {listingId: item.listingId, uid: item.uid, reason: "shopify_price_rejected"});
       outcome = r === "held" ? "held" : "ended";
-      await release({...base, state: r === "held" ? "held" : "ended", pendingEnd: r === "held" ? "shopify_price_rejected" : null});
+      await release({...base, state: r === "held" ? "held" : "ended", pendingEnd: r === "held" ? "shopify_price_rejected" : null,
+        ...(r === "held" ? {} : {endedReason: "shopify_price_rejected"})});
+      if (r === "ended") await recordRemoved(deps, item, itemId, "shopify_price_rejected");
     } else {
       await release({lastError: String((e && e.code) || "sync_failed").slice(0, 60)});
       outcome = "retry";
@@ -217,6 +244,8 @@ async function processEvent(deps, {shop, topic, payload}) {
     await deps.db.doc(`shopifyConnections/${shop}`).update({recheckAll: true, recheckAllAtMs: deps.now(), updatedAt: deps.serverNow()});
     return {items: 0};
   }
+  // A product TeeBox hasn't seen: read the shop again (only once the seller has started the sync).
+  if (topic === "products/create") return {items: 0, outcomes: [await require("./store").newProduct(deps, shop)]};
   const ids = await itemsForEvent(deps, {shop, topic, payload});
   const out = [];
   for (const id of ids) {
@@ -243,7 +272,7 @@ async function reconcileShop(deps, shop, {maxItems = RECONCILE_MAX_PER_RUN, dead
   const conn = await cref.get();
   if (!conn.exists) return {shop, done: 0};
   const c = conn.data();
-  if (c.listingsPendingOffSale) return takeListingsOffSale(deps, shop, c.status === "uninstalled" ? "shopify_uninstalled" : "shopify_disconnected");
+  if (c.listingsPendingOffSale) return takeListingsOffSale(deps, shop, c.status === "uninstalled" ? "shopify_uninstalled" : "shopify_disconnected", {deadlineMs});
   const startCursor = typeof c.reconcileCursor === "string" && c.reconcileCursor ? c.reconcileCursor : null;
   const passStartedAtMs = startCursor ? (Number(c.reconcilePassStartedAtMs) || 0) : deps.now();
   let cursor = startCursor;
@@ -298,22 +327,26 @@ async function checkWebhooks(deps, shop, {on = config.syncWebhooksOn()} = {}) {
  * After an uninstall or disconnect: end every synced listing (held ones wait
  * for their checkout to finish). Clears listingsPendingOffSale when nothing is left.
  */
-async function takeListingsOffSale(deps, shop, reason) {
+async function takeListingsOffSale(deps, shop, reason, {deadlineMs = null} = {}) {
   const q = await deps.db.collection("shopifyItems").where("shopDomain", "==", shop).where("state", "in", ["live", "held", "publishing"]).get();
-  let left = 0; let ended = 0;
-  for (const d of q.docs.slice(0, RECONCILE_BATCH)) {
+  let left = 0; let ended = 0; let done = 0;
+  const one = async (d) => {
     const it = d.data();
-    if (!it.listingId) { await d.ref.update({state: "ended", lease: null, updatedAt: deps.serverNow()}); continue; }
+    // Nothing was listed yet: it goes back to the review list, ready if the seller connects again.
+    if (!it.listingId) { await d.ref.update({state: "ready", lease: null, updatedAt: deps.serverNow()}); return; }
     const r = await endForShopify(deps, {listingId: it.listingId, uid: it.uid, reason});
-    if (r === "held") { left++; await d.ref.update({state: "held", pendingEnd: reason, updatedAt: deps.serverNow()}); } else {
-      ended++; await d.ref.update({state: "ended", pendingEnd: null, updatedAt: deps.serverNow()});
-    }
+    if (r === "held") { left++; await d.ref.update({state: "held", pendingEnd: reason, updatedAt: deps.serverNow()}); return; }
+    ended++; await d.ref.update({state: "ended", pendingEnd: null, endedReason: reason, priceDiffers: false, sourcePrice: null, updatedAt: deps.serverNow()});
+    if (r === "ended") await recordRemoved(deps, it, d.id, reason);
+  };
+  for (; done < q.docs.length && !(deadlineMs && deps.now() >= deadlineMs); done += OFF_SALE_AT_ONCE) {
+    await Promise.all(q.docs.slice(done, done + OFF_SALE_AT_ONCE).map(one));
   }
-  if (!left && q.docs.length <= RECONCILE_BATCH) {
+  if (!left && done >= q.docs.length) {
     await deps.db.doc(`shopifyConnections/${shop}`).update({listingsPendingOffSale: false, updatedAt: deps.serverNow()});
   }
   return {shop, ended, held: left};
 }
 
-module.exports = {plan, syncItem, endForShopify, editForShopify, itemsForEvent, processEvent, reconcileShop, takeListingsOffSale,
+module.exports = {priceFields, plan, syncItem, endForShopify, editForShopify, itemsForEvent, processEvent, reconcileShop, takeListingsOffSale,
   checkWebhooks, REMOVED_VIA, PARKED_REASONS, RECONCILE_BATCH, RECONCILE_MAX_PER_RUN};

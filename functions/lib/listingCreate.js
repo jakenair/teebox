@@ -127,10 +127,14 @@ async function releaseBulkQuota({db, uid, n}) {
  * `withTx(tx, listingId)`, if given, runs in the same transaction as the
  * listing write, before it (so its reads are allowed): all or nothing.
  */
-async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, paymentReady, nowMs, withTx, testAccount}) {
+async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, paymentReady, nowMs, withTx, testAccount, preapproved, serverFields}) {
   let doc = schema.buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paymentReady});
   const failed = schema.rulesCreateCheck(doc);
   if (failed.length) throw new ListingCreateError("invalid-argument", "Listing failed checks: " + failed.join(", "));
+  // 2026-12-17 store sync, after the rules mirror (a seller's own client can set none of this):
+  // a Featured Shop's $300+ item skips the authenticity queue; eBay items carry their item number.
+  if (preapproved === true && doc.requiresAuth) doc = {...doc, authReviewState: "approved", authReviewedBy: "featured_shop"};
+  if (serverFields) doc = {...doc, ...serverFields};
   // 2026-12-05: a test account's listing is born hidden (never active, not
   // even for the seconds before the create trigger runs). Applied after the
   // rules mirror: the server-only fields are not client-creatable.

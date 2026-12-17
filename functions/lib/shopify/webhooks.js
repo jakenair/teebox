@@ -14,7 +14,7 @@ const COMPLIANCE_TOPICS = ["customers/data_request", "customers/redact", "shop/r
 // for phase 3 (they are not subscribed before then).
 const PHASE1_TOPICS = ["app/uninstalled", ...COMPLIANCE_TOPICS];
 const LATER_TOPICS = ["inventory_levels/update", "inventory_levels/disconnect", "inventory_items/update",
-  "inventory_items/delete", "products/update", "products/delete", "shop/update", "app/scopes_update"];
+  "inventory_items/delete", "products/create", "products/update", "products/delete", "shop/update", "app/scopes_update"];
 
 /** Constant-time check of X-Shopify-Hmac-SHA256 against the raw body. */
 function verifyWebhookHmac(rawBody, headerValue, secret) {
@@ -72,6 +72,7 @@ function trimPayload(topic, body) {
       return pick("inventory_item_id", "location_id", "updated_at");
     case "inventory_items/update":
     case "inventory_items/delete":
+    case "products/create":
     case "products/update":
     case "products/delete":
       return pick("id", "admin_graphql_api_id", "updated_at");

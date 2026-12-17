@@ -25,6 +25,14 @@ const FILES = [
   "lib/sandboxDb.js",
   "apiPartnerAdmin.js",
   "lib/apiApplications.js",
+  "ebayStoreSync.js", // Connect eBay (2026-12-17)
+  "lib/ebaySync/oauth.js",
+  "lib/ebaySync/browse.js",
+  "lib/ebaySync/sync.js",
+  "lib/ebaySync/mapping.js",
+  "lib/ebaySync/titleRules.js",
+  "lib/ebaySync/textRules.js",
+  "lib/storeSync/policy.js",
 ];
 const FORBIDDEN = [
   [/require\(\s*["']stripe["']\s*\)/, "requires the Stripe SDK"],
