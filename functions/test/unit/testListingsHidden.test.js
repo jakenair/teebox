@@ -179,11 +179,24 @@ test("SEARCH / HOME / categories (window.PRODUCTS): a hidden listing is dropped 
   assert.deepEqual(out, ["L_live"]);
 });
 
-test("HOME first paint (index.html early REST query) asks Firestore for status == active only", () => {
+test("HOME first paint (index.html early REST queries) asks Firestore for status == active only", async () => {
   const html = fs.readFileSync(path.join(REPO, "index.html"), "utf8");
-  const m = html.match(/var body = JSON\.stringify\(\{structuredQuery: \{from: \[\{collectionId: 'listings'\}\],[\s\S]*?limit: 300\}\}\);/);
-  assert.ok(m, "early-paint query found");
-  assert.match(m[0], /where: \{fieldFilter: \{field: \{fieldPath: 'status'\}, op: 'EQUAL', value: \{stringValue: 'active'\}\}\}/);
+  // Run the page's own query code with fetch recorded: newest listings plus one query per pool shop.
+  const a = html.indexOf("var isActive = {fieldFilter:");
+  const b = html.indexOf("// 2026-12-03 listing fast path", a);
+  assert.ok(a > 0 && b > a, "early-paint query code found");
+  const bodies = [];
+  const box = {window: {TB_FEED_POOL_SHOPS: {ids: ["shopA", "shopB"], limit: 40}}, fields: ["title"], Promise, JSON,
+    fetch: (url, o) => { bodies.push(JSON.parse(o.body)); return Promise.resolve({ok: true, json: () => []}); }};
+  await vm.runInNewContext("(function () {" + html.slice(a, b) + "\nreturn runPool(); })()", box);
+  assert.equal(bodies.length, 3);
+  const active = {fieldFilter: {field: {fieldPath: "status"}, op: "EQUAL", value: {stringValue: "active"}}};
+  for (const {structuredQuery: q} of bodies) {
+    assert.deepEqual(q.from, [{collectionId: "listings"}]);
+    const all = q.where.compositeFilter ? (assert.equal(q.where.compositeFilter.op, "AND"), q.where.compositeFilter.filters) : [q.where];
+    assert.ok(all.some((f) => JSON.stringify(f) === JSON.stringify(active)), "every query is active-only");
+  }
+  assert.equal((html.slice(a, b).match(/documents:runQuery/g) || []).length, 1); // no second way in
   // The ?listing= fast path paints only an active, non-test listing.
   assert.match(html, /if \(str\('status'\) !== 'active'\) return null;/);
 });
