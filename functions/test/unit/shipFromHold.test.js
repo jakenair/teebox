@@ -73,6 +73,21 @@ test("daily check: a failed seller read hides nothing", async () => {
   assert.equal(at(f, "M0").status, "active");
 });
 
+test("daily check: once a day, from 4 AM Central, and again in half an hour if it failed", async () => {
+  const f = withAll(fakeFirestore({"users/s1": {}, "listings/M0": club()}));
+  const go = (iso) => H.dailyHold(f.db, FieldValue, {alert: async () => {}, nowMs: Date.parse(iso)});
+  assert.equal(await go("2026-12-18T09:43:00Z"), null); // 3:43 AM
+  assert.equal(at(f, "M0").status, "active");
+  const read = f.db.getAll; f.db.getAll = async () => { throw new Error("UNAVAILABLE"); };
+  await assert.rejects(go("2026-12-18T10:13:00Z")); // 4:13 AM, failed
+  f.db.getAll = read;
+  assert.equal((await go("2026-12-18T10:43:00Z")).held, 1);
+  assert.equal(await go("2026-12-18T11:13:00Z"), null);
+  assert.equal(await go("2026-12-19T05:30:00Z"), null); // 11:30 PM the same day
+  assert.equal((await go("2026-12-19T10:13:00Z")).held, 0);
+  assert.equal((await go("2026-07-18T09:13:00Z")).checked, 0); // 4:13 AM in summer time
+});
+
 const heldDoc = (o = {}) => club({status: "hidden", hiddenReason: H.REASON, ...o});
 const notice = (over = {}) => {
   const sent = [];
@@ -119,7 +134,7 @@ test("every path that puts a listing back live asks the check", () => {
     ["moderationApprove.js", /shipFromHold"\)\.recheck/], ["authReviewAdmin.js", /shipFromHold"\)\.recheck/],
     ["lib/autoClearFlag.js", /back === "active"\) await require\("\.\/shipFromHold"\)\.recheck/],
     ["lib/listingCreateWithPhotos.js", /if \(resumed\) await require\("\.\/shipFromHold"\)\.recheck/], // photo retry
-    ["lib/sellerApiCore.js", /shipFromHold"\)\.recheck/], ["listFirst.js", /holdIfNeeded/], ["listFirst.js", /holdLive/],
+    ["lib/sellerApiCore.js", /shipFromHold"\)\.recheck/], ["listFirst.js", /holdIfNeeded/], ["index.js", /releaseExpiredReservations = onSchedule\([\s\S]{0,1800}dailyHold\(/],
     ["lib/listFirstCore.js", /needsShipFrom\(d\.data\(\)\)/], // payouts just enabled
   ]) assert.match(src(file), re, file);
 });
