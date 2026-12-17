@@ -2605,20 +2605,6 @@ window.tbEvent = function (name, surface) {
   /* Left-aligned, unlike .user-menu which hangs off the right edge — Shop is
      the leftmost ribbon item, so a right-anchored menu would run off-screen. */
   .shop-menu { right: auto; left: 0; min-width: 168px; }
-  /* r411 — Play sits next to Sign In at the right of the ribbon, so its menu
-     hangs off the RIGHT edge (a left-anchored one ran off-screen at 1000px). */
-  .play-menu { left: auto; right: 0; }
-  /* 2.6.8 Discover items in the Play menu: icon + name + one-liner. */
-  .play-menu { min-width: 268px; }
-  .play-menu .play-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; }
-  .play-item-ico { display: inline-flex; width: 18px; height: 18px; flex-shrink: 0; margin-top: 1px; color: var(--green-700); }
-  .play-item-ico .ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .play-item-pin .ico { fill: currentColor; stroke: none; }
-  .play-item-text { display: block; min-width: 0; font-weight: 600; color: var(--gray-900); }
-  .play-item-sub { display: block; margin-top: 1px; font-size: 12px; font-weight: 500; color: var(--gray-500); white-space: nowrap; }
-  .play-item-sub .app-teaser-flame { color: var(--gold-600); display: inline-block; vertical-align: -0.12em; }
-  .play-item-sub .app-teaser-flame .ico { width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 1.8; }
-
   .user-menu-wrap { position: relative; }
   .user-menu { position: absolute; top: calc(100% + 8px); right: 0; min-width: 200px; background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius-md); box-shadow: var(--shadow-card); padding: 6px; display: none; z-index: 120; }
   .user-menu.open { display: block; }
@@ -8323,26 +8309,6 @@ window.tbEvent = function (name, surface) {
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="balls">Balls</a>
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="headcovers">Headcovers</a>
         <a href="#" role="menuitem" class="user-menu-item" data-action="shop-pick" data-cat="shafts">Shafts</a>
-      </div>
-    </div>
-    <!-- r411 — Play menu (founder, 2026-11-12): the three web games one click
-         from the desktop header, not only the hero tiles and the footer.
-         Real hrefs so middle-click / open-in-new-tab work; a plain click is
-         intercepted by play-pick and opens the game in place. Same dropdown
-         pattern as Shop above; renders in both auth states. -->
-    <div class="ribbon-item shop-menu-wrap play-menu-wrap" id="playMenuWrap">
-      <button id="playMenuBtn" class="ribbon-trigger" data-action="toggle-play-menu" type="button"
-              title="Play TeeBox games" aria-label="Play TeeBox games"
-              aria-haspopup="menu" aria-expanded="false" aria-controls="playMenu">
-        <span class="ribbon-icon" data-ico="golfball" aria-hidden="true"></span>
-        <span class="ribbon-label">Play</span>
-      </button>
-      <div class="user-menu shop-menu play-menu" id="playMenu" role="menu" aria-label="Play TeeBox games">
-        <!-- 2.6.8 Discover: same three games as the menu's Discover rows, each
-             with its icon and one-liner; Bingo's line carries the streak. -->
-        <a href="/?play=bingo" role="menuitem" class="user-menu-item play-item" data-action="play-pick" data-play="open-bingo"><span class="play-item-ico" data-ico="flame" aria-hidden="true"></span><span class="play-item-text">Logo Bingo<span class="play-item-sub" id="playBingoSub">Guess today&rsquo;s nine courses</span></span></a>
-        <a href="/?play=sunday-nine" role="menuitem" class="user-menu-item play-item" data-action="play-pick" data-play="open-sunday-nine"><span class="play-item-ico" data-ico="golfball" aria-hidden="true"></span><span class="play-item-text">Sunday Nine<span class="play-item-sub">Today&rsquo;s nine-square golf grid</span></span></a>
-        <a href="/?view=passport" role="menuitem" class="user-menu-item play-item" data-action="play-pick" data-play="open-passport-feed"><span class="play-item-ico play-item-pin" data-ico="pin" aria-hidden="true"></span><span class="play-item-text">Passport<span class="play-item-sub">Stamp the courses you&rsquo;ve played</span></span></a>
       </div>
     </div>
     <!-- SIGNED-IN cluster -->

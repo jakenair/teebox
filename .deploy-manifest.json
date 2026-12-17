@@ -93,7 +93,7 @@
     "region": "us-central1"
   },
   "capiRelay": {
-    "sha": "8cf029e1b1bd1621752e5e46b45da3bfc3a98744",
+    "sha": "4028a6039c4a537388de72349991947e6756c0fd",
     "at": "2026-12-17",
     "region": "us-central1"
   },
@@ -142,7 +142,7 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "8cf029e1b1bd1621752e5e46b45da3bfc3a98744",
+    "sha": "4028a6039c4a537388de72349991947e6756c0fd",
     "at": "2026-12-17",
     "region": "us-central1"
   },
@@ -955,6 +955,11 @@
   "stampListingPriceEstimate": {
     "sha": "f4dd633c7f0d7a3fb8a6e74ba4893efa9809f102",
     "at": "2026-11-17",
+    "region": "us-central1"
+  },
+  "statsDashboard": {
+    "sha": "4028a6039c4a537388de72349991947e6756c0fd",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "stillAvailableRecheck": {
