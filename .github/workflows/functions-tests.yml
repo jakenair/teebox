@@ -55,6 +55,6 @@ jobs:
       # demo-* makes the emulator run with no credentials.
       - name: Firestore rules tests (emulator)
         run: >
-          npx --yes firebase-tools emulators:exec
+          npx --yes firebase-tools@14 emulators:exec
           --only firestore --project=demo-teebox
           "node --test functions/test/rules/*.test.js"
