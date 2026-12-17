@@ -5461,6 +5461,23 @@ function captureSellDraft() {
   });
   d.__at = Date.now(); // r258: drafts expire after 7 days (see maybeOfferSellDraft)
   writeSellDraft(d);
+  // Once per sell-modal session, when a title exists, tell the server what
+  // the draft is called so the finish-your-listing email can name it.
+  // Debounced: this runs on every keystroke.
+  try {
+    if (!window.__editingListingId && window.CURRENT_USER && !window.__tbStartTitleSent
+        && String(d.sellTitle || '').trim().length >= 3) {
+      clearTimeout(window.__tbStartTitleTimer);
+      window.__tbStartTitleTimer = setTimeout(() => {
+        const el = document.getElementById('sellTitle');
+        const t = String((el && el.value) || '').trim();
+        if (window.__tbStartTitleSent || t.length < 3) return;
+        window.__tbStartTitleSent = true;
+        const c = document.getElementById('sellCat');
+        window.__tbRecordListingStart({ title: t.slice(0, 120), category: (c && c.value) || null });
+      }, 4000);
+    }
+  } catch (_e) {}
   // Analytics: priority event #2 — `listing_created` with state:'draft'.
   // The autosave path is invoked on EVERY keystroke; we only want to
   // emit once per draft session so a per-load guard collapses the
@@ -5530,6 +5547,18 @@ async function applyAiPriceFlagVisibility() {
   } catch (_e) { /* button stays hidden — failing closed is intentional */ }
 }
 
+// Best-effort recordListingStart call (see openSellModal / captureSellDraft).
+window.__tbRecordListingStart = function (payload) {
+  (async () => {
+    try {
+      if (!window.CURRENT_USER) return;
+      const { getFunctions, httpsCallable } =
+        await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
+      await httpsCallable(getFunctions(), 'recordListingStart')(payload || {});
+    } catch (_e) { /* best-effort */ }
+  })();
+};
+
 function openSellModal() {
   // r278 item 5: ListingStarted — top of the seller funnel, paired with
   // ListingCreated at publish. Custom events (trackCustom), since neither is
@@ -5541,6 +5570,11 @@ function openSellModal() {
       // no PII, no params.
       window.fbTrack && window.fbTrack('ListingStarted', {}, { custom: true,
         eventID: 'ls_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8) });
+      // Server-side "started a listing" signal for the finish-your-listing
+      // email (recordListingStart, functions/retargetingEmails.js). Signed-in
+      // only; writes just the caller's own listingStarts/{uid}. Fire-and-forget.
+      window.__tbStartTitleSent = false;
+      if (window.CURRENT_USER) window.__tbRecordListingStart({});
     }
   } catch (_e) {}
   // r260 HOTFIX: #uploadCount was removed in r259 (the count moved into

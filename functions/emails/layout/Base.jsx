@@ -212,6 +212,7 @@ function prettyCategory(c) {
       winBack: "we-miss-you",
       weeklyDigest: "weekly digest",
       productUpdates: "product update",
+      retargeting: "selling-tips-and-picks",
     }[c] || "marketing"
   );
 }

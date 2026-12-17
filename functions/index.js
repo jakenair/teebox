@@ -8063,6 +8063,11 @@ Object.assign(exports, require("./emailSmokeTest"));
 // marketing consent. See ./abandonedCartTrigger.js for the heuristic.
 Object.assign(exports, require("./abandonedCartTrigger"));
 
+// Retargeting marketing flows (list your gear / finish your listing / still
+// looking?) + the recordListingStart callable. Kill-switched OFF unless
+// RETARGETING_EMAILS_ENABLED === "true". See ./retargetingEmails.js.
+Object.assign(exports, require("./retargetingEmails"));
+
 // Missing email producers per EMAIL_TRIGGER_AUDIT.md sections #23, #24,
 // #26, #27. Wires a Stripe Connect webhook (payout.paid → payouts/{id}),
 // the saved-search match scheduler V2 (correct schema), and the price-

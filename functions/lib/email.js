@@ -69,6 +69,9 @@ const CATEGORIES = Object.freeze({
   WIN_BACK: "winBack",
   WEEKLY_DIGEST: "weeklyDigest",
   PRODUCT_UPDATES: "productUpdates",
+  // "List your gear" / "finish your listing" / "still looking?" nudges.
+  // functions/retargetingEmails.js (kill-switched OFF by default).
+  RETARGETING: "retargeting",
 });
 
 const TRANSACTIONAL_CATEGORIES = new Set([CATEGORIES.TRANSACTIONAL]);
@@ -88,6 +91,7 @@ const MARKETING_CATEGORIES = new Set([
   CATEGORIES.WIN_BACK,
   CATEGORIES.WEEKLY_DIGEST,
   CATEGORIES.PRODUCT_UPDATES,
+  CATEGORIES.RETARGETING,
 ]);
 
 function isTransactional(category) {
@@ -205,42 +209,61 @@ async function preflightAllowed({uid, to, category}) {
   if (isTransactional(category)) return {allowed: true};
   if (!uid) return {allowed: true}; // no uid, no prefs to check
   const db = admin.firestore();
+  let suppressed = false;
   try {
     const supSnap = await db.collection("emailSuppressions").doc(uid).get();
-    if (supSnap.exists) return {allowed: false, reason: "suppressed"};
+    suppressed = supSnap.exists;
   } catch (_e) {
     /* ignore — fail open on read error */
   }
+  if (suppressed) return {allowed: false, reason: "suppressed"};
+  let data;
   try {
     const userSnap = await db.collection("users").doc(uid).get();
-    const data = userSnap.exists ? userSnap.data() : {};
-    if (data.emailSuppressed === true) {
-      return {allowed: false, reason: "user-suppressed"};
-    }
-    // GDPR marketing-consent gate. Applies to all marketing categories.
-    // Reason is dash-delimited to match the existing `skipped-${reason}`
-    // status convention in recordSend (yields skipped-no-marketing-consent).
-    if (isMarketing(category)) {
-      const consent = data.marketingConsent;
-      if (!consent || consent.granted !== true) {
-        return {allowed: false, reason: "no-marketing-consent"};
-      }
-      // Marketing PAUSE. setMarketingPause (emailPauseToggle.js) writes
-      // users/{uid}.marketingPausedUntil; this gate was missing, so pausing was
-      // a no-op. Suppress marketing email while the pause window is active.
-      const paused = data.marketingPausedUntil;
-      const pausedMs = paused && typeof paused.toMillis === "function" ?
-        paused.toMillis() : (typeof paused === "number" ? paused : 0);
-      if (pausedMs && pausedMs > Date.now()) {
-        return {allowed: false, reason: "marketing-paused"};
-      }
-    }
-    const prefs = data.emailPrefs || {};
-    if (prefs[category] === false) {
-      return {allowed: false, reason: "opted-out"};
-    }
+    data = userSnap.exists ? userSnap.data() : {};
   } catch (_e) {
-    /* fail open */
+    return {allowed: true}; // fail open
+  }
+  return evaluatePreflight({category, user: data, suppressed});
+}
+
+/**
+ * The pure half of preflightAllowed: same checks, same order, same reasons,
+ * over an already-loaded users/{uid} doc. Exported so batch audiences
+ * (lib/retargetingCore.js) pre-filter with EXACTLY the gate sendEmail runs.
+ *
+ * @param {{category:string, user:object, suppressed?:boolean, nowMs?:number}} a
+ * @return {{allowed:boolean, reason?:string}}
+ */
+function evaluatePreflight({category, user, suppressed, nowMs}) {
+  if (isTransactional(category)) return {allowed: true};
+  if (suppressed) return {allowed: false, reason: "suppressed"};
+  const data = user || {};
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (data.emailSuppressed === true) {
+    return {allowed: false, reason: "user-suppressed"};
+  }
+  // GDPR marketing-consent gate. Applies to all marketing categories.
+  // Reason is dash-delimited to match the existing `skipped-${reason}`
+  // status convention in recordSend (yields skipped-no-marketing-consent).
+  if (isMarketing(category)) {
+    const consent = data.marketingConsent;
+    if (!consent || consent.granted !== true) {
+      return {allowed: false, reason: "no-marketing-consent"};
+    }
+    // Marketing PAUSE. setMarketingPause (emailPauseToggle.js) writes
+    // users/{uid}.marketingPausedUntil; suppress marketing email while the
+    // pause window is active.
+    const paused = data.marketingPausedUntil;
+    const pausedMs = paused && typeof paused.toMillis === "function" ?
+      paused.toMillis() : (typeof paused === "number" ? paused : 0);
+    if (pausedMs && pausedMs > now) {
+      return {allowed: false, reason: "marketing-paused"};
+    }
+  }
+  const prefs = data.emailPrefs || {};
+  if (prefs[category] === false) {
+    return {allowed: false, reason: "opted-out"};
   }
   return {allowed: true};
 }
@@ -443,6 +466,8 @@ async function sendEmail(opts) {
 
 module.exports = {
   sendEmail,
+  preflightAllowed,
+  evaluatePreflight,
   makeUnsubscribeUrl,
   verifyUnsubscribeToken,
   isTransactional,

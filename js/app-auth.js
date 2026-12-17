@@ -2207,6 +2207,9 @@
     { key: 'abandonedCart', label: 'Cart reminders',
       hint: 'A nudge when you have items in your cart you haven\'t bought',
       kind: 'toggle', marketing: true },
+    { key: 'retargeting', label: 'Selling tips and picks for you',
+      hint: 'A reminder to list or finish a listing, and gear like what you viewed (at most one marketing email every 3 days)',
+      kind: 'toggle', marketing: true },
     { key: 'productUpdates', label: 'Product updates from TeeBox',
       hint: 'Occasional announcements about new features',
       kind: 'toggle', marketing: true },
@@ -2221,6 +2224,7 @@
     winBack: true,
     weeklyDigest: true,
     productUpdates: true,
+    retargeting: true,
   };
 
   // Per-key debounce buckets — fires the callable 200ms after the last

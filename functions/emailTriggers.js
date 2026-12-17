@@ -935,6 +935,7 @@ const PREF_KEYS = new Set([
   "winBack",
   "weeklyDigest",
   "productUpdates",
+  "retargeting",
 ]);
 
 exports.updateEmailPreferences = onCall(

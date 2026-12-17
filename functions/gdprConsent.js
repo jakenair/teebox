@@ -49,6 +49,7 @@ const MARKETING_PREF_KEYS = [
   "winBack",
   "weeklyDigest",
   "productUpdates",
+  "retargeting",
 ];
 
 const ALLOWED_SOURCES = new Set([
