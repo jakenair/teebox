@@ -42,8 +42,8 @@
     "region": "us-central1"
   },
   "approveFlaggedListing": {
-    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
-    "at": "2026-12-16",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "backfillGlobalStats": {
@@ -201,8 +201,8 @@
     "region": "us-central1"
   },
   "decideAuthReview": {
-    "sha": "943955b3aa10aab0354c8ad5309dbcb1d90751ba",
-    "at": "2026-12-16",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "deleteListing": {
@@ -324,8 +324,8 @@
     "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
   },
   "hideUnonboardedListings": {
-    "sha": "943955b3aa10aab0354c8ad5309dbcb1d90751ba",
-    "at": "2026-12-16",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "incrementListingMessage": {
@@ -537,8 +537,8 @@
     "sha": "156486e88a2cbd81ec8d243eb8535751ae2b3672"
   },
   "optimizeListingPhoto": {
-    "sha": "943955b3aa10aab0354c8ad5309dbcb1d90751ba",
-    "at": "2026-12-16",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-east1"
   },
   "optimizePassportPhoto": {
@@ -681,8 +681,8 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "refundOrder": {
-    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
-    "at": "2026-12-16",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "regenerateSitemap": {
@@ -696,9 +696,16 @@
     "region": "us-central1"
   },
   "releaseExpiredReservations": {
-    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
-    "at": "2026-12-16",
-    "region": "us-central1"
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "RESEND_API_KEY",
+        "UNSUBSCRIBE_HMAC_SECRET",
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "releaseHold": {
     "sha": "cc4ee715f26c7f6410dcae1cdf2ce25b993edca8",
@@ -775,8 +782,8 @@
     "region": "us-central1"
   },
   "sellerApi": {
-    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
-    "at": "2026-12-16",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "sendBrandedPasswordReset": {
@@ -808,8 +815,8 @@
     "region": "us-central1"
   },
   "setListingRemoved": {
-    "sha": "943955b3aa10aab0354c8ad5309dbcb1d90751ba",
-    "at": "2026-12-16",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "setMarketingPause": {
@@ -884,8 +891,8 @@
     "region": "us-central1"
   },
   "shopifyImportWorker": {
-    "sha": "696642758c6cedeca18911ab0f714ad25841febd",
-    "at": "2026-12-11",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "shopifyListItems": {
@@ -1033,8 +1040,8 @@
     "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
   },
   "updateListing": {
-    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
-    "at": "2026-12-16",
+    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "updateMarketingConsent": {
