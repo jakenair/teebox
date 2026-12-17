@@ -13,8 +13,9 @@
     "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
   },
   "aggregateSellerStats": {
-    "at": "2026-07-31",
-    "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
+    "sha": "ff39e3da5eca1e350b414baabe359f760c8af8cd",
+    "at": "2026-12-17",
+    "region": "us-central1"
   },
   "apiAdminApprove": {
     "sha": "ea58bf3d4110173bbd7abfbe7cce2d5d8bbff2b3",
@@ -43,6 +44,11 @@
   },
   "approveFlaggedListing": {
     "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "at": "2026-12-17",
+    "region": "us-central1"
+  },
+  "autoConfirmDeliveryScheduler": {
+    "sha": "ff39e3da5eca1e350b414baabe359f760c8af8cd",
     "at": "2026-12-17",
     "region": "us-central1"
   },
@@ -118,8 +124,8 @@
     "region": "us-central1"
   },
   "confirmOrderDelivered": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
+    "sha": "ff39e3da5eca1e350b414baabe359f760c8af8cd",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "countListingCreate": {
@@ -653,8 +659,9 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "reconcileSellerStats": {
-    "at": "2026-07-31",
-    "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
+    "sha": "ff39e3da5eca1e350b414baabe359f760c8af8cd",
+    "at": "2026-12-17",
+    "region": "us-central1"
   },
   "reconcileShippingAdjustments": {
     "sha": "2618409c653b4f431c0e80249f8eae617e10fb54",
@@ -681,7 +688,7 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "refundOrder": {
-    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
+    "sha": "ff39e3da5eca1e350b414baabe359f760c8af8cd",
     "at": "2026-12-17",
     "region": "us-central1"
   },
@@ -851,8 +858,8 @@
     "region": "us-central1"
   },
   "shippoTrackingWebhook": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
+    "sha": "ff39e3da5eca1e350b414baabe359f760c8af8cd",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "shopifyAuth": {
@@ -980,8 +987,8 @@
     "region": "us-central1"
   },
   "stripeWebhook": {
-    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
-    "at": "2026-12-16",
+    "sha": "ff39e3da5eca1e350b414baabe359f760c8af8cd",
+    "at": "2026-12-17",
     "region": "us-central1"
   },
   "suggestListingPrice": {
