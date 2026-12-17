@@ -11658,8 +11658,9 @@ function renderProfileView(profile, listings, reviews, recentSold) {
     : '';
 
   // Prominent stats row (Feature #8) — uses Cloud-Function-written aggregates with
-  // graceful fallback to client-side counts.
-  const salesCount = (typeof profile.salesCount === 'number') ? profile.salesCount : _soldN;
+  // graceful fallback to client-side counts. Sold is the server's number only
+  // (paid, non-refunded orders), here and in the stats row below (2026-12-17).
+  const salesCount = Number(profile.salesCount) || 0;
   const reviewCount = (typeof profile.reviewCount === 'number') ? profile.reviewCount : reviews.count;
   const avgRating = (typeof profile.avgRating === 'number') ? profile.avgRating : reviews.avg;
   const headlineParts = [];
@@ -11954,7 +11955,7 @@ function renderProfileView(profile, listings, reviews, recentSold) {
     <div class="profile-section">
       <div class="profile-stat-row">
         <div class="profile-stat"><span class="profile-stat-n">${_activeN}</span><span class="profile-stat-l">Active</span></div>
-        <div class="profile-stat"><span class="profile-stat-n">${_soldN}</span><span class="profile-stat-l">Sold</span></div>
+        <div class="profile-stat"><span class="profile-stat-n">${salesCount}</span><span class="profile-stat-l">Sold</span></div>
         <div class="profile-stat"><span class="profile-stat-n">${reviews.count ? reviews.avg.toFixed(1) : '—'}</span><span class="profile-stat-l">Rating (${reviews.count})</span></div>
         ${handicap}
         ${location}
