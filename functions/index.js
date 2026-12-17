@@ -8820,7 +8820,7 @@ Object.assign(exports, require("./setListingRemoved"));
 // new ones until then.
 Object.assign(exports, require("./sellerApi"));
 // Connect eBay (2026-12-17): self-serve store sync, gated to test accounts until eBay answers the license question.
-{ const e = require("./ebayStoreSync"); for (const k of ["ebayConnect", "ebayStore", "ebayStoreRun", "ebayStoreScanNow", "ebayStorePublish"]) exports[k] = e[k]; }
+{ const e = require("./ebayStoreSync"); for (const k of ["ebayConnect", "ebayStore", "ebayStoreRun", "ebayStoreScanNow", "ebayStorePublish", "storeSyncDigest"]) exports[k] = e[k]; }
 // 2026-12-03: partner applications on /developers and live-key approval on /admin/api/.
 Object.assign(exports, require("./apiPartnerAdmin"));
 

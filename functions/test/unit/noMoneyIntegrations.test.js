@@ -33,6 +33,8 @@ const FILES = [
   "lib/ebaySync/titleRules.js",
   "lib/ebaySync/textRules.js",
   "lib/storeSync/policy.js",
+  "lib/storeSync/admin.js",
+  "lib/storeSync/digest.js",
 ];
 const FORBIDDEN = [
   [/require\(\s*["']stripe["']\s*\)/, "requires the Stripe SDK"],

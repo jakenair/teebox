@@ -247,7 +247,18 @@ function idsOf(d) {
   return ids;
 }
 
-const ACTIONS = {pull, restore, ban, unban, feature, refund};
+/** Live synced-listing limit for one seller's connected stores (null = back to the default). */
+async function storeCap(d, who, x) {
+  const {db} = x; const reason = reasonOf(d); const uid = d.uid;
+  const t = await target(x, uid);
+  const name = await nameOf(db, uid, t);
+  const cap = d.cap === null ? null : Number.isInteger(d.cap) ? d.cap : NaN;
+  try {
+    return await db.runTransaction((tx) => require("./lib/storeSync/admin").setCap(tx, db, {uid, cap, who, reason, name, serverNow: FV().serverTimestamp()}));
+  } catch (e) { if (e.code === "bad_cap" || e.code === "same_cap") throw no(e.message); throw e; }
+}
+
+const ACTIONS = {pull, restore, ban, unban, feature, refund, storeCap};
 const READS = {
   inventory: (d, x, now) => A.inventory(x.db, d, now),
   popular: (d, x, now) => A.popular(x.db, x.auth, d, now),
@@ -256,6 +267,7 @@ const READS = {
   user: async (d, x, now) => {
     const u = typeof d.uid === "string" && ID.test(d.uid) ? await A.user(x.db, x.auth, d.uid, now) : null;
     if (!u) throw new HttpsError("not-found", "That account no longer exists.");
+    try { u.stores = await require("./lib/storeSync/admin").storeInfo(x.db, d.uid); } catch (_e) { u.stores = null; } // never blocks the page
     return u;
   },
 };

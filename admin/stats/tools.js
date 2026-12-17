@@ -200,10 +200,31 @@ export function screens({ el, num, usd, api, go, recent }) {
   }
 
   const ACT = { pull_listing: 'Pulled listing', restore_listing: 'Restored listing', ban_user: 'Banned account', unban_user: 'Unbanned account', feature_shop: 'Made Featured Shop', unfeature_shop: 'Removed from Featured Shops', suspend_user: 'Suspended account',
-    take_down_listing: 'Took down listing', auth_review_approve: 'Approved authenticity review', auth_review_reject: 'Rejected authenticity review', release_hold: 'Released held message', reject_hold: 'Rejected held message', release_listing_hold: 'Released held listing', resolve_report: 'Resolved report', refund_order: 'Refunded order' };
+    take_down_listing: 'Took down listing', auth_review_approve: 'Approved authenticity review', auth_review_reject: 'Rejected authenticity review', release_hold: 'Released held message', reject_hold: 'Rejected held message', release_listing_hold: 'Released held listing', resolve_report: 'Resolved report', refund_order: 'Refunded order',
+    store_connected: 'Connected a store', store_disconnected: 'Disconnected a store', store_cap: 'Changed synced listing limit' };
   const actionName = (a) => ACT[a] || a.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   const actionItem = (a) => el('li', null, el('div', { className: 't' }, el('strong', { textContent: actionName(a.action) }), a.target ? [': ', a.type === 'user' ? userLink(a.targetId, a.target) : itemLink(a.targetId, a.target)] : '',
     a.reason ? el('div', { textContent: 'Reason: ' + a.reason }) : '', a.before || a.after ? el('div', { className: 'm', textContent: `${a.before || '–'} → ${a.after || '–'}` }) : '', el('div', { className: 'm', textContent: `${a.who} · ${stamp(a.at)}` })));
+
+  // Connected stores (2026-12-17): what's connected, the live limit, and source prices that changed.
+  function stores(st, u, again, uid) {
+    if (!st || (!st.stores.length && st.capOverride === null)) return null;
+    const limit = st.cap === null ? 'No limit (Featured Shop)' : `${num(st.cap)}${st.capOverride === null ? ' (default)' : ''}`;
+    const rows = st.stores.map((s) => el('li', null, el('div', { className: 't' }, el('strong', { textContent: `${s.source}: ${s.name}` }), el('div', { className: 'm', textContent: `${s.status === 'active' ? 'Connected' : s.status.replace(/_/g, ' ')} · ${s.started ? 'syncing' : 'not started'}` }))));
+    const diffs = st.priceDiffs.map((p) => el('li', null, el('div', { className: 't' }, p.listingId ? itemLink(p.listingId, p.title) : p.title, el('div', { className: 'm', textContent: `${p.source} price now ${usd(Math.round(p.sourcePrice * 100))}` }))));
+    const change = st.featured ? null : btn('Change limit', 'small', () => {
+      const v = window.prompt(`Live synced listings allowed for ${u.shop || u.name}. Whole number 0 to 10000, or empty for the default (100).`, st.capOverride === null ? '' : String(st.capOverride));
+      if (v === null) return;
+      const cap = v.trim() === '' ? null : Number(v.trim());
+      if (cap !== null && !(Number.isInteger(cap) && cap >= 0 && cap <= 10000)) { window.alert('Use a whole number from 0 to 10000.'); return; }
+      confirm({ title: `Set the limit to ${cap === null ? 'the default (100)' : num(cap)}?`, yes: 'Set limit', done: again, lines: ['Listings already live stay up. New synced items stop going live once the limit is reached.'],
+        async run(reason) { const r = await api({ op: 'storeCap', uid, cap, reason }); return { title: 'Limit changed', lines: [`${r.before === null ? 'Default' : num(r.before)} → ${r.after === null ? 'Default' : num(r.after)}`] }; } });
+    });
+    return card(`Connected stores (${num(st.stores.length)})`, el('div', null,
+      el('p', { className: 'm', textContent: `Synced listings live: ${num(st.live)} · Limit: ${limit}` }), change,
+      rows.length ? el('ul', { className: 'rows' }, rows) : note('No store connected.'),
+      diffs.length ? [el('h3', { textContent: 'Source price changed (TeeBox price kept)' }), el('ul', { className: 'rows' }, diffs)] : ''));
+  }
 
   function user(body, uid) {
     const load = async (fresh) => {
@@ -243,6 +264,7 @@ export function screens({ el, num, usd, api, go, recent }) {
         u.banned && open.length ? el('div', { className: 'warn' }, el('strong', { textContent: `${plural(open.length, 'open order')} to check on:` }), openList()) : null,
         el('dl', { className: 'facts' }, fact('Email', u.email || '–'), fact('Shop', u.shop || '–'), fact('Joined', day(u.joined)), fact('Payouts', u.payouts), fact('Featured Shop', u.featured ? 'Yes' : 'No'), fact('Sold', num(u.sold)), fact('Purchases', num(u.purchases)),
           fact('Profile', el('a', { href: '/?seller=' + encodeURIComponent(uid), target: '_blank', rel: 'noopener', textContent: 'Open shop' }))),
+        stores(u.stores, u, again, uid),
         el('div', { className: 'two even' }, orders(`Orders sold (${num(d.sold.length)})`, d.sold, 'Nothing sold yet.'), orders(`Orders bought (${num(d.bought.length)})`, d.bought, 'Nothing bought yet.'),
           card(`Reports against them (${num(d.reports.length)})`, d.reports.length ? el('ul', { className: 'rows' }, d.reports.map((r) => el('li', null, el('div', { className: 't' }, el('strong', { textContent: r.reason || 'No reason given' }), r.details ? el('div', { textContent: r.details }) : '', el('div', { className: 'm', textContent: `${r.type} · ${r.status} · ${day(r.at)}` }))))) : note('None.')),
           card('Admin history', d.history.length ? el('ul', { className: 'rows' }, d.history.map(actionItem)) : note('Nothing yet.'))),

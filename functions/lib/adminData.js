@@ -198,7 +198,7 @@ async function user(db, auth, uid, now) {
 }
 
 // ── activity ─────────────────────────────────────────────────────────────
-const actionRow = (d) => { const x = d.data(); const m = x.metadata || {}; return {id: d.id, who: str(x.adminEmail, 120) || "Not recorded", action: str(x.action, 60) || "not recorded", type: str(x.targetType, 20),
+const actionRow = (d) => { const x = d.data(); const m = x.metadata || {}; return {id: d.id, who: str(x.adminEmail, 120) || (x.by === "seller" ? "The seller" : "Not recorded"), action: str(x.action, 60) || "not recorded", type: str(x.targetType, 20),
   targetId: str(x.targetId, 128), target: str(m.title || m.name, 140), sellerId: str(m.sellerId, 128), reason: str(x.reason, 500), before: str(m.before, 120), after: str(m.after, 120),
   note: str(m.summary, 300), at: ms(x.performedAt)}; };
 async function activity(db, f, Timestamp) {

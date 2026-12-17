@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your store · TeeBox</title>
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ebayimg.com https://cdn.shopify.com https://*.firebasestorage.app https://firebasestorage.googleapis.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://us-central1-teebox-market.cloudfunctions.net https://*.run.app; frame-src https://teebox-market.firebaseapp.com https://apis.google.com; object-src 'none'; base-uri 'self'">
+<meta name="referrer" content="no-referrer">
+<style>
+  :root { --green-900: #0b1a0e; --green-700: #1f4827; --gold-500: #c5a253; --cream: #faf8f3; --ink: #1d2420; --muted: #5d665f; --line: #e3e0d6; --bad: #a3321f; --bad-bg: #fbecea; --ok: #2d6a3a; --ok-bg: #e9f3eb; --warn: #7a5712; --warn-bg: #fdf4e1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--cream); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 16px; line-height: 1.5; }
+  header { background: var(--green-900); padding: 18px 16px; }
+  header .in, main { max-width: 960px; margin: 0 auto; }
+  header .in { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  header .logo { font-family: Georgia, "Times New Roman", serif; font-size: 1.6rem; font-weight: 900; color: #fff; text-decoration: none; letter-spacing: -0.5px; }
+  header .logo span { color: var(--gold-500); }
+  header .back { color: rgba(255,255,255,.85); font-size: .9rem; font-weight: 600; text-decoration: none; }
+  main { padding: 24px 16px 120px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 1.8rem; margin: 0 0 4px; letter-spacing: -0.5px; overflow-wrap: anywhere; }
+  .lede { color: var(--muted); margin: 0 0 16px; max-width: 680px; }
+  .note { padding: 12px 14px; border-radius: 10px; margin: 0 0 14px; background: var(--ok-bg); color: var(--ok); }
+  .note.bad { background: var(--bad-bg); color: var(--bad); }
+  .note:empty { display: none; }
+  .setup { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 14px; margin: 0 0 14px; }
+  .setup strong { display: block; color: var(--ink); margin-bottom: 6px; }
+  .setup ol { margin: 0; padding-left: 20px; } .setup li { margin: 4px 0; } .setup a { color: var(--green-700); font-weight: 700; }
+  .tabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 0 10px; padding-bottom: 2px; }
+  .tab { flex: none; font-size: .85rem; font-weight: 700; padding: 6px 12px; border-radius: 999px; background: #f1efe8; color: var(--ink); border: 0; font-family: inherit; cursor: pointer; min-height: 36px; }
+  .tab[aria-pressed="true"] { background: var(--green-700); color: #fff; }
+  .list { background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .item { display: grid; grid-template-columns: auto 56px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .item:first-child { border-top: 0; }
+  .item.nopick { grid-template-columns: 56px 1fr auto; }
+  .item input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
+  .item img, .item .ph { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: #f1efe8; border: 1px solid var(--line); display: block; }
+  .item .t { font-weight: 600; font-size: .95rem; overflow-wrap: anywhere; line-height: 1.3; }
+  .item .m { color: var(--muted); font-size: .82rem; margin-top: 2px; }
+  .item .why { color: var(--warn); font-size: .82rem; margin-top: 2px; }
+  .item .why.bad { color: var(--bad); }
+  .item .side { text-align: right; white-space: nowrap; }
+  .item .p { font-weight: 700; }
+  .fix { grid-column: 1 / -1; background: #f7f5ef; border-radius: 10px; padding: 12px; }
+  .fields { display: grid; gap: 10px; grid-template-columns: 1fr; }
+  @media (min-width: 560px) { .fields { grid-template-columns: 1fr 1fr; } }
+  label { display: block; font-size: .85rem; font-weight: 600; margin: 0 0 4px; } label .opt { font-weight: 400; color: var(--muted); }
+  select, input[type="text"] { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; color: var(--ink); }
+  .err { color: var(--bad); font-size: .85rem; margin: 6px 0 0; padding-left: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  button, .btn { min-height: 44px; padding: 0 20px; border-radius: 50px; border: 1px solid var(--green-700); background: var(--green-700); color: #fff; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+  .ghost { background: #fff; color: var(--green-700); }
+  .small { min-height: 36px; padding: 0 14px; font-size: .85rem; }
+  .danger { background: #fff; color: var(--bad); border-color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--gold-500); outline-offset: 2px; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 18px 0 0; }
+  .panel h2 { font-size: 1rem; margin: 0 0 8px; }
+  .switch { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; font-size: .92rem; } .switch input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; }
+  .hint { font-size: .82rem; color: var(--muted); margin: 4px 0 0; }
+  .dock { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 16px; }
+  .dock .in { max-width: 960px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .dock .count { font-size: .9rem; color: var(--muted); }
+  .dock .btns { display: flex; gap: 8px; flex: none; }
+  .hidden { display: none !important; }
+  @media (max-width: 480px) { .dock .in { flex-direction: column; align-items: stretch; } .dock .btns { justify-content: stretch; } .dock .btns > * { flex: 1; } .item .side .m { display: none; } }
+</style>
+</head>
+<body>
+<header><div class="in"><a class="logo" href="/">Tee<span>Box</span></a><a class="back" href="/settings/tools/">Connected tools</a></div></header>
+<main>
+  <h1 id="title">Your store</h1>
+  <p class="lede" id="lede"></p>
+  <p class="note" id="note" role="status" aria-live="polite"></p>
+  <div id="setup"></div>
+  <div class="tabs" id="tabs" role="group" aria-label="Show"></div>
+  <div class="list" id="list"></div>
+  <div id="panels"></div>
+</main>
+<div class="dock hidden" id="dock"><div class="in"><span class="count" id="count"></span><span class="btns"><button type="button" class="ghost" id="startSome" disabled>Sync selected</button><button type="button" id="startAll">Start syncing all</button></span></div></div>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js';
+import { initializeAuth, browserLocalPersistence, browserPopupRedirectResolver, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js';
+import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
+const app = initializeApp({
+    apiKey: "AIzaSyAQ7vikZutCQfAaXybQnJcfgnlqpXxHTr4",
+    authDomain: "teebox-market.firebaseapp.com",
+    projectId: "teebox-market",
+    storageBucket: "teebox-market.firebasestorage.app",
+    messagingSenderId: "982122063122",
+    appId: "1:982122063122:web:416617dcacf912c907bfcb"
+  });
+// Same store as the main site (see settings/tools/index.html).
+const auth = initializeAuth(app, { persistence: browserLocalPersistence, popupRedirectResolver: browserPopupRedirectResolver }), fns = getFunctions(app, 'us-central1');
+const $ = (id) => document.getElementById(id);
+const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => k != null && k !== '' && n.append(k)); return n; };
+const note = (text, bad) => { $('note').textContent = text || ''; $('note').className = bad ? 'note bad' : 'note'; };
+const q = new URLSearchParams(location.search);
+const SOURCE = q.get('source') === 'shopify' ? 'shopify' : 'ebay';
+const NAME = SOURCE === 'ebay' ? 'eBay' : 'Shopify';
+const FN = SOURCE === 'ebay' ? 'ebayStore' : 'shopifyStore';
+const call = async (data) => (await httpsCallable(fns, FN)(data || {})).data;
+const money = (p) => p == null ? '' : '$' + Number(p).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const RESULT = { connected: [NAME + ' store connected. TeeBox is reading your listings now. Nothing goes live until you press Start syncing.'],
+  declined: ['You chose not to connect. Nothing was shared with TeeBox.', true], taken: ['That ' + NAME + ' store is already connected to another TeeBox account.', true],
+  unavailable: ['Connecting a ' + NAME + ' store isn\'t open yet.', true], no_username: [NAME + ' did not tell us your store name, so nothing was connected. Please try again.', true],
+  error: ['Something went wrong while connecting. Nothing was changed. Please try again.', true] };
+const TABS = [['ready', 'Will import', (i) => i.state === 'ready'], ['needs_info', 'Needs info', (i) => i.state === 'needs_info' || i.state === 'error'],
+  ['live', 'On TeeBox', (i) => ['live', 'held', 'publishing'].includes(i.state)], ['blocked', "Can't import", (i) => i.state === 'blocked'],
+  ['checking', 'Checking', (i) => i.state === 'checking'], ['skipped', 'Skipped', (i) => i.state === 'skipped']];
+let SPECS = null, shop = q.get('shop') || '', v = null, tab = 'ready', chosen = new Set(), open = '', poll = null;
+
+function optionFor(f, val) {
+  if (val == null || val === '') return '';
+  const s = String(val).trim();
+  if (!f.options) return s;
+  return f.options.find((o) => o.toLowerCase() === s.toLowerCase()) || f.options.find((o) => o.replace(/°$/, '') === s.replace(/°$/, '')) || '';
+}
+function selectOf(id, label, opts, value, first) {
+  const s = el('select', { id }, el('option', { value: '', textContent: first }), ...opts.map(([a, b]) => el('option', { value: a, textContent: b })));
+  s.value = value || '';
+  return el('div', {}, el('label', { htmlFor: id, textContent: label }), s);
+}
+function field(f, value, id) {
+  const lab = el('label', { htmlFor: id, textContent: f.label }); if (!f.req) lab.append(el('span', { className: 'opt', textContent: ' (optional)' }));
+  let input;
+  if (f.options) { input = el('select', { id }, el('option', { value: '', textContent: 'Choose' }), ...f.options.map((o) => el('option', { value: o, textContent: o }))); input.value = optionFor(f, value); }
+  else input = el('input', { type: 'text', id, value: value == null ? '' : String(value), maxLength: 60 });
+  return el('div', {}, lab, input);
+}
+
+// The form to fill in what's missing, loaded only when the seller opens it.
+async function fixForm(row) {
+  const box = el('form', { className: 'fix', noValidate: true }, el('p', { className: 'hint', textContent: 'Loading.' }));
+  let i;
+  try { i = await call({ op: 'item', itemId: row.itemId }); } catch (e) { box.replaceChildren(el('p', { className: 'err', textContent: e.message })); return box; }
+  const d = i.draft || {}, sug = i.suggested || {}, idp = 'f' + row.itemId.replace(/\W/g, '');
+  const cat = selectOf(idp + 'c', 'Category', Object.entries(SPECS.categories).map(([k, c]) => [k, c.label]), d.category || sug.category || '', 'Choose a category');
+  const cond = selectOf(idp + 'k', 'Condition', SPECS.conditions.map((c) => [c, c]), d.condition || i.condition || sug.condition || '', 'Choose a condition');
+  const brand = el('div', {}, el('label', { htmlFor: idp + 'b', textContent: 'Brand' }), el('input', { type: 'text', id: idp + 'b', value: d.brand || i.brand || '', maxLength: 40 }));
+  const specs = el('div', { className: 'fields' });
+  const draw = () => {
+    const c = SPECS.categories[box.querySelector('#' + idp + 'c').value]; specs.replaceChildren();
+    if (!c) return;
+    const have = { ...(sug.specs || {}), ...(d.specs || {}) };
+    c.fields.filter((f) => f.req).forEach((f) => specs.append(field(f, have[f.k], idp + 's' + f.k)));
+    if (!c.browse) specs.append(selectOf(idp + 'w', 'Browse section', SPECS.browseCats.map((b) => [b, b[0].toUpperCase() + b.slice(1)]), d.browseCategory || '', 'Choose a section'));
+  };
+  const errs = el('ul', { className: 'err' }, ...(i.errors || []).filter((e) => e.field !== 'price').map((e) => el('li', { textContent: e.message })));
+  const save = el('button', { type: 'submit', textContent: 'Save' }), skip = el('button', { type: 'button', className: 'ghost', textContent: 'Skip this item' });
+  box.replaceChildren(el('div', { className: 'fields' }, cat, cond, brand), specs, errs.childElementCount ? errs : '', el('div', { className: 'row' }, save, skip));
+  box.querySelector('#' + idp + 'c').onchange = draw; draw();
+  const val = (id) => { const n = box.querySelector('#' + id); return n ? n.value.trim() : ''; };
+  box.onsubmit = async (ev) => {
+    ev.preventDefault(); save.disabled = true;
+    const category = val(idp + 'c'), c = SPECS.categories[category], sp = {};
+    if (c) c.fields.filter((f) => f.req).forEach((f) => { const x = val(idp + 's' + f.k); if (x) sp[f.k] = x; });
+    const draft = { ...d, category, condition: val(idp + 'k'), brand: val(idp + 'b'), specs: { ...(d.specs || {}), ...sp } };
+    if (c && !c.browse) draft.browseCategory = val(idp + 'w');
+    try {
+      const r = await call({ op: 'save', itemId: row.itemId, draft });
+      note(r.state === 'ready' ? 'Saved. It will import.' : 'Saved. Some details are still missing.', r.state !== 'ready');
+      if (r.state === 'ready') open = '';
+      await load();
+    } catch (e) { note(e.message || 'Could not save. Please try again.', true); save.disabled = false; }
+  };
+  skip.onclick = () => setItem(row.itemId, 'skip', skip);
+  return box;
+}
+
+async function setItem(itemId, action, btn) {
+  btn.disabled = true;
+  try { await call({ op: 'set', itemId, action }); chosen.delete(itemId); open = ''; await load(); } catch (e) { note(e.message, true); btn.disabled = false; }
+}
+
+function line(i) {
+  const pick = !v.started && (i.state === 'ready' || i.state === 'needs_info');
+  const box = pick ? el('input', { type: 'checkbox', checked: chosen.has(i.itemId), ariaLabel: 'Sync ' + i.title }) : null;
+  if (box) box.onchange = () => { box.checked ? chosen.add(i.itemId) : chosen.delete(i.itemId); dock(); };
+  const img = i.photo ? el('img', { src: i.photo, alt: '', loading: 'lazy', width: 56, height: 56 }) : el('span', { className: 'ph' });
+  const why = (i.why || []).join(' ');
+  const mid = el('div', {}, el('div', { className: 't', textContent: i.title || 'Untitled' }),
+    el('div', { className: 'm', textContent: [i.category && SPECS.categories[i.category] ? SPECS.categories[i.category].label : '', i.quantity > 1 ? i.quantity + ' available' : '', i.photos ? i.photos + (i.photos === 1 ? ' photo' : ' photos') : 'no photos'].filter(Boolean).join(' · ') }),
+    why ? el('div', { className: 'why' + (i.state === 'blocked' ? ' bad' : ''), textContent: why }) : '',
+    i.priceDiffers ? el('div', { className: 'm', textContent: NAME + ' price is now ' + money(i.sourcePrice) + '. Your TeeBox price stays unless you turn on Keep prices in sync.' }) : '');
+  const side = el('div', { className: 'side' }, el('div', { className: 'p', textContent: money(i.price) }));
+  if (i.state === 'needs_info' || i.state === 'error') { const b = el('button', { type: 'button', className: 'small ghost', textContent: open === i.itemId ? 'Close' : 'Fix' }); b.onclick = () => { open = open === i.itemId ? '' : i.itemId; render(); }; side.append(b); }
+  else if (i.state === 'skipped') { const b = el('button', { type: 'button', className: 'small ghost', textContent: 'Import after all' }); b.onclick = () => setItem(i.itemId, 'unskip', b); side.append(b); }
+  else if (i.state === 'live' && i.listingId) side.append(el('a', { className: 'btn small ghost', href: '/?listing=' + encodeURIComponent(i.listingId), textContent: 'View' }));
+  else if (i.state === 'publishing') side.append(el('div', { className: 'm', textContent: 'Going live' }));
+  const row = el('div', { className: 'item' + (box ? '' : ' nopick') }, box, img, mid, side);
+  if (open === i.itemId) { const ph = el('div', { className: 'fix' }); row.append(ph); fixForm(i).then((f) => ph.replaceWith(f)); }
+  return row;
+}
+
+function setupBox() {
+  const s = v.setup || {}, steps = [];
+  if (!s.payouts) steps.push(el('li', {}, 'Turn on payouts so you get paid. ', el('a', { href: '/?payouts=setup', textContent: 'Set up payouts' })));
+  if (!s.shipFrom) steps.push(el('li', {}, 'Add the address you ship from. ', el('a', { href: '/ship-from/', textContent: 'Add ship-from address' })));
+  if (!steps.length) return '';
+  return el('div', { className: 'setup' }, el('strong', { textContent: 'Before your items can go live' }), el('ol', {}, ...steps),
+    el('p', { className: 'hint', textContent: 'You can look over and choose your items now. They go live as soon as this is done.' }));
+}
+
+function panels() {
+  const keep = el('input', { type: 'checkbox', checked: !!v.keepPrices });
+  keep.onchange = async () => { keep.disabled = true; try { await call({ op: 'settings', shop, keepPrices: keep.checked }); note(keep.checked ? 'Prices now follow ' + NAME + '.' : 'TeeBox prices stay as they are.'); } catch (e) { keep.checked = !keep.checked; note(e.message, true); } keep.disabled = false; };
+  const prices = el('section', { className: 'panel' }, el('h2', { textContent: 'Prices' }),
+    el('label', { className: 'switch' }, keep, el('span', { textContent: 'Keep prices in sync with ' + NAME })),
+    el('p', { className: 'hint', textContent: 'Prices are copied from ' + NAME + ' when an item first comes in. With this off, later ' + NAME + ' price changes don\'t change your TeeBox price.' }));
+  const rescan = el('button', { type: 'button', className: 'ghost small', textContent: 'Check ' + NAME + ' again' });
+  rescan.onclick = async () => { rescan.disabled = true; try { await call({ op: 'rescan', shop }); note('Checking your ' + NAME + ' listings. This page updates on its own.'); setTimeout(() => load().catch(() => {}), 4000); } catch (e) { note(e.message, true); rescan.disabled = false; } };
+  const off = el('button', { type: 'button', className: 'danger small', textContent: 'Disconnect ' + NAME });
+  off.onclick = async () => {
+    if (!confirm('Disconnect ' + NAME + '? Your synced TeeBox listings come down. Orders already paid are not affected.')) return;
+    off.disabled = true;
+    try { const r = await call({ op: 'disconnect', shop }); note(NAME + ' disconnected.' + (r.live ? ' ' + r.live + ' listing' + (r.live === 1 ? ' is' : 's are') + ' in a buyer\'s checkout and come down when it ends.' : ' Your synced listings are down.')); await load(); } catch (e) { note(e.message, true); off.disabled = false; }
+  };
+  const cap = v.cap == null ? 'No limit on synced listings.' : 'Up to ' + v.cap + ' synced listings can be live at once. ' + (v.live || 0) + ' live now.';
+  return [prices, el('section', { className: 'panel' }, el('h2', { textContent: 'Sync' }), el('p', { className: 'hint', textContent: 'New ' + NAME + ' items come in on their own. Items that sell or end on ' + NAME + ' come off TeeBox. Items sold or taken down on TeeBox are never added again. ' + cap }),
+    el('div', { className: 'row' }, rescan, off))];
+}
+
+function dock() {
+  const show = v && v.status === 'active' && !v.started && v.items.some((i) => i.state === 'ready' || i.state === 'needs_info');
+  $('dock').classList.toggle('hidden', !show);
+  if (!show) return;
+  const ready = v.items.filter((i) => i.state === 'ready').length, n = chosen.size;
+  $('count').textContent = n ? n + ' selected' : ready + ' ready to import. Items that need info wait until you fix them.';
+  $('startSome').disabled = !n; $('startSome').textContent = n ? 'Sync ' + n + ' selected' : 'Sync selected';
+}
+
+function render() {
+  const counts = Object.fromEntries(TABS.map(([k, , f]) => [k, v.items.filter(f).length]));
+  if (!counts[tab]) tab = (TABS.find(([k]) => counts[k]) || TABS[0])[0];
+  $('tabs').replaceChildren(...TABS.filter(([k]) => counts[k] || k === tab).map(([k, t]) => { const b = el('button', { type: 'button', className: 'tab', textContent: t + ' ' + counts[k] }); b.setAttribute('aria-pressed', String(tab === k)); b.onclick = () => { tab = k; open = ''; render(); }; return b; }));
+  const shown = v.items.filter(TABS.find((x) => x[0] === tab)[2]);
+  $('list').classList.toggle('hidden', !v.items.length);
+  $('list').replaceChildren(...shown.map(line));
+  $('setup').replaceChildren(setupBox());
+  $('panels').replaceChildren(...(v.status === 'active' ? panels() : []));
+  dock();
+}
+
+async function load() {
+  v = await call({ op: 'list', shop });
+  shop = v.shop || shop;
+  $('title').textContent = v.status === 'none' || !v.name ? 'Connect your ' + NAME + ' store' : v.name + ' on ' + NAME;
+  clearTimeout(poll);
+  if (v.status === 'none' || v.status === 'disconnected') {
+    $('lede').textContent = v.status === 'disconnected' ? 'Disconnected. Your synced listings came down.' : 'Connect your ' + NAME + ' store from Connected tools.';
+    const back = el('a', { className: 'btn', href: '/settings/tools/', textContent: 'Go to Connected tools' });
+    $('tabs').replaceChildren(); $('list').replaceChildren(); $('list').classList.add('hidden'); $('setup').replaceChildren(back); $('panels').replaceChildren(); dock(); return;
+  }
+  if (v.status === 'needs_reauth') note(NAME + ' asked you to sign in again. Your synced listings are paused. Reconnect from Connected tools.', true);
+  const ready = v.items.filter((i) => i.state === 'ready').length, held = v.items.filter((i) => i.state === 'needs_info').length;
+  $('lede').textContent = v.started ? 'Syncing. New items come in on their own; sold and ended items come off TeeBox.'
+    : v.scanning || v.items.some((i) => i.state === 'checking') ? 'Reading your ' + NAME + ' listings. This page updates on its own.'
+    : ready + ' item' + (ready === 1 ? '' : 's') + ' can import as they are. ' + (held ? held + ' need' + (held === 1 ? 's' : '') + ' a detail or two first. ' : '') + 'Nothing goes live until you start syncing.';
+  if (v.scanning || v.items.some((i) => i.state === 'checking' || i.state === 'publishing')) poll = setTimeout(() => load().catch(() => {}), 5000);
+  render();
+}
+
+async function start(all) {
+  const btns = [$('startAll'), $('startSome')]; btns.forEach((b) => { b.disabled = true; });
+  try {
+    await call(all ? { op: 'start', shop, all: true } : { op: 'start', shop, itemIds: [...chosen] });
+    chosen.clear(); tab = 'live';
+    note(v.setup.payouts && v.setup.shipFrom ? 'Syncing started. Ready items go live in a few minutes.' : 'Syncing started. Your items go live once payouts and your ship-from address are set up.');
+    await load();
+  } catch (e) { note(e.message || 'Could not start. Please try again.', true); }
+  btns.forEach((b) => { b.disabled = false; }); dock();
+}
+$('startAll').onclick = () => start(true);
+$('startSome').onclick = () => start(false);
+
+onAuthStateChanged(auth, async (u) => {
+  if (!u) {
+    const b = el('button', { type: 'button', textContent: 'Sign in with Google' });
+    b.onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => note(e.message, true));
+    note('Sign in to see your store.'); $('setup').replaceChildren(b); return;
+  }
+  try {
+    const r = RESULT[q.get('result')]; if (r) note(r[0], r[1]);
+    if (!SPECS) SPECS = await (await fetch('/assets/listing-specs.json', { cache: 'no-cache' })).json();
+    await load(); if (!r) note('');
+  } catch (e) { note(e.message || 'Could not load your store.', true); }
+});
+</script>
+</body>
+</html>

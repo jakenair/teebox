@@ -179,7 +179,8 @@ async function mkUser(label, extra) {
   await db.doc("users/" + u.uid).set({displayName: "QA " + label, ...(extra || {})});
   return u.uid;
 }
-const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "2026-11-17", stripeChargesEnabled: true};
+const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "2026-11-17", stripeChargesEnabled: true,
+  shippingFrom: {line1: "1 Main St", city: "Austin", state: "TX", postal_code: "78701"}}; // 2026-12-17: ship-from is required before synced items go live
 
 (async () => {
   const app = express();
@@ -291,7 +292,8 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   check("with phase 3 on the webhook queues the event", on.status === 200 && !!queued);
   await S.shopifyEventWorker.run(ev({webhookId: queued.id}, none, await queued.ref.get()));
   const l1 = await doc("listings/" + listingId);
-  check("TeeBox listing follows Shopify: price and stock from a fresh read (not the body)", l1.ask === 229 && l1.quantity === 5, {ask: l1.ask, q: l1.quantity});
+  // 2026-12-17: stock follows Shopify; the price stays as imported unless "keep prices in sync" is on.
+  check("TeeBox listing follows Shopify stock from a fresh read (not the body); price stays as imported", l1.ask === 249.99 && l1.quantity === 5, {ask: l1.ask, q: l1.quantity});
   check("event marked done", (await queued.ref.get()).data().status === "done");
 
   // ── TeeBox sale -> Shopify stock lowered once ───────────────────────────────
@@ -319,15 +321,18 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   const idx = require(path.join(FN, "index.js"));
   const editBase = {listingId, title: l2.title, brand: l2.brand, cat: l2.cat, condition: l2.condition, desc: l2.desc || "", ask: l2.ask,
     quantity: l2.quantity, photos: l2.photos, specCategory: l2.specCategory, specs: l2.specs || {}};
+  // 2026-12-17: the price is the seller's to change unless "keep prices in sync" is on.
+  await db.doc(`shopifyConnections/${SHOP}`).update({keepPrices: true});
   const pe = await rejects(idx.updateListing.run(req(owner, {...editBase, ask: 199})));
-  check("updateListing refuses a price change on a listing managed in Shopify", pe && pe.code === "failed-precondition" &&
+  check("with keep prices in sync on, updateListing refuses a price change on a listing managed in Shopify", pe && pe.code === "failed-precondition" &&
       pe.details && pe.details.error === "managed_in_shopify" && pe.details.fields.join() === "price", pe && {code: pe.code, d: pe.details});
   const qe = await rejects(idx.updateListing.run(req(owner, {...editBase, quantity: l2.quantity + 1})));
   check("updateListing refuses a quantity change on a listing managed in Shopify", qe && qe.details && qe.details.error === "managed_in_shopify");
   const te = await rejects(idx.updateListing.run(req(owner, {...editBase, title: "TaylorMade Qi10 Driver 10.5"})));
   check("an edit with price and quantity unchanged is not refused as managed", !te || !(te.details && te.details.error === "managed_in_shopify"),
       te && {code: te.code, m: te.message});
-  check("the refused edits changed nothing", (await doc("listings/" + listingId)).ask === 229);
+  check("the refused edits changed nothing", (await doc("listings/" + listingId)).ask === 249.99);
+  await db.doc(`shopifyConnections/${SHOP}`).update({keepPrices: false});
 
   // ── 2026-12-11 checkout stock question: checkout's client -> shopifyStockCheck (HTTP) -> Shopify ──
   const stockBefore = shop.stock; const callsSC = shop.calls.length;
@@ -520,7 +525,7 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
     }
     await bw.commit();
   }
-  shop.subs = ["PRODUCTS_UPDATE", "PRODUCTS_DELETE", "SHOP_UPDATE"].map((t, i) => ({id: "w-big-" + i, topic: t, uri: config.WEBHOOK_URL}));
+  shop.subs = ["PRODUCTS_CREATE", "PRODUCTS_UPDATE", "PRODUCTS_DELETE", "SHOP_UPDATE"].map((t, i) => ({id: "w-big-" + i, topic: t, uri: config.WEBHOOK_URL}));
   config.syncWebhooksOn = () => true; // phase 3 on, for this section only
   shop.stateIds = [];
   const subCalls = () => shop.calls.filter((c) => c === "TeeBoxSubscribe").length;
@@ -531,7 +536,7 @@ const CONSENTED = {sellerVerified: true, sellerAge18At: 1, sellerTermsVersion: "
   const cBig = await doc(`shopifyConnections/${SHOP}`);
   check("the pass finished: no cursor left, pass time recorded", cBig.reconcileCursor === null && cBig.reconcilePassAtMs > 0, cBig);
   check("the deleted INVENTORY_LEVELS_UPDATE webhook was detected and re-created", subCalls() === sc0 + 1 &&
-      shop.subs.filter((x) => x.uri === config.WEBHOOK_URL).map((x) => x.topic).sort().join() === "INVENTORY_LEVELS_UPDATE,PRODUCTS_DELETE,PRODUCTS_UPDATE,SHOP_UPDATE" &&
+      shop.subs.filter((x) => x.uri === config.WEBHOOK_URL).map((x) => x.topic).sort().join() === "INVENTORY_LEVELS_UPDATE,PRODUCTS_CREATE,PRODUCTS_DELETE,PRODUCTS_UPDATE,SHOP_UPDATE" &&
       (cBig.webhooksRecreated || []).join() === "INVENTORY_LEVELS_UPDATE" && (cBig.webhooksMissing || []).length === 0, {subs: shop.subs, c: cBig.webhooksRecreated});
   const bigListings = await db.collection("listings").where("sellerId", "==", big).get();
   check("a clean re-check changes no listing", bigListings.size === BIG && bigListings.docs.every((d) => d.data().ask === 249.99 && d.data().status === "active"));

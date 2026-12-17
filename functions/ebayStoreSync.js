@@ -8,6 +8,7 @@
 //   ebayStoreRun        hourly: every connected store
 //   ebayStoreScanNow    first scan right after connecting / "Check again"
 //   ebayStorePublish    one queued item -> TeeBox listing
+//   storeSyncDigest     8 AM Central: each seller's daily eBay/Shopify sync email (added/held/removed)
 //
 // Self-serve is OFF (lib/ebaySync/sync.js OPEN=false): only config/ebaySync.testUids.
 // Bay Golf and the other shops in lib/ebaySource EBAY_SELLERS keep their own sync.
@@ -32,6 +33,7 @@ const EBAY_APP_ID = defineSecret("EBAY_APP_ID");
 const EBAY_CERT_ID = defineSecret("EBAY_CERT_ID");
 const STORE_TOKEN_KEY = defineSecret("STORE_TOKEN_KEY"); // created only with the founder's go
 const EBAY_DELETION_TOKEN = defineSecret("EBAY_DELETION_TOKEN");
+const RESEND_API_KEY = defineSecret("RESEND_API_KEY");
 const SITE = "https://teeboxmarket.com";
 const BASE = "https://us-central1-teebox-market.cloudfunctions.net/ebayConnect";
 const STATE_MS = 10 * 60e3;
@@ -113,6 +115,7 @@ async function onCallback(req, res) {
         connectedAt: FieldValue.serverTimestamp(), connectedAtMs: Date.now(), updatedAt: FieldValue.serverTimestamp()}, {merge: true});
       policy.adminLog(tx, db(), FieldValue.serverTimestamp(), {uid, name: who.username, action: "store_connected", metadata: {source: "ebay"}});
     });
+    await emailOwner(uid, "EbayConnected", {username: who.username}, `ebay-connected-${uid}-${Date.now()}`);
     return back(res, "result=connected");
   } catch (e) {
     logger.warn("ebayConnect callback failed", {code: e.code || "error"}); // never the token, code or eBay's reply
@@ -141,7 +144,7 @@ async function onDeletion(req, res) {
   return res.status(200).end();
 }
 
-exports.ebayConnect = onRequest({region: REGION, secrets: [EBAY_APP_ID, EBAY_CERT_ID, STORE_TOKEN_KEY, EBAY_DELETION_TOKEN], maxInstances: 5, memory: "256MiB"}, async (req, res) => {
+exports.ebayConnect = onRequest({region: REGION, secrets: [EBAY_APP_ID, EBAY_CERT_ID, STORE_TOKEN_KEY, EBAY_DELETION_TOKEN, RESEND_API_KEY], maxInstances: 5, memory: "256MiB"}, async (req, res) => {
   try {
     const p = req.path.replace(/\/+$/, "");
     if (p.endsWith("/start") && req.method === "GET") return await onStart(req, res);
@@ -160,7 +163,8 @@ exports.ebayConnect = onRequest({region: REGION, secrets: [EBAY_APP_ID, EBAY_CER
 function row(it) {
   const m = it.m || {}; const s = it.summary || {};
   return {itemId: it.itemId, state: it.state, listingId: it.listingId || null, title: m.title || s.title || "", price: m.price != null ? m.price : (s.priceCents != null ? s.priceCents / 100 : null),
-    quantity: m.quantity || 1, photo: (m.photos || [])[0] || s.photo || null, photos: (m.photos || []).length, category: m.category || null, why: it.why || []};
+    quantity: m.quantity || 1, photo: (m.photos || [])[0] || s.photo || null, photos: (m.photos || []).length, category: m.category || null, why: it.why || [],
+    ...(it.priceDiffers === true ? {priceDiffers: true, sourcePrice: it.sourcePriceCents / 100} : {})};
 }
 
 async function view(uid) {
@@ -168,11 +172,11 @@ async function view(uid) {
   const c = cs.exists ? cs.data() : null;
   const rows = items.docs.map((d) => row(d.data())).filter((r) => r.state !== "ended").sort((a, b) => a.title.localeCompare(b.title));
   return {source: "ebay", shop: c && c.username, name: c && c.username, status: c ? c.status : "none", paused: false, scanning: !!(c && c.scanRequested),
-    started: !!(c && c.started), setup: pol.setup, cap: pol.cap, live: rows.filter((r) => r.state === "live").length, keepPrices: !!(c && c.keepPrices),
+    started: !!(c && c.started), defaultCondition: (c && c.defaultCondition) || "", setup: pol.setup, cap: pol.cap, live: rows.filter((r) => r.state === "live").length, keepPrices: !!(c && c.keepPrices),
     truncated: rows.length > 1500, items: rows.slice(0, 1500), lastScan: c && c.lastScanAtMs || null};
 }
 
-exports.ebayStore = onCall({region: REGION, secrets: [EBAY_APP_ID, EBAY_CERT_ID, STORE_TOKEN_KEY], enforceAppCheck: false, maxInstances: 10, memory: "512MiB"}, async (req) => {
+exports.ebayStore = onCall({region: REGION, secrets: [EBAY_APP_ID, EBAY_CERT_ID, STORE_TOKEN_KEY, RESEND_API_KEY], enforceAppCheck: false, maxInstances: 10, memory: "512MiB"}, async (req) => {
   const uid = req.auth && req.auth.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
   const d = req.data || {}; const op = String(d.op || "list");
@@ -181,7 +185,7 @@ exports.ebayStore = onCall({region: REGION, secrets: [EBAY_APP_ID, EBAY_CERT_ID,
   const cref = db().doc(`ebayConnections/${uid}`);
   const FieldValue = admin.firestore.FieldValue;
   const itemRef = (id) => { if (!/^\d{9,15}$/.test(String(id || ""))) throw new HttpsError("invalid-argument", "Unknown item."); return db().doc(S.itemDoc(uid, id)); };
-  if (op === "connect") return {url: `${BASE}/start?t=${await newTicket(uid)}`};
+  if (op === "connectUrl") return {url: `${BASE}/start?t=${await newTicket(uid)}`};
   if (op === "list") return view(uid);
   const conn = (await cref.get()).data();
   if (!conn || conn.status === "none") throw new HttpsError("failed-precondition", "Connect your eBay store first.");
@@ -190,7 +194,9 @@ exports.ebayStore = onCall({region: REGION, secrets: [EBAY_APP_ID, EBAY_CERT_ID,
       const s = await itemRef(d.itemId).get();
       if (!s.exists) throw new HttpsError("not-found", "Unknown item.");
       const it = s.data(); const j = S.judge(it, conn, null);
-      return {...row(it), photos: (it.m || {}).photos || [], brand: (it.m || {}).brand, condition: (it.m || {}).condition, specs: (it.m || {}).specs || {}, draft: it.draft || {}, errors: j.errors};
+      const m = it.m || {};
+      return {...row(it), photos: m.photos || [], brand: (it.draft || {}).brand || m.brand || "", condition: (it.draft || {}).condition || conn.defaultCondition || "",
+        suggested: {category: m.category || null, condition: m.condition || null, specs: m.specs || {}}, draft: it.draft || {}, errors: j.errors};
     }
     case "save": {
       const ref = itemRef(d.itemId);
@@ -221,7 +227,13 @@ exports.ebayStore = onCall({region: REGION, secrets: [EBAY_APP_ID, EBAY_CERT_ID,
       await cref.update({started: true, startedAtMs: Date.now(), scanRequested: true});
       return view(uid);
     }
-    case "settings": await cref.update({keepPrices: d.keepPrices === true}); return view(uid);
+    case "settings": {
+      const u = {};
+      if (typeof d.keepPrices === "boolean") u.keepPrices = d.keepPrices;
+      if (typeof d.defaultCondition === "string") u.defaultCondition = M.cleanDraft({condition: d.defaultCondition}).condition || "";
+      if (!Object.keys(u).length) throw new HttpsError("invalid-argument", "Unknown setting.");
+      await cref.update(u); return view(uid);
+    }
     case "rescan": await cref.update({scanRequested: true}); return {ok: true};
     case "disconnect": {
       await db().runTransaction(async (tx) => {
@@ -230,6 +242,7 @@ exports.ebayStore = onCall({region: REGION, secrets: [EBAY_APP_ID, EBAY_CERT_ID,
         policy.adminLog(tx, db(), FieldValue.serverTimestamp(), {uid, name: conn.username, action: "store_disconnected", metadata: {source: "ebay"}});
       });
       const r = await S.takeOffSale(deps(), uid, "store_disconnected");
+      await emailOwner(uid, "EbayDisconnected", {username: conn.username, how: "seller"}, `ebay-disconnected-${uid}-${Date.now()}`);
       return {status: "disconnected", live: r.held};
     }
     default: throw new HttpsError("invalid-argument", "Unknown request.");
@@ -248,11 +261,13 @@ async function checkPermission(uid) {
     await sref.update({checkedAtMs: Date.now()});
   } catch (e) {
     if (e.code !== "permission_gone") return;
+    const c = (await db().doc(`ebayConnections/${uid}`).get()).data() || {};
     await db().doc(`ebayConnections/${uid}`).update({status: "needs_reauth", listingsPendingOffSale: true, offSaleReason: "ebay_permission_gone"});
+    await emailOwner(uid, "EbayDisconnected", {username: c.username, how: "ebay"}, `ebay-reauth-${uid}-${Date.now()}`);
   }
 }
 
-exports.ebayStoreRun = onSchedule({region: REGION, schedule: "17 * * * *", timeZone: "America/Chicago", secrets: [EBAY_APP_ID, EBAY_CERT_ID, STORE_TOKEN_KEY], timeoutSeconds: 540, memory: "512MiB", maxInstances: 1}, async () => {
+exports.ebayStoreRun = onSchedule({region: REGION, schedule: "17 * * * *", timeZone: "America/Chicago", secrets: [EBAY_APP_ID, EBAY_CERT_ID, STORE_TOKEN_KEY, RESEND_API_KEY], timeoutSeconds: 540, memory: "512MiB", maxInstances: 1}, async () => {
   const cfg = await S.readCfg(db());
   if (cfg.paused === true) return;
   const q = await db().collection("ebayConnections").where("status", "in", ["active", "needs_reauth", "disconnected"]).get();
@@ -300,3 +315,25 @@ exports._ebayAccountDeleted = async (uid) => {
     return true;
   } catch (e) { logger.warn("ebay account deletion step failed", {error: String(e && e.message).slice(0, 120)}); return false; }
 };
+
+async function emailOwner(uid, template, ctx, idempotencyKey) {
+  try {
+    const {email} = await require("./lib/emailRecipient").resolveUserEmail(uid, null, (u) => admin.auth().getUser(u));
+    if (!email) return false;
+    const Tpl = require(`./emails-build/transactional/${template}`);
+    await require("./lib/email").sendEmail({to: email, uid, subject: Tpl.subject(ctx), react: Tpl(ctx), category: "transactional", template, idempotencyKey});
+    return true;
+  } catch (e) { logger.error("store sync: email failed", {template, error: String((e && e.code) || (e && e.message) || "unexpected").slice(0, 120)}); return false; }
+}
+exports._emailOwner = emailOwner;
+
+exports.storeSyncDigest = onSchedule({region: REGION, schedule: "0 8 * * *", timeZone: "America/Chicago", secrets: [RESEND_API_KEY], timeoutSeconds: 300, memory: "256MiB", maxInstances: 1}, async () => {
+  const since = Date.now() - 864e5;
+  const q = await db().collection(policy.LOG).where("atMs", ">=", since).get();
+  const day = new Date().toISOString().slice(0, 10);
+  let sent = 0;
+  for (const g of require("./lib/storeSync/digest").group(q.docs.map((d) => d.data()))) {
+    if (await emailOwner(g.uid, "StoreSyncDaily", g.ctx, `store-digest-${g.uid}-${g.source}-${day}`)) sent++;
+  }
+  logger.info("storeSyncDigest", {rows: q.size, sent});
+});

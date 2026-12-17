@@ -225,7 +225,7 @@ async function publishOne(deps, itemId) {
       errors: {dailyLimit: err("daily_limit_reached"), photoLimit: err("photo_limit_reached"), photoShort: err("photo_fetch_failed")},
     });
     await settle(deps, ref, {state: "live", lastError: null, retryAtMs: null, publishAttempts: 0, endedReason: null, publishedAtMs: deps.now(),
-      listedPrice: v.value.price, sourcePrice: null, priceDiffers: false});
+      listedPrice: v.value.ask, sourcePrice: null, priceDiffers: false});
     await policy.record(deps, {uid: item.uid, source: SOURCE, kind: "added", title: v.value.title, itemId, listingId});
     return {state: "live", listingId};
   } catch (e) {

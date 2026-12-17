@@ -283,3 +283,29 @@ test("the seller's form can only send known fields", () => {
   assert.deepEqual(d.specs, {flex: "S"});
   assert.equal(d.price, undefined); assert.equal(d.uid, undefined);
 });
+
+test("admin: the limit is set per seller and logged; bad numbers are refused; Activity says who did it", async () => {
+  const A = require("../../lib/storeSync/admin");
+  const w = world();
+  const who = {uid: "admin1", email: "a@example.test"};
+  const r = await w.f.db.runTransaction((tx) => A.setCap(tx, w.f.db, {uid: "u1", cap: 250, who, reason: "trusted shop", name: "Fairway", serverNow: 1}));
+  assert.deepEqual(r, {before: null, after: 250});
+  assert.equal(w.f.store.get("storeCaps/u1").cap, 250);
+  const log = w.f.list("adminActions")[0];
+  assert.equal(log.action, "store_cap"); assert.equal(log.metadata.before, "Default (100)"); assert.equal(log.metadata.after, "250");
+  await assert.rejects(w.f.db.runTransaction((tx) => A.setCap(tx, w.f.db, {uid: "u1", cap: 2.5, who, reason: "x", name: "", serverNow: 1})), /whole number/);
+  const info = await A.storeInfo(w.f.db, "u1");
+  assert.equal(info.cap, 250); assert.equal(info.stores[0].source, "eBay");
+});
+
+test("daily email: one per seller and source, one line per item, unknown kinds dropped", () => {
+  const D = require("../../lib/storeSync/digest");
+  const g = D.group([{uid: "u1", source: "ebay", kind: "added", title: "A", itemId: "1"}, {uid: "u1", source: "ebay", kind: "added", title: "A", itemId: "1"},
+    {uid: "u1", source: "ebay", kind: "removed", title: "B", itemId: "2", reason: "Sold or ended on eBay"}, {uid: "u1", source: "shopify", kind: "held", title: "C"},
+    {uid: "u2", source: "ebay", kind: "weird", title: "D"}]);
+  assert.equal(g.length, 2);
+  const e = g.find((x) => x.source === "ebay").ctx;
+  assert.equal(e.source, "eBay"); assert.equal(e.added.length, 1); assert.equal(e.removed[0].reason, "Sold or ended on eBay");
+  const Tpl = require("../../emails-build/transactional/StoreSyncDaily");
+  assert.equal(Tpl.subject(e), "Your eBay sync: 1 added, 1 removed");
+});

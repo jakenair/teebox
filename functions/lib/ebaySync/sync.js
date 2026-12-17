@@ -215,6 +215,7 @@ async function detail(deps, B, it, conn, repeat) {
   const j = judge({...it, m}, conn, repeat);
   await it.ref.update({m, detailAtMs: deps.now(), state: j.state, why: j.why, errors: j.errors});
   Object.assign(it, {m, state: j.state});
+  if (j.state === "needs_info" && conn.started) await policy.record(deps, {uid: it.uid, source: SOURCE, kind: "held", title: m.title, reason: (j.why || [])[0], itemId: it.itemId});
 }
 
 async function goneOnEbay(deps, it, why) {
