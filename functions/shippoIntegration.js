@@ -113,6 +113,12 @@ async function quoteShippingCents(apiKey, listing, fromAddress, toAddress, cfg) 
   }
   const rate = pickRate(SP.filterCarriers(shipmentRes.body.rates, cfg), Number(parcel.weight));
   if (!rate) return {error: "no-rate"};
+  if (SP.isHighSingleQuote(parcelKey, Math.round(Number(rate.amount) * 100))) {
+    logger.warn("single-club shipping quote over $18", {listingId: (listing && listing.id) || null,
+      parcelKey, carrier: rate.provider || null, service: (rate.servicelevel && rate.servicelevel.name) || null,
+      cents: Math.round(Number(rate.amount) * 100), fromZip: String((fromAddress && fromAddress.zip) || "").slice(0, 3),
+      toZip: String((toAddress && toAddress.zip) || "").slice(0, 3)});
+  }
   return {
     cents: Math.round(Number(rate.amount) * 100),
     method: "live",
@@ -974,9 +980,24 @@ async function carrierQuoteForListing(db, listing, toAddr) {
         "unavailable",
         "Couldn't get a shipping rate right now. Please try again.");
   }
+  if (SP.isHighSingleQuote(q.parcelKey, q.cents)) await noteHighQuote(db, listing, toAddr, q);
   return {shippingCents: q.cents, method: q.method,
     carrier: q.carrier, service: q.service, category: cat,
     parcelKey: q.parcelKey, estimatedDays: q.estimatedDays == null ? null : q.estimatedDays};
+}
+
+// Counted on /admin/stats. Once per listing, destination area and day, however
+// often the buyer's form asks again. Never breaks a quote.
+async function noteHighQuote(db, listing, toAddr, q) {
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    const zip3 = String((toAddr && toAddr.zip) || "").replace(/\D/g, "").slice(0, 3) || "none";
+    const id = String((listing && listing.id) || "unknown").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 100);
+    await db.collection("shippingFlags").doc(`${day}_${id}_${zip3}`).create({listingId: id, zip3, cents: q.cents, parcelKey: q.parcelKey,
+      at: admin.firestore.FieldValue.serverTimestamp()});
+  } catch (e) {
+    if (!(e && e.code === 6)) logger.warn("shippingFlags not saved", {error: String(e && e.message || e)});
+  }
 }
 
 // Item total for a listing at a quantity (getShippingQuote has no PI yet).
@@ -1024,7 +1045,7 @@ exports.getShippingQuote = onCall(
         throw new HttpsError("not-found", "Listing not found.");
       }
       const listing = lSnap.data() || {};
-      return await quoteForListing(db, listing, toAddr, listingItemCents(listing, quantity));
+      return await quoteForListing(db, {...listing, id: listingId}, toAddr, listingItemCents(listing, quantity));
     },
 );
 
@@ -1102,7 +1123,7 @@ async function repriceCheckout(request) {
       if (!lSnap.exists) {
         throw new HttpsError("not-found", "Listing not found.");
       }
-      const q = await quoteForListing(db, lSnap.data() || {}, toAddr, itemCents);
+      const q = await quoteForListing(db, {...(lSnap.data() || {}), id: String(md.listingId)}, toAddr, itemCents);
 
       const amountCents = itemCents + q.shippingCents;
       await stripeClient.paymentIntents.update(paymentIntentId, {

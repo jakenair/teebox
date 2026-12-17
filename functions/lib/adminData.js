@@ -184,7 +184,7 @@ async function user(db, auth, uid, now) {
     db.collection("adminActions").where("metadata.sellerId", "==", uid).limit(500).get()]);
   const nameOf = (id) => /^guest_/.test(id) ? "Guest" : (accounts.names.get(id) || "Deleted account");
   const order = (o, other) => ({id: o.id, title: (base.byId.get(String(o.listingId)) || {title: "Listing no longer available"}).title, listingId: str(o.listingId, 128), cents: itemCents(o),
-    shippingCents: n(o.shippingCents), at: ms(o.createdAt), state: orderState(o), open: isOpen(o), otherId: /^guest_/.test(String(other || "")) ? "" : str(other, 128), other: nameOf(String(other || ""))});
+    shippingCents: n(o.shippingCents), at: ms(o.createdAt), state: orderState(o), open: isOpen(o), totalCents: n(o.amountCents) || Math.round(n(o.amount) * 100), canRefund: o.livemode === true && o.status === "paid" && !isRefunded(o), otherId: /^guest_/.test(String(other || "")) ? "" : str(other, 128), other: nameOf(String(other || ""))});
   const newest = (a, b) => b.at - a.at;
   const u = accounts.users.get(uid) || {};
   const mine = all.filter((o) => isReal(o));

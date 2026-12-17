@@ -18,7 +18,7 @@ const Notice = require(path.join(FN, "emails-build/transactional/AdminNotice"));
 const results = []; const check = (name, ok, detail) => { results.push(!!ok); console.log((ok ? "PASS " : "FAIL ") + name + (detail !== undefined && !ok ? "  " + JSON.stringify(detail).slice(0, 500) : "")); };
 const pass = crypto.randomBytes(18).toString("base64url"); // this run only
 const mails = []; const mail = async (o) => { mails.push(o); return true; };
-const x = {db, auth, mail};
+const refunds = []; const x = {db, auth, mail, refund: async (q, via) => { refunds.push({id: q.data.orderId, by: via.email, reason: via.reason}); return {amountCents: 12345, relisted: true}; }};
 
 const express = require(path.join(FN, "node_modules/express")); const app = express(); app.use(express.json());
 app.all(`/${PROJECT}/us-central1/:name`, async (req, res) => {
@@ -39,6 +39,7 @@ function adminPage() {
   let b = fs.readFileSync(path.join(REPO, "admin/stats/index.html"), "utf8");
   b = must(b, "connect-src 'self'", "connect-src 'self' " + LOCAL); b = must(b, "projectId: \"teebox-market\"", `projectId: "${PROJECT}"`);
   b = must(b, "import { initializeAuth,", "import { connectAuthEmulator, signInWithEmailAndPassword, initializeAuth,"); b = must(b, "import { getFunctions,", "import { connectFunctionsEmulator, getFunctions,");
+  b = must(b, "Date.now() - signedInAt < FRESH_MS", "!window.__stale && Date.now() - signedInAt < FRESH_MS"); b = must(b, "await reauthenticateWithPopup(auth.currentUser, new GoogleAuthProvider(), browserPopupRedirectResolver);", "window.__again = (window.__again || 0) + 1; if (window.__deny) throw new Error('closed');");
   return must(b, "let done = false;", `connectAuthEmulator(auth, '${AUTH}', { disableWarnings: true }); connectFunctionsEmulator(fns, '127.0.0.1', ${PORT});
 if (window.__signIn) await signInWithEmailAndPassword(auth, window.__signIn[0], window.__signIn[1]);
 let done = false;`);
@@ -149,6 +150,13 @@ const actions = async (a) => (await db.collection("adminActions").where("action"
     await pg.goto(BASE + "/admin/stats/#users/other"); await pg.waitForSelector(".facts"); check("another admin: no Ban button", await pg.locator("button:text-is('Ban account')").count() === 0);
     for (const uid of ["other", "mod", "me"]) { let m = ""; try { await h({op: "ban", uid, reason: "should fail"}); } catch (e) { m = e.message; } check(`server refuses to ban ${uid}`, /can't ban/.test(m) && !(await get("users/" + uid)).banned && !(await auth.getUser(uid)).disabled, m); }
     // ban
+    await pg.goto(BASE + "/admin/stats/#users/sam"); await pg.waitForSelector("button:text-is('Refund')"); check("refund: every paid order has a Refund button, refunded ones don't", await pg.evaluate(() => [...document.querySelectorAll(".rows li")].filter((li) => li.querySelector(".p")).every((li) => /Refunded ·/.test(li.innerText) === !li.querySelector("button"))));
+    await pg.locator("button:text-is('Refund')").first().click(); const rt = await pg.innerText("dialog"); check("refund: says the full amount with shipping and who is emailed", /\$105\.00 back, including shipping/.test(rt) && /buyer and the seller are both emailed/.test(rt), rt); await shot(pg, "desktop-refund");
+    await pg.click("dialog button:text-matches('^Refund')"); check("refund: needs a reason", refunds.length === 0 && /short reason/.test(await pg.innerText("dialog"))); await pg.fill("#why", "Buyer changed their mind"); await pg.click("dialog button:text-matches('^Refund')"); await pg.waitForSelector("dialog button:text-is('Done')");
+    check("refund: runs once, under the signed-in person", refunds.length === 1 && refunds[0].by === "me@example.test" && refunds[0].reason === "Buyer changed their mind", refunds); check("refund: fresh sign-in, no extra prompt", await pg.evaluate(() => !window.__again)); check("refund: result shown", /Refunded \$123\.45/.test(await pg.innerText("dialog"))); await pg.click("dialog button:text-is('Done')");
+    await pg.waitForSelector("button:text-is('Refund')"); await pg.evaluate(() => { window.__stale = true; window.__deny = true; }); await pg.locator("button:text-is('Refund')").first().click(); check("refund, old sign-in: says Google will ask again", /sign in again first/.test(await pg.innerText("dialog"))); await shot(pg, "desktop-refund-again");
+    await pg.fill("#why", "Buyer asked"); await pg.click("dialog button:text-matches('^Refund')"); await pg.waitForFunction(() => /Nothing was refunded/.test((document.querySelector("dialog") || {}).innerText || "")); check("refund, sign-in closed: nothing refunded", refunds.length === 1);
+    await pg.evaluate(() => { window.__deny = false; }); await pg.click("dialog button:text-matches('^Refund')"); await pg.waitForSelector("dialog button:text-is('Done')"); check("refund, signed in again: goes through", refunds.length === 2); await pg.click("dialog button:text-is('Done')");
     mails.length = 0; await pg.goto(BASE + "/admin/stats/#users/sam"); await pg.waitForFunction(() => /Sam Seller/.test((document.querySelector(".who") || {}).innerText || "")); await pg.click("button:text-is('Ban account')"); const warn = await pg.innerText("dialog"); check("ban: warns about the 2 open orders first", /2 open orders won't be touched/.test(warn) && /on its way/.test(warn), warn); await shot(pg, "desktop-ban-confirm");
     t = await act(pg, "Selling counterfeit clubs"); check("ban: result lists what happened", /Account banned/.test(t) && /4 listings came down/.test(t) && /2 open orders left as they were/.test(t), t); await doneBtn(pg); await pg.waitForSelector("button:text-is('Unban account')"); await shot(pg, "desktop-user-banned");
     const su = await auth.getUser("sam"); const sd = await get("users/sam"); check("ban: sign-in off, sessions ended, account marked", su.disabled && sd.banned === true && sd.banReason === "Selling counterfeit clubs" && Date.parse(su.tokensValidAfterTime) > Date.now() - 6e4);

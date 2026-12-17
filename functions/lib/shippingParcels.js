@@ -30,6 +30,21 @@ const CLUB_BOXES = {
 };
 const CLUB_BOX_KEYS = Object.keys(CLUB_BOXES);
 
+// ── One club (2026-12-17) ───────────────────────────────────────────────
+// A single club used to be quoted in the 48 x 8 x 8, 7 lb bundle box, which
+// carriers bill by size ($29 for a junior iron). One club now gets a box its
+// own shape. 2-3 clubs together still use CLUB_BOXES.single.
+const SLIM_BOXES = {
+  iron42: {short: "Club box, short", parcel: {length: "42", width: "4", height: "4", weight: "2"}},
+  iron48: {short: "Club box", parcel: {length: "48", width: "4", height: "4", weight: "3"}},
+  wood48: {short: "Wood or mallet box", parcel: {length: "48", width: "6", height: "6", weight: "4"}},
+};
+// 4-7 clubs (2026-12-17). Orders quoted before keep "clubs:partial" (48 x 10 x 8, 12 lb).
+const PARTIAL_KEY = "clubs:partial48";
+const PARTIAL_PARCEL = {length: "48", width: "8", height: "6", weight: "9"};
+const SLIM_MAX_CLUB_IN = 39; // a 42" box leaves room for padding at both ends
+const SINGLE_QUOTE_FLAG_CENTS = 1800;
+
 // Every other category keeps one box (r181 values, unchanged).
 const CATEGORY_PARCELS = {
   apparel: {length: "12", width: "10", height: "1", weight: "1"},
@@ -92,7 +107,7 @@ function classifyClubBox(listing) {
     const n = ironRangeCount(specs.setFrom, specs.setTo);
     if (n) return {box: boxForCount(n), source: "specs", confident: true, why: `iron set ${specs.setFrom}-${specs.setTo} = ${n} clubs`};
   }
-  const text = `${l.title || ""} ${l.desc || l.description || ""}`.replace(/\s+/g, " ");
+  const text = `${l.title || ""} ${l.desc || ""}`.replace(/\s+/g, " ");
   // "4-PW", "5 thru GW", "3-9"
   const range = text.match(/\b([2-7])\s*(?:-|–|to|thru|through)\s*(pw|aw|gw|sw|lw|9)\b/i);
   if (range) {
@@ -119,6 +134,33 @@ function classifyClubBox(listing) {
   return {box: "single", source: "default", confident: true, why: "single club"};
 }
 
+/** Club length in inches from the specs or the title/description, or null. */
+function clubLengthIn(l) {
+  const n = parseFloat(String((l.specs && l.specs.length) || ""));
+  if (n >= 20 && n <= 60) return n;
+  const m = `${l.title || ""} ${l.desc || l.description || ""}`
+      .match(/\b([2-5]\d(?:\.\d{1,2})?)\s*(?:"|”|″|''|-?\s?in(?:ch(?:es)?)?\b)/i);
+  const t = m ? parseFloat(m[1]) : NaN;
+  return t >= 28 && t <= 52 ? t : null;
+}
+
+// More than one club in a listing that picked "Single club or small bundle".
+// Title only: descriptions say "set" about hosels and grips.
+const BUNDLE_TITLE = /\b(wedges|irons|putters|drivers|hybrids|(?<!tiger )woods|clubs|pair|bundle|lot of|set of|\w+ set)\b|\b[2-9]\s*(?:x|pc|pcs|piece|clubs?)\b|\b\d{2}\s*°?\s*[/,&+]\s*\d{2}\b/i;
+const THIN_PUTTER = /^(blade|mid-mallet)$/i;
+
+/** Slim box key for a listing that is one club, or null (bundle, or too long). */
+function slimBoxFor(listing) {
+  const l = listing || {};
+  if (!SINGLE_CLUB_SPECS.includes(l.specCategory) || BUNDLE_TITLE.test(String(l.title || ""))) return null;
+  const len = clubLengthIn(l);
+  if (len && len > 47) return null;
+  const thin = l.specCategory === "single-iron" || l.specCategory === "wedge" ||
+    (l.specCategory === "putter" && THIN_PUTTER.test(String((l.specs && l.specs.headStyle) || "")));
+  if (!thin) return "wood48";
+  return len && len <= SLIM_MAX_CLUB_IN ? "iron42" : "iron48";
+}
+
 /**
  * The parcel a listing ships in.
  * @param {Object} listing {cat, specs, specCategory, title, desc}
@@ -128,6 +170,9 @@ function parcelForListing(listing) {
   const cat = String((listing && listing.cat) || "").toLowerCase();
   if (cat === "clubs") {
     const {box} = classifyClubBox(listing);
+    if (box === "partial") return {key: PARTIAL_KEY, parcel: withUnits(PARTIAL_PARCEL)};
+    const slim = box === "single" ? slimBoxFor(listing) : null;
+    if (slim) return {key: `clubs:${slim}`, parcel: withUnits(SLIM_BOXES[slim].parcel)};
     return {key: `clubs:${box}`, parcel: withUnits(CLUB_BOXES[box].parcel)};
   }
   if (CATEGORY_PARCELS[cat]) return {key: cat, parcel: withUnits(CATEGORY_PARCELS[cat])};
@@ -138,6 +183,8 @@ function parcelForListing(listing) {
 function parcelForKey(key) {
   const k = String(key || "");
   if (k.startsWith("clubs:") && CLUB_BOXES[k.slice(6)]) return withUnits(CLUB_BOXES[k.slice(6)].parcel);
+  if (k === PARTIAL_KEY) return withUnits(PARTIAL_PARCEL);
+  if (k.startsWith("clubs:") && SLIM_BOXES[k.slice(6)]) return withUnits(SLIM_BOXES[k.slice(6)].parcel);
   if (CATEGORY_PARCELS[k]) return withUnits(CATEGORY_PARCELS[k]);
   if (k === "default") return withUnits(DEFAULT_PARCEL);
   return null;
@@ -149,10 +196,24 @@ function describeParcel(p) {
   return `${p.length} × ${p.width} × ${p.height} in, up to ${p.weight} lb`;
 }
 
+/** "Ship in a box no bigger than 48 × 4 × 4 in, 3 lb or less packed." */
+function maxBoxLine(p) {
+  if (!p) return "";
+  return `Ship in a box no bigger than ${p.length} × ${p.width} × ${p.height} in, ${p.weight} lb or less packed.`;
+}
+
+/** True for a one-club (or small bundle) quote over $18: worth a look. */
+function isHighSingleQuote(key, cents) {
+  const k = String(key || "");
+  return (k === "clubs:single" || (k.startsWith("clubs:") && !!SLIM_BOXES[k.slice(6)])) && Number(cents) > SINGLE_QUOTE_FLAG_CENTS;
+}
+
 /** Seller-facing name for a parcel key ("Partial set / 4-7 clubs", "Bag"). */
 function boxName(key) {
   const k = String(key || "");
   if (k.startsWith("clubs:") && CLUB_BOXES[k.slice(6)]) return CLUB_BOXES[k.slice(6)].short;
+  if (k === PARTIAL_KEY) return boxName("clubs:partial");
+  if (k.startsWith("clubs:") && SLIM_BOXES[k.slice(6)]) return SLIM_BOXES[k.slice(6)].short;
   const names = {bags: "Bag box", shoes: "Shoe box", apparel: "Apparel mailer",
     accessories: "Accessories box", headcovers: "Headcover box", balls: "Ball box", default: "Small box"};
   return names[k] || "Box";
@@ -246,6 +307,12 @@ function shippoInsurance(insuredCents) {
 module.exports = {
   CLUB_BOXES,
   CLUB_BOX_KEYS,
+  SLIM_BOXES,
+  PARTIAL_KEY,
+  slimBoxFor,
+  clubLengthIn,
+  maxBoxLine,
+  isHighSingleQuote,
   CATEGORY_PARCELS,
   DEFAULT_PARCEL,
   classifyClubBox,

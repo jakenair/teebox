@@ -42,6 +42,9 @@ function deliveryWindow(days, nowMs) {
  * @param {Function} quote (db, listing, toAddr) → carrierQuoteForListing's shape
  */
 async function estimate(db, a, quote) {
+  // No ZIP: the price to the seller's own ZIP, the cheapest this box ships
+  // for. The site shows it as "from $X" (2026-12-17).
+  const lowest = !a.zip;
   const snap = await db.collection("listings").doc(a.listingId).get();
   const l = snap.exists ? snap.data() : null;
   if (!l || !["active", "pending"].includes(l.status)) throw new HttpsError("not-found", "This listing isn't available.");
@@ -50,18 +53,24 @@ async function estimate(db, a, quote) {
   const itemCents = SI.listingItemCents(l, 1);
   const parcelKey = SP.parcelForListing(l).key;
   const cfg = await SP.getShippingConfig(db);
-  const ref = db.doc(`shippingEstimates/${a.listingId}_${a.zip}`);
+  const seller = await db.collection("users").doc(String(l.sellerId || "_")).get();
+  const fromAddr = SI.normalizeAddress((seller.exists ? seller.data() : {}).shippingFrom) || {};
+  const fromZip = String(fromAddr.zip || "").slice(0, 5);
+  const zip = lowest ? fromZip : a.zip;
+  if (!/^\d{5}$/.test(zip)) throw new HttpsError("failed-precondition", "No estimate for this seller yet.");
+  // Same seller, same box, same ZIP = same price, whatever the listing.
+  const ref = db.doc(`shippingEstimates/${l.sellerId}_${fromZip}_${parcelKey.replace(":", "-")}_${zip}`);
   const hit = await ref.get();
   let c = hit.exists ? hit.data() : null;
   if (!c || c.parcelKey !== parcelKey || a.nowMs - c.atMs > ESTIMATE_TTL_MS) {
     const [ip, all] = await Promise.all([guestRateLimit(db, FV, `est:${a.ip}`, LIMITS.ip, a.nowMs), guestRateLimit(db, FV, "est:all", LIMITS.all, a.nowMs)]);
     if (!ip.ok || !all.ok) throw new HttpsError("resource-exhausted", "Too many estimates. Try again in a few minutes.");
-    const q = await quote(db, l, {zip: a.zip, country: "US"});
+    const q = await quote(db, {...l, id: a.listingId}, {zip, country: "US"});
     c = {carrierCents: q.shippingCents, days: q.estimatedDays == null ? null : q.estimatedDays, parcelKey, atMs: a.nowMs};
-    await ref.set({...c, listingId: a.listingId, zip: a.zip, expireAt: new Date(a.nowMs + 7 * 864e5)});
+    await ref.set({...c, zip, expireAt: new Date(a.nowMs + 7 * 864e5)});
   }
   const p = SP.protectionFor(itemCents, cfg);
-  return {zip: a.zip, shippingCents: c.carrierCents, protectionCents: p.protectionCents, totalCents: c.carrierCents + p.protectionCents,
+  return {zip: lowest ? "" : zip, lowest, shippingCents: c.carrierCents, protectionCents: p.protectionCents, totalCents: c.carrierCents + p.protectionCents,
     ...deliveryWindow(c.days, a.nowMs)};
 }
 
@@ -71,7 +80,7 @@ exports.getShippingEstimate = onCall(
       const d = req.data || {};
       const listingId = String(d.listingId || ""); const zip = String(d.zip || "").trim();
       if (!/^[A-Za-z0-9_-]{6,64}$/.test(listingId)) throw new HttpsError("invalid-argument", "listingId required.");
-      if (!/^\d{5}$/.test(zip)) throw new HttpsError("invalid-argument", "Enter a 5-digit ZIP code.");
+      if (zip ? !/^\d{5}$/.test(zip) : d.lowest !== true) throw new HttpsError("invalid-argument", "Enter a 5-digit ZIP code.");
       const fwd = String((req.rawRequest && req.rawRequest.headers["x-forwarded-for"]) || "").split(",")[0].trim();
       return estimate(admin.firestore(), {listingId, zip, ip: fwd || (req.rawRequest && req.rawRequest.ip) || "unknown", nowMs: Date.now()}, SI.carrierQuoteForListing);
     },

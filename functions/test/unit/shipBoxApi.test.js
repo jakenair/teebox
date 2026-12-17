@@ -12,5 +12,5 @@ test("shipBox from a partner: optional, one of three, and it drives the parcel",
   const v = go({shipBox: "full"});
   assert.equal(v.ok, true);
   assert.equal(P.parcelForListing({cat: "clubs", specs: v.value.specs}).key, "clubs:full");
-  assert.equal(P.parcelForListing({cat: "clubs", specCategory: "driver", specs: go({}).value.specs}).key, "clubs:single");
+  assert.equal(P.parcelForListing({cat: "clubs", specCategory: "driver", specs: go({}).value.specs}).key, "clubs:wood48");
 });

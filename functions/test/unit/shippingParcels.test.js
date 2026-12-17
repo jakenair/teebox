@@ -115,9 +115,10 @@ test("names + descriptions", () => {
 
 test("client box table matches the server", () => {
   const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "js", "app-auth.js"), "utf8");
-  for (const k of SP.CLUB_BOX_KEYS) {
+  assert.match(src, /single:\s*\{[^}]*48 × 6 × 6 in for one club, 48 × 8 × 8 in for 2-3/);
+  for (const k of ["partial48", "full"]) {
     const want = SP.describeParcel(SP.parcelForKey("clubs:" + k));
-    const re = new RegExp(`${k}:\\s*\\{[^}]*dims: '${want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'`);
+    const re = new RegExp(`${k.replace("48", "")}:\\s*\\{[^}]*dims: '${want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'`);
     assert.ok(re.test(src), `js/app-auth.js SHIP_BOXES.${k} should say "${want}"`);
   }
   const main = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "js", "app-main.js"), "utf8");
@@ -188,9 +189,9 @@ test("quoteShippingCents sends the box dims + weight for the listing", async () 
   };
   try {
     const q = await SI.quoteShippingCents("shippo_test_x", {cat: "clubs", specs: {shipBox: "partial"}}, {}, {});
-    assert.deepEqual(sent.parcels, [SP.parcelForKey("clubs:partial")]);
+    assert.deepEqual(sent.parcels, [SP.parcelForKey("clubs:partial48")]);
     assert.equal(q.cents, 3410);
-    assert.equal(q.parcelKey, "clubs:partial");
+    assert.equal(q.parcelKey, "clubs:partial48");
     assert.equal(q.estimatedDays, 5);
     const flat = await SI.quoteShippingCents("k", {cat: "apparel"}, {}, {});
     assert.equal(flat.method, "flat");
@@ -206,4 +207,70 @@ test("carrier allow-list: quote and label use the same purchasable carriers", ()
   assert.deepEqual(SP.filterCarriers(rates, SP.cleanConfig({carriers: ["usps"]})).map((r) => r.provider), ["USPS"]);
   assert.deepEqual(SP.cleanConfig({carriers: ["USPS", 7, "<script>"]}).carriers, ["USPS"]);
   assert.equal(SI.pickRate(SP.filterCarriers(rates.map((r, i) => ({...r, object_id: "r" + i, servicelevel: {token: r.provider.toLowerCase() + "_ground", name: "Ground"}})), SP.cleanConfig({carriers: ["USPS"]})), 7).provider, "USPS");
+});
+
+// ── One club, its own box (2026-12-17) ──────────────────────────────────
+test("one club gets a box its own shape; bundles keep the old one", () => {
+  const k = (specCategory, title, specs = {}) => SP.parcelForListing({cat: "clubs", specCategory, title, specs: {shipBox: "single", ...specs}}).key;
+  assert.equal(k("single-iron", "Northwestern J.C. Snead Touring Pro 3 Iron – Junior, Steel, RH 35.5\""), "clubs:iron42");
+  assert.equal(k("single-iron", "Ping Eye 2 1 Iron 40\""), "clubs:iron48", "40in club does not go in a 42in box");
+  assert.equal(k("wedge", "Ping s259 54° 10 Bounce"), "clubs:iron48", "length unknown: the long box");
+  assert.equal(k("putter", "Ping B60", {headStyle: "Mid-mallet", length: "34\""}), "clubs:iron42");
+  assert.equal(k("putter", "Spider Tour", {headStyle: "Mallet", length: "34\""}), "clubs:wood48", "a mallet head is wider than 4in");
+  assert.equal(k("putter", "Mystery putter"), "clubs:wood48");
+  assert.equal(k("driver", "Qi10 9* 45.75 inches"), "clubs:wood48");
+  assert.equal(k("fairway", "Nike SQ 5 Wood – Tiger Woods 42\""), "clubs:wood48");
+  assert.equal(k("hybrid", "Halo XL 3 Hybrid"), "clubs:wood48");
+  assert.equal(k("putter", "Big Sur 49\" Putter", {headStyle: "Blade"}), "clubs:single", "too long for a 48in box");
+  assert.equal(k("wedge", "Vokey Wedge Set 52 56 60"), "clubs:single");
+  assert.equal(k("wedge", "Vokey 52/56 wedges"), "clubs:single");
+  assert.equal(k("single-iron", "2 irons, 5 and 7"), "clubs:single");
+  assert.equal(SP.parcelForListing({cat: "clubs", specCategory: "driver", specs: {shipBox: "full"}}).key, "clubs:full", "seller's bigger pick wins");
+  assert.deepEqual(SP.parcelForKey("clubs:iron48"), {length: "48", width: "4", height: "4", weight: "3", distance_unit: "in", mass_unit: "lb"});
+});
+
+test("label = quote: every key a quote can store gives back the same box", () => {
+  const samples = [["single-iron", "7 iron 37\""], ["wedge", "56 wedge"], ["driver", "Driver"], ["wedge", "Wedge set"]].map(([specCategory, title]) => ({cat: "clubs", specCategory, title}));
+  for (const l of [...samples, {cat: "clubs", specCategory: "iron-set", specs: {setFrom: "5", setTo: "PW"}}, {cat: "bags"}, {cat: "shoes"}, {cat: "apparel"}, {cat: "balls"}, {cat: "headcovers"}, {cat: "accessories"}, {cat: "x"}]) {
+    const q = SP.parcelForListing(l);
+    assert.deepEqual(SP.parcelForKey(q.key), q.parcel, q.key);
+    assert.match(SP.maxBoxLine(q.parcel), /^Ship in a box no bigger than /);
+    assert.ok(SP.boxName(q.key));
+  }
+  assert.equal(SP.maxBoxLine(SP.parcelForKey("clubs:iron48")), "Ship in a box no bigger than 48 × 4 × 4 in, 3 lb or less packed.");
+});
+
+test("partial sets: new box for new quotes, old orders keep theirs", () => {
+  assert.equal(SP.parcelForListing({cat: "clubs", specs: {shipBox: "partial"}}).key, "clubs:partial48");
+  assert.equal(SP.maxBoxLine(SP.parcelForKey("clubs:partial48")), "Ship in a box no bigger than 48 × 8 × 6 in, 9 lb or less packed.");
+  assert.deepEqual([SP.parcelForKey("clubs:partial").width, SP.parcelForKey("clubs:partial").weight], ["10", "12"]);
+  assert.equal(SP.boxName("clubs:partial48"), SP.boxName("clubs:partial"));
+});
+
+test("over $18 for one club is flagged, sets and bags are not", () => {
+  assert.equal(SP.isHighSingleQuote("clubs:iron42", 1801), true);
+  assert.equal(SP.isHighSingleQuote("clubs:iron42", 1800), false);
+  assert.equal(SP.isHighSingleQuote("clubs:single", 2910), true);
+  assert.equal(SP.isHighSingleQuote("clubs:partial", 4200), false);
+  assert.equal(SP.isHighSingleQuote("clubs:partial48", 2400), false);
+  assert.equal(SP.isHighSingleQuote("bags", 5800), false);
+});
+
+test("Sold tab box sizes match the server", () => {
+  const {TBShip} = (() => { const w = {}; const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "js", "ship-info.js"), "utf8");
+    new Function("window", src)(w); return w; })();
+  for (const [key, b] of Object.entries(TBShip.BOXES)) {
+    assert.equal(TBShip.maxBoxLine(key), SP.maxBoxLine(SP.parcelForKey(key)), key);
+    assert.equal(b.length, 4);
+  }
+  for (const key of [...Object.keys(SP.SLIM_BOXES).map((x) => "clubs:" + x), ...SP.CLUB_BOX_KEYS.map((x) => "clubs:" + x), ...Object.keys(SP.CATEGORY_PARCELS)]) assert.ok(TBShip.BOXES[key], key);
+});
+
+test("checkout hands over every field the box choice reads", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "index.js"), "utf8");
+  const at = src.indexOf("shipListing: {id: listingId"); assert.ok(at > 0);
+  const block = src.slice(at, src.indexOf("},\n        };", at));
+  const read = new Set(); const l = {cat: "clubs", specCategory: "wedge", title: "Wedge", desc: "35 in", specs: {}};
+  SP.parcelForListing(new Proxy(l, {get: (o, k) => { if (typeof k === "string") read.add(k); return o[k]; }}));
+  for (const k of read) assert.match(block, new RegExp(`\\b${k}:`), k);
 });

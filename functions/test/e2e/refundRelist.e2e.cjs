@@ -53,11 +53,13 @@ async function sold(lid, o = {}) {
   const r = await hook("payment_intent.succeeded", pi("pi_" + lid, lid)); assert.equal(r.s, 200);
   assert.equal((await get("orders/pi_" + lid)).status, "paid");
 }
+// The same, with a label already made: the refund parks it and asks.
+async function labelled(lid, o) { await sold(lid, o); await db.doc("orders/pi_" + lid).update({shippoTransactionId: "tx_" + lid}); }
 
 (async () => {
   // ── 1. a full refund takes the item off sale by default
   const soldCount = async () => ((await get("profiles/seller1")) || {}).salesCount;
-  await sold("a1"); assert.equal((await get("listings/a1")).status, "sold");
+  await labelled("a1"); assert.equal((await get("listings/a1")).status, "sold");
   assert.equal(await soldCount(), 1); assert.equal((await hook("payment_intent.succeeded", pi("pi_a1", "a1"))).s, 200); assert.equal(await soldCount(), 1);
   ok("profile sold count: 1 as soon as the payment lands, still 1 when Stripe sends it again");
   let r = await refund({orderId: "pi_a1"}); let l = await get("listings/a1"); let o = await get("orders/pi_a1");
@@ -81,10 +83,10 @@ async function sold(lid, o = {}) {
   ok("answering again changes nothing");
 
   // ── 3. No keeps it removed; closing the screen (no answer) keeps it removed
-  await sold("a2"); await refund({orderId: "pi_a2"});
+  await labelled("a2"); await refund({orderId: "pi_a2"});
   r = await refund({orderId: "pi_a2", relist: false}); l = await get("listings/a2");
   assert.deepEqual([r.relistOffer, r.result, l.status, l.removedReason], ["no", "kept-off", "removed", "refunded_not_relisted"]); ok("No: stays removed");
-  await sold("a3"); await refund({orderId: "pi_a3"}); l = await get("listings/a3");
+  await labelled("a3"); await refund({orderId: "pi_a3"}); l = await get("listings/a3");
   assert.deepEqual([l.status, (await get("orders/pi_a3")).relistOffer], ["removed", "pending"]); ok("no answer at all: stays removed");
   r = await refund({orderId: "pi_a2", relist: true}); assert.deepEqual([r.result, (await get("listings/a2")).status], ["relisted", "active"]); ok("a No can become a Yes later");
   r = await refund({orderId: "pi_a3", relist: true}); assert.deepEqual([r.result, (await get("listings/a3")).status], ["relisted", "active"]); ok("an unanswered question can be answered Yes later");
@@ -95,18 +97,18 @@ async function sold(lid, o = {}) {
   r = await refund({orderId: "pi_t1"}); l = await get("listings/t1");
   assert.deepEqual([r.relistOffer, l.status, l.removedReason, l.refundHoldOrderId], ["na", "removed", "counterfeit", undefined]); ok("taken down before the sale: refund leaves it removed, no question offered");
   r = await refund({orderId: "pi_t1", relist: true}); assert.deepEqual([r.result, (await get("listings/t1")).status], ["unchanged", "removed"]); ok("Yes on that order cannot restore it");
-  await sold("t2"); await refund({orderId: "pi_t2"}); await real.update(db, "t2", {removedReason: "counterfeit"}); // admin takes it down while the question is open
+  await labelled("t2"); await refund({orderId: "pi_t2"}); await real.update(db, "t2", {removedReason: "counterfeit"}); // admin takes it down while the question is open
   r = await refund({orderId: "pi_t2", relist: true}); l = await get("listings/t2");
   assert.deepEqual([r.relistOffer, r.result, l.status, l.removedReason], ["no", "unavailable", "removed", "counterfeit"]); ok("taken down after the refund: Yes cannot restore it");
-  await sold("t3"); await refund({orderId: "pi_t3"}); await db.doc("listings/t3").delete();
+  await labelled("t3"); await refund({orderId: "pi_t3"}); await db.doc("listings/t3").delete();
   r = await refund({orderId: "pi_t3", relist: true}); assert.deepEqual([r.result, await get("listings/t3")], ["unavailable", null]); ok("listing deleted meanwhile: Yes does not recreate it");
 
   // ── 5. double tap
-  await sold("d1"); CALLS.length = 0;
+  await labelled("d1"); CALLS.length = 0;
   const first = await refund({orderId: "pi_d1"}); r = await refund({orderId: "pi_d1"});
   assert.deepEqual([r.alreadyRefunded, r.refundId, r.status, r.fullRefund, r.relistOffer, r.amountCents], [true, first.refundId, "succeeded", true, "pending", 12345]);
   assert.equal(CALLS.length, 1); assert.equal((await get("listings/d1")).quantitySold, 0); ok("second tap after the first finished: 'already refunded', one Stripe refund, counters untouched");
-  await sold("d2"); CALLS.length = 0; slowMs = 700;
+  await labelled("d2"); CALLS.length = 0; slowMs = 700;
   const both = await Promise.allSettled([refund({orderId: "pi_d2"}), new Promise((res) => setTimeout(res, 150)).then(() => refund({orderId: "pi_d2"}))]); slowMs = 0;
   assert.deepEqual(both.map((x) => x.status), ["fulfilled", "fulfilled"], JSON.stringify(both.map((x) => x.reason && x.reason.message)));
   assert.deepEqual([both[0].value.alreadyRefunded, both[1].value.alreadyRefunded, both[1].value.refundId, both[1].value.relistOffer], [undefined, true, "re_pi_d2", "pending"]);
@@ -114,13 +116,13 @@ async function sold(lid, o = {}) {
   ok("second tap while the first is still at Stripe (the 12-10 case): no error, 'already refunded', one Stripe refund");
 
   // ── 6. multi-unit
-  await db.doc("listings/m1").set(L({quantity: 3, ...held("pi_m1")})); await hook("payment_intent.succeeded", pi("pi_m1", "m1"));
+  await db.doc("listings/m1").set(L({quantity: 3, ...held("pi_m1")})); await hook("payment_intent.succeeded", pi("pi_m1", "m1")); await db.doc("orders/pi_m1").update({trackingNumber: "1Z"});
   r = await refund({orderId: "pi_m1"}); l = await get("listings/m1");
   assert.deepEqual([r.relistOffer, l.status, l.quantitySold], ["pending", "active", 1]); ok("multi-unit with units left: listing stays on sale, refunded unit stays out of stock");
   r = await refund({orderId: "pi_m1", relist: true}); assert.deepEqual([r.result, (await get("listings/m1")).quantitySold], ["relisted", 0]); ok("Yes returns that unit to stock");
 
   // ── 7. who and when
-  await sold("w1");
+  await labelled("w1");
   await refused(refund({orderId: "pi_w1", relist: true}), "failed-precondition"); assert.equal((await get("orders/pi_w1")).status, "paid"); ok("Yes before any refund is refused and refunds nothing");
   await refused(refund({orderId: "pi_w1"}, "buyer1"), "permission-denied"); await refused(refund({orderId: "pi_w1"}, null), "unauthenticated");
   await refund({orderId: "pi_w1"}); await refused(refund({orderId: "pi_w1", relist: true}, "other"), "permission-denied"); assert.equal((await get("listings/w1")).status, "removed");
@@ -143,5 +145,31 @@ async function sold(lid, o = {}) {
   assert.equal(await soldCount(), n1); assert.equal((await get("users/seller1")).totalRevenue, live.amount); ok("delivery adds revenue and does not count the sale a second time");
   await db.doc("profiles/seller1").set({salesCount: 99}, {merge: true}); await fns.reconcileSellerStats.run({}); assert.equal(await soldCount(), n1); ok("the weekly check repairs a wrong count");
   assert.deepEqual([{status: "paid", sellerId: "x"}, {status: "paid", sellerId: "x", refunded: true}, {status: "refunded", sellerId: "x"}, {status: "paid"}, null].map(S.countsAsSale), [true, false, false, false, false]); ok("what counts as a sale");
+
+  // ── 10. never shipped: straight back on sale (2026-12-17)
+  await sold("n1"); r = await refund({orderId: "pi_n1"}); l = await get("listings/n1"); o = await get("orders/pi_n1");
+  assert.deepEqual([r.relistOffer, r.relisted, l.status, l.quantitySold, l.soldTo, l.removedReason, o.relistOffer], ["pending", true, "active", 0, undefined, undefined, "auto"]); ok("never shipped: active at once, and the app still asks");
+  r = await refund({orderId: "pi_n1", relist: true}); assert.deepEqual([r.relistOffer, r.result, (await get("listings/n1")).status], ["yes", "relisted", "active"]); ok("Yes after that: nothing changes");
+  await sold("n2"); await refund({orderId: "pi_n2"}); r = await refund({orderId: "pi_n2", relist: false}); l = await get("listings/n2");
+  assert.deepEqual([r.relistOffer, r.result, l.status, l.removedReason], ["no", "kept-off", "removed", "refunded_not_relisted"]); ok("No after that: off sale");
+  r = await refund({orderId: "pi_n2", relist: true}); assert.equal((await get("listings/n2")).status, "active"); ok("and a later Yes brings it back");
+  await db.doc("listings/n3").set(L({quantity: 3, ...held("pi_n3")})); await hook("payment_intent.succeeded", pi("pi_n3", "n3")); await refund({orderId: "pi_n3"});
+  assert.equal((await get("listings/n3")).quantitySold, 0); await refund({orderId: "pi_n3", relist: false}); l = await get("listings/n3"); assert.deepEqual([l.status, l.quantitySold], ["active", 1]); ok("several units: the unit returns, No takes only that unit out");
+  await sold("n4"); await db.doc("users/seller1").set({banned: true}, {merge: true}); await refund({orderId: "pi_n4"}); assert.equal((await get("listings/n4")).status, "removed"); await db.doc("users/seller1").set({banned: false}, {merge: true}); ok("banned seller: stays off sale");
+  await sold("n5", {cat: "clubs", specCategory: "putter"}); await refund({orderId: "pi_n5"}); l = await get("listings/n5"); assert.equal(l.status, "hidden", JSON.stringify(l)); ok("a club whose seller has no ship-from address waits on hold, not live");
+
+  // ── 11. the Admin page's refund: same code, logged under the person
+  const X = require(path.join(FN, "adminTools.js"))._internal; const person = {claims: {teamStats: true}};
+  const x = {db, auth: {getUser: async (uid) => ({uid, email: uid + "@example.test", customClaims: person.claims})}, mail: async () => true, refund: (q, via) => fns._runRefund(q, via)};
+  let age = 10; const asAdmin = (data, uid = "boss") => X.handle({data: {op: "refund", ...data}, auth: {uid, token: {teamStats: true, email: uid + "@example.test", email_verified: true, auth_time: Math.floor(Date.now() / 1000) - age}}, rawRequest: {}}, x);
+  await sold("z1"); CALLS.length = 0; r = await asAdmin({orderId: "pi_z1", reason: "Buyer asked"}); assert.deepEqual([r.cents, r.relisted, r.already, CALLS.length], [12345, true, false, 1]);
+  const logs = async () => (await db.collection("adminActions").where("action", "==", "refund_order").get()).docs.map((d) => d.data());
+  let g = await logs(); assert.equal(g.length, 1); assert.deepEqual([g[0].adminEmail, g[0].adminUid, g[0].targetId, g[0].reason, g[0].metadata.after, g[0].metadata.title], ["boss@example.test", "boss", "z1", "Buyer asked", "Refunded $123.45", "Visor"]);
+  assert.equal((await get("refunds/re_pi_z1")).actor, "admin"); ok("Admin refund: one Stripe refund, listing live, one log entry with who and why");
+  r = await asAdmin({orderId: "pi_z1", reason: "Buyer asked"}); assert.equal(r.already, true); assert.equal((await logs()).length, 1); assert.equal(CALLS.length, 1); ok("twice: already refunded, no second refund or entry");
+  await sold("z2"); await refused(asAdmin({orderId: "pi_z2", reason: ""}), "invalid-argument"); person.claims = {}; await refused(asAdmin({orderId: "pi_z2", reason: "Buyer asked"}), "not-found"); person.claims = {teamStats: true};
+  await refused(X.handle({data: {op: "refund", orderId: "pi_z2", reason: "Buyer asked"}, auth: {uid: "seller1", token: {}}, rawRequest: {}}, x), "not-found"); assert.equal((await get("orders/pi_z2")).status, "paid"); ok("no reason, removed access or not an admin: refused, nothing refunded");
+  age = 301; await refused(asAdmin({orderId: "pi_z2", reason: "Buyer asked"}), "failed-precondition"); age = NaN; await refused(asAdmin({orderId: "pi_z2", reason: "Buyer asked"}), "failed-precondition"); age = 10; assert.equal((await get("orders/pi_z2")).status, "paid"); ok("signed in over 5 minutes ago: refused, nothing refunded");
+  await refund({orderId: "pi_z2"}); assert.equal((await logs()).length, 1); assert.equal((await get("refunds/re_pi_z2")).actor, "seller"); ok("a seller's own refund is not in the admin log");
   console.log(`PASS ${n}`); process.exit(0);
 })().catch((e) => { console.error("FAIL", e); process.exit(1); });

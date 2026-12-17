@@ -19,5 +19,5 @@ export CALLABLE_PORT="${CALLABLE_PORT:-5099}" SITE_PORT="${SITE_PORT:-8766}"
 # emulator suite running at the same time can clear a shared one.
 mkdir -p "$TMP/tmp"; export TMPDIR="$TMP/tmp"
 cd "$TMP"
-npx --yes firebase-tools emulators:exec --config "$TMP/firebase.json" --only firestore,auth,storage --project=demo-teebox \
+npx --yes firebase-tools@14 emulators:exec --config "$TMP/firebase.json" --only firestore,auth,storage --project=demo-teebox \
   "node $HERE/testListingsHidden.e2e.cjs"

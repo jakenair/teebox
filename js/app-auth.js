@@ -2812,8 +2812,8 @@
   // (functions/lib/shippingParcels.js CLUB_BOXES) quotes the buyer and buys the
   // label for this exact size, so the two tables must match.
   window.SHIP_BOXES = {
-    single:  { name: 'Single club or small bundle', sub: '1-3 clubs', dims: '48 × 8 × 8 in, up to 7 lb' },
-    partial: { name: 'Partial set', sub: '4-7 clubs', dims: '48 × 10 × 8 in, up to 12 lb' },
+    single:  { name: 'Single club or small bundle', sub: '1-3 clubs', dims: '48 × 6 × 6 in for one club, 48 × 8 × 8 in for 2-3' },
+    partial: { name: 'Partial set', sub: '4-7 clubs', dims: '48 × 8 × 6 in, up to 9 lb' },
     full:    { name: 'Full set or oversized', sub: '8+ clubs', dims: '48 × 14 × 10 in, up to 22 lb' },
   };
   const SHIP_BOX = { k: 'shipBox', label: 'What\'s in the box', type: 'box', req: 1 };
@@ -2929,11 +2929,11 @@
   function renderShipBoxField(f) {
     const id = 'spec_' + f.k;
     const opts = Object.entries(window.SHIP_BOXES).map(([v, b]) =>
-      `<label class="ship-box-opt" data-ship-box="${v}"><input type="radio" name="shipBoxPick" value="${v}" data-action="pick-ship-box">${window.TBShip ? window.TBShip.boxSvg(v) : ''}<span><span class="ship-box-name">${b.name} (${b.sub})</span><span class="ship-box-sub">Ships in a ${b.dims} box</span></span></label>`).join('');
+      `<label class="ship-box-opt" data-ship-box="${v}"><input type="radio" name="shipBoxPick" value="${v}" data-action="pick-ship-box">${window.TBShip ? window.TBShip.boxSvg(v) : ''}<span><span class="ship-box-name">${b.name} (${b.sub})</span><span class="ship-box-sub">Up to ${b.dims}</span></span></label>`).join('');
     return `<div class="form-row"><label id="${id}_label">${f.label}${f.req ? ' *' : ''}</label>` +
       `<input type="hidden" id="${id}" name="${id}" data-tb-field="${id}" />` +
       `<div class="ship-box-picker" role="radiogroup" aria-labelledby="${id}_label">${opts}</div>` +
-      `<div class="ship-box-help">Pick the box you'll ship in. The buyer pays shipping for this size, and the label is made for it.</div>${window.TBShip ? window.TBShip.packingHtml('clubs') : ''}</div>`;
+      `<div class="ship-box-help">Pick the box you'll ship in. The buyer pays shipping for this size, and the label is made for it. Your sold email gives the exact biggest box you can use.</div>${window.TBShip ? window.TBShip.packingHtml('clubs') : ''}</div>`;
   }
   window.syncShipBoxPicker = function () {
     const hid = document.getElementById('spec_shipBox');

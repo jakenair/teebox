@@ -12,21 +12,36 @@
 //  - a listing that was taken down for any other reason is never offered and
 //    never restored (same as before).
 
+// 2026-12-17 (Jake): an order that never shipped goes straight back on sale,
+// offer "auto"; the seller can still say No, which takes it down again. Once a
+// label or tracking exists the item may be in the mail, so it is parked and
+// asked as before. A banned seller's item is parked too.
+
 const PENDING = "refunded_relist_pending";
 const DECLINED = "refunded_not_relisted";
 const SALE_FIELDS = ["soldAt", "soldTo", "orderId"];
 
 const int = (v, min) => Math.max(min, Number(v) || 0);
 
+/** True when the item left, or may have left, the seller. */
+function mayHaveShipped(o) {
+  const x = o || {};
+  return !!(x.shippedAt || x.deliveredAt || x.trackingNumber || x.shippoTransactionId || x.shippingLabelUrl ||
+    /^(shipped|delivered|in_transit|out_for_delivery)$/.test(String(x.fulfillmentStatus || "")) || /^(shipped|delivered)$/.test(String(x.shippingStatus || "")));
+}
+
 /**
  * @param {object} l listing before the refund
  * @param {number} qty units on the refunded order
  * @param {string} orderId
- * @return {{set: object, del: string[], offer: string}} offer: "pending" | "na"
+ * @param {boolean} auto put it back on sale now (never shipped, seller in good standing)
+ * @return {{set: object, del: string[], offer: string}} offer: "auto" | "pending" | "na"
  */
-function afterFullRefund(l, qty, orderId) {
+function afterFullRefund(l, qty, orderId, auto = false) {
   const nextSold = Math.max(0, int(l.quantitySold, 0) - qty);
   const status = l.status || "active";
+  if (auto && status === "sold") return {set: {quantitySold: nextSold, status: "active"}, del: SALE_FIELDS, offer: "auto"};
+  if (auto && (status === "active" || status === "pending")) return {set: {quantitySold: nextSold}, del: [], offer: "auto"};
   if (status === "sold") {
     return {set: {quantitySold: nextSold, status: "removed", removedReason: PENDING, refundHoldOrderId: orderId},
       del: SALE_FIELDS, offer: "pending"};
@@ -62,4 +77,16 @@ function decide(l, qty, orderId, yes) {
   return {set: {}, del: [], result: yes ? "unavailable" : "kept-off"};
 }
 
-module.exports = {afterFullRefund, decide, PENDING, DECLINED};
+/**
+ * The seller's answer after an automatic relist. Yes changes nothing (it is
+ * already on sale); No takes that unit off sale, and a later Yes can undo it.
+ */
+function decideAuto(l, qty, orderId, yes) {
+  if (yes) return {set: {}, del: [], result: l && (l.status === "active" || l.status === "pending") ? "relisted" : "unavailable"};
+  if (!l || (l.status !== "active" && l.status !== "pending")) return {set: {}, del: [], result: "kept-off"};
+  const sold = int(l.quantitySold, 0);
+  if (int(l.quantity, 1) - sold > qty) return {set: {quantitySold: sold + qty}, del: [], result: "kept-off"};
+  return {set: {status: "removed", removedReason: DECLINED, refundHoldOrderId: orderId}, del: [], result: "kept-off"};
+}
+
+module.exports = {mayHaveShipped, decideAuto, afterFullRefund, decide, PENDING, DECLINED};

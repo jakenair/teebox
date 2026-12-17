@@ -678,7 +678,23 @@ exports.onRefundEmail = onDocumentCreated(
       const orderSnap = await db.collection("orders").doc(refund.orderId).get();
       if (!orderSnap.exists) return;
       const order = {id: orderSnap.id, ...orderSnap.data()};
-      const {buyer} = await loadOrderParties(order);
+      const {buyer, seller, listing} = await loadOrderParties(order);
+      // An admin's refund: the seller didn't do it, so tell them (2026-12-17).
+      if (refund.actor === "admin") {
+        try {
+          const s = await resolvePartyEmail(seller, order.sellerId);
+          if (s.email) {
+            await sendOrderEmail({orderId: order.id, role: "seller"}, {
+              category: CATEGORIES.TRANSACTIONAL, templateCategory: "transactional", templateName: "RefundIssuedSeller",
+              to: s.email, uid: s.uid, ctx: {order, seller, listing, refund},
+            });
+          } else {
+            await recordEmailMiss({uid: s.uid, template: "RefundIssuedSeller", orderId: order.id, reason: "no seller email (auth + doc both empty)"});
+          }
+        } catch (e) {
+          logger.error("RefundIssuedSeller failed", {orderId: order.id, error: String(e && e.message || e)}); // the buyer's email still goes
+        }
+      }
       const {uid: buyerUid, email: buyerEmail} =
         await resolvePartyEmail(buyer, order.buyerId);
       if (!buyerEmail) {

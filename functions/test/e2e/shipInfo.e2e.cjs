@@ -19,17 +19,21 @@ const TS = admin.firestore.Timestamp;
 const L = (o) => ({title: "Irons", cat: "clubs", ask: 200, status: "active", sellerId: "s1", specs: {shipBox: "partial"}, ...o});
 (async () => {
   const now = Date.parse("2026-11-23T18:00:00Z");
+  await db.doc("users/s1").set({shippingFrom: {name: "S", line1: "1 A St", city: "Chicago", state: "IL", postal_code: "60601"}});
   await db.doc("listings/listE1").set(L()); await db.doc("listings/listE2").set(L({cat: "shoes"})); await db.doc("listings/listE3").set(L({status: "hidden"}));
   let calls = 0; const quote = async (_d, _l, to) => { calls++; assert.deepEqual(to, {zip: "90001", country: "US"}); return {shippingCents: 3870, estimatedDays: 4}; };
   const a = (id, o) => X.estimate(db, {listingId: id, zip: "90001", ip: "1.1.1.1", nowMs: now, ...o}, quote);
   let e = await a("listE1");
   assert.deepEqual([e.shippingCents, e.protectionCents, e.totalCents, e.from, e.to], [3870, 250, 4120, "2026-12-01", "2026-12-03"]); ok("estimate: carrier + protection, delivery window");
-  await a("listE1"); assert.equal(calls, 1); ok("cached per listing and ZIP");
+  await a("listE1"); assert.equal(calls, 1); await db.doc("listings/listE9").set(L()); await a("listE9"); assert.equal(calls, 1); ok("cached per seller, box and ZIP: another listing in the same box asks nobody");
+  let toLow = null; const low = await X.estimate(db, {listingId: "listE1", zip: "", ip: "1.1.1.1", nowMs: now}, async (_d, _l, to) => { toLow = to; return {shippingCents: 900, estimatedDays: 2}; });
+  assert.deepEqual([toLow.zip, low.lowest, low.zip, low.totalCents], ["60601", true, "", 900 + 250]); ok("no ZIP: the price to the seller's own ZIP, marked lowest");
+  await db.doc("listings/listE8").set(L({sellerId: "nozip"})); await assert.rejects(a("listE8", {zip: ""}), (x) => x.code === "failed-precondition"); ok("seller without a ship-from: no estimate");
   await db.doc("listings/listE1").update({ask: 90}); e = await a("listE1"); assert.equal(e.protectionCents, 0); assert.equal(calls, 1); ok("price change: protection follows, no new quote");
   await db.doc("listings/listE1").update({"specs.shipBox": "full"}); await a("listE1"); assert.equal(calls, 2); ok("box change: new quote");
   await a("listE1", {nowMs: now + 25 * 36e5}); assert.equal(calls, 3); ok("a day later: new quote");
   for (const [id, code] of [["listE2", "failed-precondition"], ["listE3", "not-found"], ["nothere1", "not-found"]]) { await assert.rejects(a(id), (x) => x.code === code); } ok("flat items, hidden and missing listings refused");
-  let limited = 0; for (let i = 0; i < 25; i++) { await db.doc("listings/rl" + i + "xxxxx").set(L()); try { await a("rl" + i + "xxxxx", {ip: "2.2.2.2"}); } catch (x) { if (x.code === "resource-exhausted") limited++; } }
+  let limited = 0; for (let i = 0; i < 25; i++) { await db.doc("users/rls" + i).set({shippingFrom: {name: "S", line1: "1 A St", city: "Chicago", state: "IL", postal_code: "60601"}}); await db.doc("listings/rl" + i + "xxxxx").set(L({sellerId: "rls" + i})); try { await a("rl" + i + "xxxxx", {ip: "2.2.2.2"}); } catch (x) { if (x.code === "resource-exhausted") limited++; } }
   assert.equal(limited, 5); ok("rate limited per IP");
   // tracking
   const order = (id, o) => db.doc("orders/" + id).set({buyerId: "b1", sellerId: "s1", listingId: "listE1", amount: 100, status: "paid", fulfillmentStatus: "awaiting_seller_shipment", livemode: true,

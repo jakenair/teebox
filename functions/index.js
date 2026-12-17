@@ -735,7 +735,7 @@ exports.createPaymentIntent = onRequest(
           storeSynced: listing.source === "shopify", // 2026-12-11: stock lives in the seller's own store
           // 2026-11-21: what the box classifier reads (clubs ship in one of
           // three boxes; see lib/shippingParcels.js).
-          shipListing: {cat: listing.cat || "", specs: listing.specs || {},
+          shipListing: {id: listingId, cat: listing.cat || "", specs: listing.specs || {},
             specCategory: listing.specCategory || "", title: listing.title || "",
             desc: listing.desc || "", sellerId: listing.sellerId},
         };
@@ -6469,7 +6469,13 @@ exports.refundOrder = onCall(
   // posthogSecret attached so `refund_issued` server-event can fire
   // after the Stripe refund + Firestore mirror succeed.
   {secrets: [stripeSecret, posthogSecret, OPS_ALERT_WEBHOOK]},
-  async (request) => {
+  (request) => runRefund(request),
+);
+// Also the Admin page's refund (adminTools op "refund"), which has already
+// checked the caller against Auth: `via` = {uid, email, reason}.
+// Non-enumerable, so deploys don't see another function.
+Object.defineProperty(exports, "_runRefund", {value: (request, via) => runRefund(request, via)});
+async function runRefund(request, via = null) {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign in required.");
     }
@@ -6494,8 +6500,8 @@ exports.refundOrder = onCall(
     // Dashboard directly — which bypassed our `refunds/{id}` mirror and
     // therefore skipped the RefundIssued email to the buyer.
     const callerEmail = (request.auth.token && request.auth.token.email) || null;
-    const isCallerSeller = pre.sellerId === request.auth.uid;
-    const isCallerAdmin = isAdminAuth(request.auth);
+    const isCallerSeller = !via && pre.sellerId === request.auth.uid;
+    const isCallerAdmin = !!via || isAdminAuth(request.auth);
     if (!isCallerSeller && !isCallerAdmin) {
       throw new HttpsError(
         "permission-denied",
@@ -6506,7 +6512,7 @@ exports.refundOrder = onCall(
     // controls already gate their actions). When an admin is refunding
     // someone else's order (and they're not also the seller), force a
     // fresh re-auth.
-    if (isCallerAdmin && !isCallerSeller) {
+    if (!via && isCallerAdmin && !isCallerSeller) {
       requireFreshAdminAuth(request);
     }
     const {relist} = request.data || {};
@@ -6525,8 +6531,11 @@ exports.refundOrder = onCall(
       status: "succeeded",
       amountCents: Number(o.refundedAmountCents || orderAmountCentsOf(o)),
       fullRefund: true,
-      relistOffer: o.relistOffer || "na",
+      relistOffer: asked(o.relistOffer || "na"),
+      ...(o.relistOffer === "auto" ? {relisted: true} : {}),
     });
+    // Every client version opens the "back on sale" question on "pending".
+    const asked = (offer) => offer === "auto" ? "pending" : offer;
     const orderAmountCentsOf = (o) => Number(o.amountCents ||
         Math.round(Number(o.amount || 0) * 100));
 
@@ -6543,14 +6552,14 @@ exports.refundOrder = onCall(
         const o = oSnap.data() || {};
         // "no" can still become "yes" later (a seller cannot reactivate a
         // removed listing any other way); "yes" and "na" are final.
-        if (o.relistOffer !== "pending" && o.relistOffer !== "no") {
+        if (!["pending", "no", "auto"].includes(o.relistOffer)) {
           return {relistOffer: o.relistOffer || "na", result: "unchanged"};
         }
         const lRef = o.listingId ?
           db.collection("listings").doc(o.listingId) : null;
         const lSnap = lRef ? await tx.get(lRef) : null;
         if (lSnap && lSnap.exists) VAULT.assertOpen(lSnap.data());
-        const d = refundRelist.decide(
+        const d = (o.relistOffer === "auto" ? refundRelist.decideAuto : refundRelist.decide)(
             lSnap && lSnap.exists ? lSnap.data() : null,
             Math.max(1, Number(o.quantity || 1)), orderId, relist);
         if (lRef && lSnap && lSnap.exists) applyListing(tx, lRef, d);
@@ -6659,6 +6668,7 @@ exports.refundOrder = onCall(
     //   (c) on final failure, writes a detectable refundReconcileNeeded marker
     //       and surfaces the error — never a silent drift.
     let relistOffer = "na";
+    let listingTitle = "";
     let mirrored = false;
     let lastMirrorErr = null;
     for (let attempt = 1; attempt <= 3 && !mirrored; attempt++) {
@@ -6685,6 +6695,9 @@ exports.refundOrder = onCall(
             listingSnap = await tx.get(listingRef);
             if (listingSnap.exists) VAULT.assertOpen(listingSnap.data());
           }
+          const sellerSnap = await tx.get(db.collection("users").doc(String(order.sellerId || "_")));
+          const l = listingSnap && listingSnap.exists ? listingSnap.data() : {};
+          listingTitle = String(l.title || order.listingTitle || "").slice(0, 140);
 
           const orderUpdate = {
             refundId: refund.id,
@@ -6707,7 +6720,8 @@ exports.refundOrder = onCall(
             let offer = "na";
             if (listingRef && listingSnap && listingSnap.exists) {
               const r = refundRelist.afterFullRefund(
-                  listingSnap.data(), qty, orderId);
+                  listingSnap.data(), qty, orderId,
+                  !refundRelist.mayHaveShipped(order) && (sellerSnap.data() || {}).banned !== true);
               applyListing(tx, listingRef, r);
               offer = r.offer;
             }
@@ -6715,6 +6729,17 @@ exports.refundOrder = onCall(
             relistOffer = offer;
           }
           tx.update(orderRef, orderUpdate);
+          // Admin refunds show in the Activity log under whoever did them.
+          if (isCallerAdmin && !isCallerSeller) {
+            const usd = `$${((refundAmountCents != null ? refundAmountCents : orderAmountCents) / 100).toFixed(2)}`;
+            tx.set(db.collection("adminActions").doc(`refund_${refund.id}`), {
+              adminUid: request.auth.uid, adminEmail: (via && via.email) || callerEmail || "", action: "refund_order",
+              targetType: "listing", targetId: String(listingId || ""), reason: (via && via.reason) || String(reason || "Refund").slice(0, 300),
+              metadata: {orderId, sellerId: String(order.sellerId || ""), title: listingTitle, before: "Paid",
+                after: `${isFullRefund ? "Refunded" : "Partly refunded"} ${usd}`},
+              performedAt: FV.serverTimestamp(),
+            });
+          }
         }));
         mirrored = true;
       } catch (mirrorErr) {
@@ -6757,6 +6782,9 @@ exports.refundOrder = onCall(
           "Your refund was issued, but updating the order failed. " +
           "Support has been notified to reconcile it.");
     }
+
+    // Back on sale still waits for the seller's ship-from address, like any relist.
+    if (relistOffer === "auto") await require("./lib/shipFromHold").recheck(db, FV, pre.listingId);
 
     // A full refund takes the sale off the seller's public sold count.
     if (isFullRefund) {
@@ -6852,10 +6880,10 @@ exports.refundOrder = onCall(
       status: refund.status,
       amountCents: refund.amount,
       fullRefund: isFullRefund,
-      relistOffer,
+      relistOffer: asked(relistOffer),
+      ...(relistOffer === "auto" ? {relisted: true} : {}),
     };
-  },
-);
+}
 
 // ─────────────────────────────────────────────────────────────
 // generateListingDescription + suggestListingPrice (Gemini) RETIRED

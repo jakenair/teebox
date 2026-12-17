@@ -44,14 +44,17 @@ const isRealOrder = (o) => o.livemode !== false && ![o.buyerId, o.sellerId, o.li
  * says how many were ours (`internal`), except views, where our signed-in team
  * is already left out.
  */
-function summarize({orders, listings, users, events, views, team}) {
+function summarize({orders, listings, users, events, views, team, flags = []}) {
   const real = orders.filter(isRealOrder);
   const kept = real.filter((o) => !isRefunded(o));
   const ours = (o) => D.teamOrder(o, team);
   const tally = (rows, f) => ({count: rows.length, internal: rows.filter(f).length});
+  // Buy Now is our add to cart. The app reports only the checkout that the same
+  // tap opens, so an app checkout counts as its add to cart too (2026-12-17).
   const ev = (type) => {
-    const rows = events.filter((e) => e.type === type);
-    return {...tally(rows, (e) => e.internal === true), unknown: rows.filter((e) => e.internal === null).length};
+    const all = events.filter((e) => e.type === type || (type === "add_to_cart" && e.type === "checkout_started" && e.platform === "ios"));
+    const rows = all.filter((e) => e.outsideUS !== true); // we only ship in the US
+    return {...tally(rows, (e) => e.internal === true), outsideUS: all.length - rows.length, unknown: rows.filter((e) => e.internal === null).length};
   };
   const people = users.filter((u) => !isTestUserDoc(u) && !TEST_ID.test(u.id) && (!team.known || team.known.has(u.id)));
   const purchases = {...tally(kept, ours), gmvCents: kept.reduce((a, o) => a + itemCents(o), 0), refunded: real.length - kept.length};
@@ -61,6 +64,8 @@ function summarize({orders, listings, users, events, views, team}) {
     revenueCents: kept.reduce((a, o) => a + n(o.platformFeeCents), 0),
     addToCarts: ev("add_to_cart"), checkouts, paymentDetails: ev("payment_details"),
     views: {count: views},
+    // One-club shipping quotes over $18 (shippoIntegration writes one per listing, area and day).
+    highQuotes: {count: flags.length, listings: new Set(flags.map((f) => f.listingId)).size},
     newListings: tally(listings.filter((l) => !isTestListingDoc(l, l.id)), (l) => team.uids.has(String(l.sellerId || ""))),
     signups: tally(people, (u) => team.uids.has(u.id)),
     conversion: checkouts.count ? purchases.count / checkouts.count : null,
@@ -74,7 +79,7 @@ function mergeFeed({listings, orders, events, info, team}) {
     ...listings.filter((l) => !isTestListingDoc(l, l.id)).map((l) => ({type: "listed", title: String(l.title || "Untitled").slice(0, 90),
       cents: Math.round(n(l.ask) * 100) || null, at: ms(l.createdAt), internal: team.uids.has(String(l.sellerId || ""))})),
     ...events.filter((e) => e.type === "add_to_cart").map((e) => ({type: "add_to_cart", title: item(e.listingId).title,
-      cents: e.valueCents || item(e.listingId).askCents, at: ms(e.at), internal: e.internal, platform: e.platform})),
+      cents: e.valueCents || item(e.listingId).askCents, at: ms(e.at), internal: e.internal, platform: e.platform, ...(e.outsideUS === true ? {outsideUS: true} : {})})),
     ...orders.filter(isRealOrder).map((o) => ({type: "purchased", title: item(o.listingId).title, cents: itemCents(o), at: ms(o.createdAt),
       internal: D.teamOrder(o, team), refunded: isRefunded(o)})),
   ].filter((x) => x.at).sort((a, b) => b.at - a.at).slice(0, FEED);
@@ -128,18 +133,19 @@ async function loadRange(db, range, now, team, use) {
     return Math.max(0, await count(q) - ours.reduce((a, b) => a + b, 0));
   };
   const listingCols = ["sellerId", "isTest", "isTestListing", "title", "status", "unavailable"];
-  const [orders, pub, priv, users, events, snaps] = await Promise.all([
+  const [orders, pub, priv, users, events, flags, snaps] = await Promise.all([
     rows("orders", "createdAt", "status", "refundedAt", "livemode", "buyerId", "sellerId", "listingId", "receiptEmail", "buyerEmail",
         "itemCents", "amountCents", "amount", "platformFeeCents"),
     rows("listings", "createdAt", ...listingCols), rows(vault.VAULT, "createdAt", ...listingCols),
     rows("users", "createdAt", "isTestAccount"),
-    rows(SE.COLLECTION, "at", "type", "internal"),
+    rows(SE.COLLECTION, "at", "type", "internal", "outsideUS", "platform"),
+    rows("shippingFlags", "at", "listingId"),
     days.length > 1 ? db.getAll(...days.slice(1).map((d) => db.doc(`metrics_daily/${d}`))) : [],
   ]);
   use(snaps.length);
   const saved = new Map(snaps.filter((s) => s.exists).map((s) => [s.id, n(s.data().demand && s.data().demand.listingViews)]));
   const perDay = await Promise.all(days.map((d) => saved.has(d) ? saved.get(d) : dayViews(d)));
-  return summarize({orders, listings: vault.mergeRows(pub, priv), users, events, team, views: perDay.reduce((a, b) => a + b, 0)});
+  return summarize({orders, listings: vault.mergeRows(pub, priv), users, events, flags, team, views: perDay.reduce((a, b) => a + b, 0)});
 }
 
 async function loadFeed(db, now, team, use) {

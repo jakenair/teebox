@@ -78,9 +78,9 @@ function OrderPlacedSeller({order = {}, seller = {}, listing = {}, shippoEnabled
 
       {box ? (
         <P>
-          <strong>Your label assumes: {box.name}</strong> ({box.dims}). Pack
-          within that size and weight. Measure the final packed box before you
-          drop it off; a bigger or heavier box costs more to ship.
+          <strong>{box.line}</strong> The buyer paid shipping for this
+          size and your label is made for it. Smaller is fine. Measure the
+          packed box before you drop it off.
         </P>
       ) : null}
 
@@ -105,7 +105,7 @@ function shipBoxFor(order, listing) {
     const key = order.shippingParcelKey ||
       (listing && listing.cat ? SP.parcelForListing(listing).key : null);
     const p = key ? SP.parcelForKey(key) : null;
-    return p ? {name: SP.boxName(key), dims: SP.describeParcel(p)} : null;
+    return p ? {name: SP.boxName(key), line: SP.maxBoxLine(p)} : null;
   } catch (_e) {
     return null;
   }

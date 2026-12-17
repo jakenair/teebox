@@ -623,7 +623,7 @@ exports.capiRelay = onCall(
         const who = {uid: auth && auth.uid, email: auth && auth.token && auth.token.email, claims: auth && auth.token};
         const saved = await statsEvents.record(admin.firestore(), admin.firestore.FieldValue.serverTimestamp(), {
           name: eventName, eventId, listingId: Array.isArray(sp.content_ids) ? sp.content_ids[0] : "",
-          valueCents: Number(sp.value) * 100, platform: "web", guest: !auth,
+          valueCents: Number(sp.value) * 100, platform: "web", guest: !auth, tz: d.tz,
           internal: !!gate.testEventCode || statsEvents.isOurs(who, relayCfg)});
         if (saved === "error") logger.warn("capiRelay: stats event not saved", {eventName});
       }

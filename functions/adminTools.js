@@ -7,10 +7,11 @@
  * that moment, so removing someone's access works at once.
  *
  * WHAT: pull / restore a listing, ban / unban an account, add / remove a
- * Featured Shop. Each needs a reason and is written to adminActions in the same
+ * Featured Shop, refund an order in full (through refundOrder's own code, which
+ * writes the log entry with the refund). Each needs a reason and is written to adminActions in the same
  * commit as the change. Nothing is deleted: a listing keeps its content and
  * remembers where it was (removedFrom), and restore or unban only brings back
- * what this page took down. Orders are never written.
+ * what this page took down. Only a refund changes an order.
  */
 "use strict";
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
@@ -22,6 +23,9 @@ const vault = require("./lib/listingVault");
 const {inCheckout} = require("./lib/checkoutHold");
 const {allowed} = require("./statsDashboard")._internal;
 const {RESEND_API_KEY, UNSUBSCRIBE_SECRET} = require("./lib/email");
+
+const {defineSecret} = require("firebase-functions/params");
+const {OPS_ALERT_WEBHOOK} = require("./opsAlert");
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_IDS = 100;
@@ -35,7 +39,8 @@ async function inChunks(list, size, fn) {
   return out;
 }
 
-const deps = () => ({db: admin.firestore(), auth: admin.auth(), mail: require("./lib/adminNoticeEmail").send});
+const deps = () => ({db: admin.firestore(), auth: admin.auth(), mail: require("./lib/adminNoticeEmail").send,
+  refund: (req, via) => require("./index")._runRefund(req, via)});
 const FV = () => admin.firestore.FieldValue;
 
 /** The audit entry. `write` is a transaction or batch, so it lands with the change or not at all. */
@@ -213,6 +218,23 @@ async function feature(d, who, x) {
   return {featured: on};
 }
 
+/** Money moves only within 5 minutes of signing in, like refundOrder's own admin path. */
+const FRESH_SECS = 300;
+function mustBeFresh(auth) {
+  const t = auth && auth.token && auth.token.auth_time;
+  if (!(Math.floor(Date.now() / 1000) - Number(t || NaN) <= FRESH_SECS)) {
+    throw new HttpsError("failed-precondition", "Please sign in again to refund this order. Nothing was refunded.", {reauthRequired: true});
+  }
+}
+
+async function refund(d, who, x, req) {
+  mustBeFresh(req.auth);
+  const reason = reasonOf(d);
+  if (typeof d.orderId !== "string" || !ID.test(d.orderId)) throw bad("Choose an order.");
+  const r = await x.refund({auth: req.auth, rawRequest: req.rawRequest, data: {orderId: d.orderId}}, {...who, reason});
+  return {already: r.alreadyRefunded === true, busy: r.inProgress === true, cents: r.amountCents, relisted: r.relisted === true};
+}
+
 function reasonOf(d) {
   const r = String(d.reason || "").replace(/\s+/g, " ").trim();
   if (r.length < 3) throw bad("Write a short reason.");
@@ -225,7 +247,7 @@ function idsOf(d) {
   return ids;
 }
 
-const ACTIONS = {pull, restore, ban, unban, feature};
+const ACTIONS = {pull, restore, ban, unban, feature, refund};
 const READS = {
   inventory: (d, x, now) => A.inventory(x.db, d, now),
   popular: (d, x, now) => A.popular(x.db, x.auth, d, now),
@@ -250,7 +272,7 @@ async function handle(req, x) {
   const me = await x.auth.getUser(req.auth.uid).catch(() => null);
   if (!me || me.disabled || (me.customClaims || {}).teamStats !== true) throw new HttpsError("not-found", "Not found");
   try {
-    const out = await ACTIONS[d.op](d, {uid: me.uid, email: me.email || ""}, x);
+    const out = await ACTIONS[d.op](d, {uid: me.uid, email: me.email || ""}, x, req);
     logger.info("adminTools action", {op: d.op, by: me.uid});
     return out;
   } finally {
@@ -258,6 +280,6 @@ async function handle(req, x) {
   }
 }
 
-exports.adminTools = onCall({region: "us-central1", memory: "512MiB", cpu: 1, timeoutSeconds: 540, maxInstances: 3, secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET]},
+exports.adminTools = onCall({region: "us-central1", memory: "512MiB", cpu: 1, timeoutSeconds: 540, maxInstances: 3, secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET, defineSecret("STRIPE_SECRET_KEY"), require("./lib/analytics").posthogSecret, OPS_ALERT_WEBHOOK]},
     (req) => handle(req, deps()));
 Object.defineProperty(exports, "_internal", {value: {handle}});
