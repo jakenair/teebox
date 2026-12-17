@@ -88,7 +88,7 @@ function world({products = [product(1)], paused = false, conn = {}} = {}) {
     [`shopifyConnections/${SHOP}`]: {shopDomain: SHOP, uid: "u1", status: "active", locationGid: LOC, currency: "USD", shopName: "Fairway Finds", ...conn},
     [`shopifySecrets/${SHOP}`]: sealedTokenFields(ring, SHOP, {accessToken: access, accessTokenExpiresAtMs: clock + 3600e3,
       refreshToken: "rt_" + crypto.randomBytes(8).toString("hex"), refreshTokenExpiresAtMs: clock + 90 * 864e5}),
-    "users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true},
+    "users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true, shippingFrom: {line1: "1 Main St", city: "Austin", state: "TX", postal_code: "78701"}},
     "users/u2": {sellerVerified: true, sellerAge18At: 1},
   });
   const stored = [];
@@ -208,14 +208,20 @@ test("publish while paused, or with text the filter refuses, makes no listing", 
 
 // ── phase 3 ─────────────────────────────────────────────────────────────────
 
-test("sync: Shopify's price and stock reach the listing; a sale on TeeBox not yet pushed is held back", async () => {
+test("sync: Shopify's stock reaches the listing, its price only with keep prices in sync; a sale on TeeBox not yet pushed is held back", async () => {
+  // 2026-12-17 brief: the price is copied at import only, unless the seller turns on "keep prices in sync".
   const w = world();
   const listingId = await publishLive(w);
   w.shop.st.price["gid://shopify/InventoryItem/21"] = "199.00";
   w.shop.st.stock["gid://shopify/InventoryItem/21"] = 5;
   assert.equal(await syncCore.syncItem(w.deps, IID(1)), "edited");
   let l = w.f.store.get("listings/" + listingId);
-  assert.equal(l.ask, 199); assert.equal(l.quantity, 5);
+  assert.equal(l.ask, 249.99); assert.equal(l.quantity, 5);
+  await w.f.db.doc(`shopifyConnections/${SHOP}`).update({keepPrices: true});
+  w.tick(61000);
+  assert.equal(await syncCore.syncItem(w.deps, IID(1)), "edited");
+  l = w.f.store.get("listings/" + listingId);
+  assert.equal(l.ask, 199);
   // TeeBox sells 2 that Shopify doesn't know yet, and the seller adds 1 in Shopify (5 -> 6):
   // TeeBox offers 6 - 2 = 4, never 6.
   w.f.store.set("listings/" + listingId, {...l, quantitySold: 2});
@@ -257,8 +263,8 @@ test("sync leaves a listing the seller ended in TeeBox ended, and a re-import do
   assert.equal(w.item(IID(1)).backInStock, false);
 });
 
-test("a price under TeeBox's floor ends the listing instead of leaving a stale price", async () => {
-  const w = world();
+test("with keep prices in sync, a price under TeeBox's floor ends the listing instead of leaving a stale price", async () => {
+  const w = world({conn: {keepPrices: true}});
   const listingId = await publishLive(w);
   w.shop.st.price["gid://shopify/InventoryItem/21"] = "2.00";
   assert.equal(await syncCore.syncItem(w.deps, IID(1)), "ended");
@@ -391,16 +397,17 @@ test("review list: the seller's items only, Shopify fields read-only, no conditi
   assert.equal((await publisher.listItems(w.deps, {uid: "u1", shop: SHOP})).paused, true);
 });
 
-test("disconnect: 'end' takes the Shopify listings off sale through reconcile; 'keep' leaves them", async () => {
-  for (const choice of ["end", "keep"]) {
+test("disconnect always takes the Shopify listings off sale through reconcile; a 'keep' request is ignored", async () => {
+  // 2026-12-17 brief: "synced listings come down cleanly"; keeping them is no longer offered.
+  for (const choice of ["end", "keep", undefined]) {
     const w = world();
     const listingId = await publishLive(w);
     await importer.recount(w.deps, SHOP);
     const r = await S.disconnect({...w.deps, flags: {enabled: true}}, {uid: "u1", data: {shopDomain: SHOP, listings: choice}});
-    assert.equal(r.listings, choice); assert.equal(r.live, 1);
+    assert.equal(r.listings, "end"); assert.equal(r.live, 1);
     assert.equal(w.f.store.get(`shopifySecrets/${SHOP}`), undefined, "tokens deleted");
     await syncCore.reconcileShop(w.deps, SHOP);
-    assert.equal(w.f.store.get("listings/" + listingId).status, choice === "end" ? "removed" : "active");
+    assert.equal(w.f.store.get("listings/" + listingId).status, "removed");
     assert.equal((await S.disconnect({...w.deps, flags: {enabled: true}}, {uid: "u1", data: {shopDomain: SHOP}})).already, true);
   }
 });
@@ -648,11 +655,14 @@ test("11b: an account with no Shopify shop costs two reads and writes nothing", 
   assert.equal(w.f.writes.length, n);
 });
 
-test("11c: a synced listing's price and stock are managed in Shopify until the shop is disconnected", async () => {
+test("11c: a synced listing's stock (and its price, with keep prices in sync) is managed in Shopify until the shop is disconnected", async () => {
   const w = world();
   const listingId = await publishLive(w);
   const l = w.f.store.get("listings/" + listingId);
-  assert.deepEqual(await managed.managedByShopify(w.f.db, listingId, l), {shopDomain: SHOP, itemId: IID(1)});
+  const m = await managed.managedByShopify(w.f.db, listingId, l);
+  assert.deepEqual(m, {shopDomain: SHOP, itemId: IID(1), keepPrices: false});
+  assert.deepEqual(managed.changedManagedFields(l, {price: 200, quantity: l.quantity + 1}, m), ["quantity"], "price is the seller's to change in TeeBox");
+  assert.deepEqual(managed.changedManagedFields(l, {price: 200, quantity: l.quantity}, {...m, keepPrices: true}), ["price"]);
   assert.deepEqual(managed.changedManagedFields(l, {price: 249.99, quantity: l.quantity}), []);
   assert.deepEqual(managed.changedManagedFields(l, {price: "249.990", quantity: l.quantity}), []);
   assert.deepEqual(managed.changedManagedFields(l, {price: 200, quantity: l.quantity + 1}), ["price", "quantity"]);
@@ -1069,7 +1079,8 @@ test("fix: a listing parked by a refund is not read as ended by the seller; reli
     assert.equal(await syncCore.syncItem(w.deps, IID(1)), "none");
     assert.deepEqual([w.item(IID(1)).state, w.item(IID(1)).listingRemovedBySeller], ["live", undefined]);
   }
-  // the seller says Yes: active again; Shopify's price change is followed
+  // the seller says Yes: active again; Shopify's price change is followed (keep prices in sync is on)
+  await w.f.db.doc(`shopifyConnections/${SHOP}`).update({keepPrices: true});
   w.f.store.set("listings/" + listingId, {...L(), status: "active", removedReason: FieldValue.delete()});
   const cur = L(); delete cur.removedReason; delete cur.refundHoldOrderId; w.f.store.set("listings/" + listingId, cur);
   w.shop.st.price[INV21] = "199.00"; w.tick(61000);
@@ -1156,4 +1167,73 @@ test("double sale: every outcome email renders and says the right thing", {skip:
     assert.ok(T.subject({...base, audience: "ops", stage}).length <= 50);
     assert.ok(T.subject({audience: "seller", stage}).length > 10);
   }
+});
+
+// ── settings-page callable (lib/shopify/store.js, 2026-12-17) ──────────────
+const store = require("../../lib/shopify/store");
+const call = (w, data, uid = "u1") => store.handle({...w.deps, flags: {enabled: true}}, {uid, data, deadlineMs: w.deps.now() + 60000});
+const publishQueued = async (w) => { for (const p of w.f.list("shopifyItems")) if (w.f.store.get(p).state === "publishing") await publisher.publishOne(w.deps, p.split("/")[1]); };
+
+test("store: the preview lists items and publishes nothing until Start syncing", async () => {
+  const w = world({products: [1, 2].map((n) => product(n))});
+  await importAll(w);
+  const v = await call(w, {op: "list", shop: SHOP});
+  assert.equal(v.started, false); assert.equal(v.items.length, 2);
+  assert.equal(w.f.list("listings").length, 0);
+  assert.doesNotMatch(JSON.stringify(v), /accessToken|refreshToken|Enc"/);
+});
+
+test("store: choosing a selection skips the rest; with payouts + ship-from the chosen ones publish", async () => {
+  const w = world({products: [1, 2].map((n) => product(n))});
+  await importAll(w);
+  for (const n of [1, 2]) await publisher.saveReview(w.deps, {uid: "u1", itemId: IID(n), draft: DRAFT});
+  const r = await call(w, {op: "start", shop: SHOP, itemIds: [IID(1)]});
+  assert.equal(r.skipped, 1);
+  assert.equal(w.item(IID(2)).state, "skipped");
+  await publishQueued(w);
+  assert.equal(w.item(IID(1)).state, "live");
+});
+
+test("store: nothing is queued while payouts or ship-from are missing", async () => {
+  const w = world();
+  await w.f.db.doc("users/u1").update({shippingFrom: null});
+  await importAll(w);
+  await publisher.saveReview(w.deps, {uid: "u1", itemId: IID(1), draft: DRAFT});
+  await call(w, {op: "start", shop: SHOP, all: true});
+  assert.notEqual(w.item(IID(1)).state, "publishing");
+  const v = await call(w, {op: "list", shop: SHOP});
+  assert.deepEqual(v.setup, {payouts: true, shipFrom: false});
+});
+
+test("store: a new shop stops at its cap; Admin's number per seller wins", async () => {
+  const w = world({products: [1, 2, 3].map((n) => product(n))});
+  w.f.store.set("storeCaps/u1", {cap: 2});
+  await importAll(w);
+  for (const n of [1, 2, 3]) await publisher.saveReview(w.deps, {uid: "u1", itemId: IID(n), draft: DRAFT});
+  await call(w, {op: "start", shop: SHOP, all: true});
+  assert.equal(w.f.list("shopifyItems").filter((p) => w.f.store.get(p).state === "publishing").length, 2);
+});
+
+test("store: keep prices in sync is a plain on/off; another seller can't change it", async () => {
+  const w = world();
+  await importAll(w);
+  assert.equal((await call(w, {op: "settings", shop: SHOP, keepPrices: true})).keepPrices, true);
+  assert.equal(w.f.store.get(`shopifyConnections/${SHOP}`).keepPrices, true);
+  await assert.rejects(call(w, {op: "settings", shop: SHOP, keepPrices: "yes"}));
+  await assert.rejects(call(w, {op: "settings", shop: SHOP, keepPrices: false}, "u2"));
+});
+
+test("store: disconnect takes synced listings down and tokens are deleted", async () => {
+  const w = world();
+  const listingId = await publishLive(w);
+  const r = await call(w, {op: "disconnect", shop: SHOP});
+  assert.equal(r.status, "disconnected");
+  assert.equal(w.f.store.get(`shopifySecrets/${SHOP}`), undefined);
+  assert.equal(w.f.store.get("listings/" + listingId).status, "removed");
+});
+
+test("store: unknown operations are refused", async () => {
+  const w = world();
+  await assert.rejects(call(w, {op: "publishEverything"}), /Unknown request/);
+  await assert.rejects(call(w, {op: "list"}, null), /Sign in/);
 });

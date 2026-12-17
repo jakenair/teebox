@@ -8832,7 +8832,7 @@ Object.assign(exports, require("./bulkListings"));
 // shop not in config/shopifySync.testShops and any account not in testUids
 // (lib/shopify/config.js). Exported by name, never the whole module. Secrets:
 // SHOPIFY_TOKEN_KEY and RESEND_API_KEY (see shopifySync.js). No payment code.
-{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyStockCheck", "shopifyRevokeWorker"]) exports[k] = s[k]; }
+{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyStockCheck", "shopifyRevokeWorker", "shopifyStore"]) exports[k] = s[k]; }
 // 2026-12-11: a confirmed double sale on a store-synced listing refunds the TeeBox buyer (lib/doubleSaleCore.js).
 exports.doubleSaleRefund = require("./doubleSaleRefund").doubleSaleRefund;
 // Turns the Seller API off at $100 of cloud spend. See budgetGuard.js.
