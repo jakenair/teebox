@@ -2098,6 +2098,10 @@ async function recordPaidOrder(pi, stripeClient) {
     return;
   }
 
+  // The seller's public sold count: recounted from orders, so a redelivery is
+  // harmless (and repairs a count that failed the first time).
+  await require("./lib/sellerSales").recountQuietly(db, sellerId, logger);
+
   // Early-out on redelivery so we never double-count rollups.
   if (alreadyProcessed) return;
 
@@ -3928,14 +3932,14 @@ exports.reconcileWatchlistCounts = onSchedule(
 
 // ─────────────────────────────────────────────────────────────
 // aggregateSellerStats (Firestore trigger)
-//   When an order transitions to fulfillmentStatus='delivered',
-//   roll up sales count + revenue onto the seller's profile.
+//   When an order transitions to fulfillmentStatus='delivered', roll up
+//   revenue onto the seller's account. The public sold count is separate:
+//   paid, non-refunded orders (lib/sellerSales).
 //   Idempotent on the before/after diff so re-writes don't
 //   double-count.
 // ─────────────────────────────────────────────────────────────
 // applySellerSaleStatsIdempotent — single, idempotent place to apply a sale's
-// seller stats (salesCount→public profile, totalRevenue+lastSaleAt→private
-// users/). Guarded by orders/{id}.sellerStatsApplied so it can be called from
+// seller stats (totalRevenue+lastSaleAt→private users/). Guarded by orders/{id}.sellerStatsApplied so it can be called from
 // multiple paths (the synchronous confirmOrderDelivered does it inline; this
 // helper backs the trigger) without ever double-counting. All in one
 // transaction: read the order, bail if already applied / not delivered, else
@@ -3953,8 +3957,6 @@ async function applySellerSaleStatsIdempotent(db, orderId) {
     const sellerId = o.sellerId;
     if (!sellerId) return {applied: false, reason: "no_seller"};
     const amount = Number(o.amount) || 0;
-    tx.set(db.collection("profiles").doc(sellerId),
-        {salesCount: admin.firestore.FieldValue.increment(1)}, {merge: true});
     tx.set(db.collection("users").doc(sellerId),
         {totalRevenue: admin.firestore.FieldValue.increment(amount),
           lastSaleAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
@@ -4081,6 +4083,13 @@ exports.aggregateSellerStats = onDocumentUpdated(
     try {
       const after = event.data && event.data.after && event.data.after.data();
       if (!after) return;
+      // Any path that refunds or un-refunds an order (seller, admin, double
+      // sale) moves the public sold count.
+      const S = require("./lib/sellerSales");
+      const before = event.data.before && event.data.before.data();
+      if (S.countsAsSale(before) !== S.countsAsSale(after)) {
+        await S.recountQuietly(admin.firestore(), after.sellerId, logger);
+      }
       if (after.fulfillmentStatus !== "delivered") return;
       if (after.sellerStatsApplied === true) return; // already counted inline
       const db = admin.firestore();
@@ -4097,40 +4106,31 @@ exports.aggregateSellerStats = onDocumentUpdated(
 );
 
 // reconcileSellerStats — weekly self-heal. Recomputes each seller's salesCount
-// (and totalRevenue) from the SOURCE OF TRUTH — orders with
-// fulfillmentStatus=='delivered' — and authoritatively corrects any drift
+// (paid, non-refunded orders: lib/sellerSales) and totalRevenue (orders with
+// fulfillmentStatus=='delivered') and authoritatively corrects any drift
 // (e.g. a count lost to a dropped #34 event before the synchronous path
 // existed). Authoritative overwrite, not increment. NOTE: full-scan of
-// delivered orders; fine at current volume — paginate / per-seller count()
+// orders; fine at current volume — paginate / per-seller count()
 // when the orders collection grows large.
 exports.reconcileSellerStats = onSchedule(
   {schedule: "0 5 * * 1", timeZone: "UTC", ...SCHEDULED_BATCH},
   async () => {
     const db = admin.firestore();
     const snap = await db.collection("orders")
-      .where("fulfillmentStatus", "==", "delivered").get();
+      .select("sellerId", "fulfillmentStatus", "amount").get();
     const bySeller = {};
     snap.forEach((d) => {
       const o = d.data() || {};
       const s = o.sellerId;
       if (!s) return;
-      if (!bySeller[s]) bySeller[s] = {count: 0, revenue: 0};
-      bySeller[s].count += 1;
-      bySeller[s].revenue += Number(o.amount) || 0;
+      if (!bySeller[s]) bySeller[s] = {revenue: 0};
+      if (o.fulfillmentStatus === "delivered") bySeller[s].revenue += Number(o.amount) || 0;
     });
     let healedCount = 0; let healedRevenue = 0;
     for (const [sellerId, agg] of Object.entries(bySeller)) {
       try {
-        const [pSnap, uSnap] = await Promise.all([
-          db.doc(`profiles/${sellerId}`).get(),
-          db.doc(`users/${sellerId}`).get(),
-        ]);
-        const curCount = Number((pSnap.data() || {}).salesCount) || 0;
-        if (curCount !== agg.count) {
-          await db.doc(`profiles/${sellerId}`).set(
-            {salesCount: agg.count}, {merge: true});
-          healedCount += 1;
-        }
+        if ((await require("./lib/sellerSales").recount(db, sellerId)).changed) healedCount += 1;
+        const uSnap = await db.doc(`users/${sellerId}`).get();
         const curRev = Number((uSnap.data() || {}).totalRevenue) || 0;
         if (Math.round(curRev) !== Math.round(agg.revenue)) {
           await db.doc(`users/${sellerId}`).set(
@@ -6756,6 +6756,11 @@ exports.refundOrder = onCall(
           "internal",
           "Your refund was issued, but updating the order failed. " +
           "Support has been notified to reconcile it.");
+    }
+
+    // A full refund takes the sale off the seller's public sold count.
+    if (isFullRefund) {
+      await require("./lib/sellerSales").recountQuietly(db, pre.sellerId, logger);
     }
 
     // ── Email producer for the buyer-facing refund email (audit #24).

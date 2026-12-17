@@ -103,9 +103,9 @@ async function applyTracking(db, orderRef, t) {
       u.deliveredAt = FV.serverTimestamp();
       u.deliveredSource = "carrier";
       u.sellerStatsApplied = true;
-      // Same stats as confirmOrderDelivered, behind the same marker.
+      // Same stats as confirmOrderDelivered, behind the same marker. The public
+      // sold count was made at payment (lib/sellerSales).
       if (o.sellerId && !o.sellerStatsApplied) {
-        tx.set(db.collection("profiles").doc(o.sellerId), {salesCount: FV.increment(1)}, {merge: true});
         tx.set(db.collection("users").doc(o.sellerId), {totalRevenue: FV.increment(Number(o.amount) || 0), lastSaleAt: FV.serverTimestamp()}, {merge: true});
       }
     }

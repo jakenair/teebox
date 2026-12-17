@@ -1054,8 +1054,6 @@ exports.autoConfirmDeliveryScheduler = onSchedule(
             // Mirror confirmOrderDelivered's seller stats — guarded by the
             // same idempotency marker so a stat can never be double-counted.
             if (_sellerId && !o.sellerStatsApplied) {
-              tx.set(db.collection("profiles").doc(_sellerId),
-                  {salesCount: admin.firestore.FieldValue.increment(1)}, {merge: true});
               tx.set(db.collection("users").doc(_sellerId),
                   {totalRevenue: admin.firestore.FieldValue.increment(_amount),
                     lastSaleAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
@@ -1449,10 +1447,8 @@ exports.confirmOrderDelivered = onCall(
           sellerStatsApplied: true,
         });
         if (_sellerId) {
-          // salesCount → PUBLIC profile; totalRevenue + lastSaleAt → owner-only
-          // users/ doc (privacy split preserved — rules are document-level).
-          tx.set(db.collection("profiles").doc(_sellerId),
-              {salesCount: admin.firestore.FieldValue.increment(1)}, {merge: true});
+          // totalRevenue + lastSaleAt: owner-only users/ doc. The public sold
+          // count was already made at payment (lib/sellerSales, 2026-12-17).
           tx.set(db.collection("users").doc(_sellerId),
               {totalRevenue: admin.firestore.FieldValue.increment(_amount),
                 lastSaleAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});

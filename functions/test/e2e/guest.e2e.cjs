@@ -361,6 +361,8 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("meta: guest checkout passes the test code to the order", gp.p.metadata.capiTestCode === "TEST12345" && order.capiTestCode === "TEST12345", {md: gp.p.metadata.capiTestCode, order: order && order.capiTestCode});
   const fbPurchase = await A.page.evaluate(() => (window.__fbqPending || []).filter((e) => e[1] === "Purchase"));
   check("meta: browser Purchase fires once, staff flag ignored, same id as the server's", fbPurchase.length === 1 && fbPurchase[0][3].eventID === "purchase_" + orderId && fbPurchase[0][2].value === 40, fbPurchase);
+  const gSeller = order.sellerId;
+  check("seller: sold count goes up at a guest payment", (await db.doc("profiles/" + gSeller).get()).data().salesCount === (await db.collection("orders").where("sellerId", "==", gSeller).where("status", "==", "paid").get()).size);
   check("listing: sold after guest payment", (await db.doc("listings/gPolo").get()).data().status === "sold");
   const successNote = await A.page.textContent("#orderConfirmBody");
   check("success sheet: tells guest to use the email link, no View Order button", /new\.guest@example\.test/.test(successNote) && !(await A.page.$('#orderConfirmBody [data-action="view-my-orders"]')), successNote.slice(0, 200));

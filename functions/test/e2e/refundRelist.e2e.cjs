@@ -56,13 +56,17 @@ async function sold(lid, o = {}) {
 
 (async () => {
   // ── 1. a full refund takes the item off sale by default
+  const soldCount = async () => ((await get("profiles/seller1")) || {}).salesCount;
   await sold("a1"); assert.equal((await get("listings/a1")).status, "sold");
+  assert.equal(await soldCount(), 1); assert.equal((await hook("payment_intent.succeeded", pi("pi_a1", "a1"))).s, 200); assert.equal(await soldCount(), 1);
+  ok("profile sold count: 1 as soon as the payment lands, still 1 when Stripe sends it again");
   let r = await refund({orderId: "pi_a1"}); let l = await get("listings/a1"); let o = await get("orders/pi_a1");
   assert.deepEqual([r.fullRefund, r.relistOffer, r.alreadyRefunded], [true, "pending", undefined]);
   assert.deepEqual([l.status, l.removedReason, l.refundHoldOrderId, l.quantitySold, l.soldAt, l.soldTo, l.orderId], ["removed", "refunded_relist_pending", "pi_a1", 0, undefined, undefined, undefined]);
   assert.deepEqual([o.status, o.refunded, o.relistOffer, o.refundId], ["refunded", true, "pending", "re_pi_a1"]);
   assert.ok(await get("refunds/re_pi_a1")); assert.equal(CALLS.length, 1);
   ok("full refund: listing removed (not active), order refunded, refund record written, one Stripe refund");
+  assert.equal(await soldCount(), 0); ok("profile sold count: a full refund takes it off");
   // no flag needed: this call sent nothing but the order id, like the live 2.6.5 app does
   ok("same result for a client that sends only the order id (older apps)");
 
@@ -123,7 +127,21 @@ async function sold(lid, o = {}) {
   ok("only the seller (or an admin) can refund or answer");
 
   // ── 8. partial refund is unchanged
-  await sold("p1"); r = await refund({orderId: "pi_p1", amount: 500}); l = await get("listings/p1"); o = await get("orders/pi_p1");
-  assert.deepEqual([r.fullRefund, l.status, l.quantitySold, o.status, o.partiallyRefunded, o.relistOffer], [false, "sold", 1, "paid", true, undefined]); ok("partial refund: listing stays sold, no question");
+  const beforeP1 = await soldCount();
+  await sold("p1"); r = await refund({orderId: "pi_p1", amount: 500}); assert.equal(await soldCount(), beforeP1 + 1); l = await get("listings/p1"); o = await get("orders/pi_p1");
+  assert.deepEqual([r.fullRefund, l.status, l.quantitySold, o.status, o.partiallyRefunded, o.relistOffer], [false, "sold", 1, "paid", true, undefined]); ok("partial refund: listing stays sold, no question, still counts as a sale");
+
+  // ── 9. sold count: one rule for every path
+  const S = require("../../lib/sellerSales"); const snapOf = (d) => ({data: () => d});
+  const all = (await db.collection("orders").where("sellerId", "==", "seller1").get()).docs.map((d) => d.data());
+  assert.equal(await soldCount(), all.filter((x) => x.status === "paid" && !x.refunded).length); ok("sold count equals paid, non-refunded orders after every case above");
+  const live = await get("orders/pi_p1"); const gone = {...live, status: "refunded", refunded: true, fulfillmentStatus: "refunded"}; const was = await soldCount();
+  await db.doc("orders/pi_p1").set(gone); await fns.aggregateSellerStats.run({params: {orderId: "pi_p1"}, data: {before: snapOf(live), after: snapOf(gone)}});
+  assert.equal(await soldCount(), was - 1); ok("a refund made by any other path is picked up by the order trigger");
+  const d1 = {...live, fulfillmentStatus: "shipped"}; await db.doc("orders/pi_p1").set(d1); await S.recount(db, "seller1"); const n1 = await soldCount();
+  const d2 = {...d1, fulfillmentStatus: "delivered"}; await db.doc("orders/pi_p1").set(d2); await fns.aggregateSellerStats.run({params: {orderId: "pi_p1"}, data: {before: snapOf(d1), after: snapOf(d2)}});
+  assert.equal(await soldCount(), n1); assert.equal((await get("users/seller1")).totalRevenue, live.amount); ok("delivery adds revenue and does not count the sale a second time");
+  await db.doc("profiles/seller1").set({salesCount: 99}, {merge: true}); await fns.reconcileSellerStats.run({}); assert.equal(await soldCount(), n1); ok("the weekly check repairs a wrong count");
+  assert.deepEqual([{status: "paid", sellerId: "x"}, {status: "paid", sellerId: "x", refunded: true}, {status: "refunded", sellerId: "x"}, {status: "paid"}, null].map(S.countsAsSale), [true, false, false, false, false]); ok("what counts as a sale");
   console.log(`PASS ${n}`); process.exit(0);
 })().catch((e) => { console.error("FAIL", e); process.exit(1); });

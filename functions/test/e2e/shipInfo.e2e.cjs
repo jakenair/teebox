@@ -46,8 +46,8 @@ const L = (o) => ({title: "Irons", cat: "clubs", ask: 200, status: "active", sel
   await run("DELIVERED"); o = await get("o1");
   assert.deepEqual([o.fulfillmentStatus, o.deliveredSource, o.sellerStatsApplied], ["delivered", "carrier", true]); assert.ok(o.deliveredAt);
   assert.deepEqual(sent.slice(1).map((s) => s.template).sort(), ["DeliveredBuyer", "DeliveredSeller"]);
-  assert.equal((await db.doc("profiles/s1").get()).data().salesCount, 1); assert.equal((await db.doc("users/s1").get()).data().totalRevenue, 100); ok("delivered: both emailed, seller stats once");
-  await run("DELIVERED"); await run("TRANSIT"); assert.equal((await get("o1")).fulfillmentStatus, "delivered"); assert.equal((await db.doc("profiles/s1").get()).data().salesCount, 1); assert.equal(sent.length, 3); ok("late or repeated scans never move it back or count twice");
+  assert.equal((await db.doc("profiles/s1").get()).exists, false); assert.equal((await db.doc("users/s1").get()).data().totalRevenue, 100); ok("delivered: both emailed, seller stats once");
+  await run("DELIVERED"); await run("TRANSIT"); assert.equal((await get("o1")).fulfillmentStatus, "delivered"); assert.equal((await db.doc("users/s1").get()).data().totalRevenue, 100); assert.equal(sent.length, 3); ok("late or repeated scans never move it back or count twice");
   let asked = 0; await X.handleTracking(db, {carrier: "usps", number: "SELLER1"}, {track: async () => { asked++; }, notify: async () => {}}); assert.equal(asked, 0); ok("a number the seller typed in is never looked up");
   await order("o3", {trackingNumber: "REF1", refunded: true}); await X.handleTracking(db, {carrier: "usps", number: "REF1"}, {track: async () => track("DELIVERED")("usps", "9400TEST1"), notify: async () => { throw new Error("no"); }});
   assert.equal((await get("o3")).fulfillmentStatus, "awaiting_seller_shipment"); ok("refunded orders don't move");
