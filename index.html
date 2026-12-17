@@ -4248,6 +4248,14 @@ window.tbEvent = function (name, surface) {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2322402b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
   .browse-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
   .browse-chips[hidden] { display: none; }
+  .browse-kinds { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .browse-kinds[hidden] { display: none; }
+  .browse-kind { flex: none; white-space: nowrap; min-height: 40px; }
+  .browse-kind-n { margin-left: 2px; opacity: .65; font-weight: 500; font-variant-numeric: tabular-nums; }
+  @media (max-width: 900px) {
+    .browse-kinds { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
+    .browse-kinds::-webkit-scrollbar { display: none; }
+  }
   .browse-chip { display: inline-flex; align-items: center; gap: 6px; position: relative; background: var(--green-50, #edf6ee); border: 1px solid var(--green-400, #7fbf95); color: var(--green-900); border-radius: 999px; padding: 5px 10px; font-family: var(--font-body); font-size: 12px; font-weight: 600; cursor: pointer; }
   .browse-chip .af-x { font-size: 14px; line-height: 1; color: var(--green-700); }
   .browse-clear-all { background: none; border: 0; color: var(--gray-700); text-decoration: underline; font-family: var(--font-body); font-size: 12.5px; font-weight: 600; padding: 6px 4px; cursor: pointer; }
@@ -9525,12 +9533,14 @@ window.tbEvent = function (name, surface) {
           <label class="browse-sort">
             <span class="browse-sort-label">Sort</span>
             <select id="browseSort" aria-label="Sort results">
+              <option value="best" hidden disabled>Best match</option>
               <option value="newest">Newest</option>
               <option value="price-asc">Price: low to high</option>
               <option value="price-desc">Price: high to low</option>
             </select>
           </label>
         </div>
+        <div class="browse-kinds" id="browseKinds" role="group" aria-label="Filter by category" hidden></div>
         <div class="browse-chips" id="browseChips" hidden></div>
         <div class="browse-res-layout">
           <div class="browse-filter-backdrop" id="browseFilterBackdrop" data-action="browse-close-filters"></div>

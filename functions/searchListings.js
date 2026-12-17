@@ -2,7 +2,7 @@
  * functions/searchListings.js — search over every live listing (2026-12-14).
  *
  *   GET /searchListings?q=scotty&cat=putter&brand=Ping   (all optional)
- *   -> {total, items: [card, …], shops: [{id, name, avatar, listings}]}   newest first; shops only with q
+ *   -> {total, items: [card, …], shops: [{id, name, avatar, listings}]}   best match first with q, else newest first; shops only with q
  *
  * Public and read-only: it returns only what a listing card already shows.
  * Each instance keeps the live catalog in memory for CACHE_MS, so typing a

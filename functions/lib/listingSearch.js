@@ -103,7 +103,8 @@ function toEntry(id, d, isTest) {
   const specText = SEARCHED_SPECS.map((k) => card.specs[k]).filter(Boolean).join(" | ");
   const main = [card.title, card.brand, CATEGORY_WORDS[card.specCategory] || "",
     CATEGORY_WORDS[card.cat] || card.cat, specText].flatMap(index);
-  return {card, main: [...new Set(main)], desc: words(d.desc), at};
+  const kind = card.kind = kindOf(d);
+  return {card, main: [...new Set(main)], desc: words(d.desc), at, kind};
 }
 
 // Browse category -> specCategory values. A listing with no specCategory (or
@@ -122,6 +123,78 @@ function inCategory(card, cat) {
   const want = CLUB_CATS[cat];
   if (!want) return true;
   return !card.specCategory || card.specCategory === "other" || want.includes(card.specCategory);
+}
+
+// ── Category chips and ranking (2026-12-17) ────────────────────────────
+// The chip a listing counts under on the search results page. It is the
+// listing's own category; a missing or "other" one is read from the title.
+const KINDS = new Set(["driver", "fairway", "hybrid", "iron-set", "single-iron", "wedge", "putter", "shaft",
+  "bag", "apparel", "shoes", "balls", "headcover", "accessories"]);
+// First match wins: things made FOR a club come before the club itself, so a
+// "putter grip" is never a putter.
+const TITLE_KINDS = [
+  ["headcover", /\b(head ?cover|putter cover|blade cover|mallet cover)/],
+  ["accessories", /\b(grips?\b(?=.*\b(standard|midsize|jumbo|oversized?|60x|full set)\b)|hand warmer|divot|ball marker|towel|glove|rangefinder|umbrella|strap|alignment|training)/],
+  ["apparel", /\b(polo|shirt|hat|visor|beanie|hoodie|jacket|pullover|vest|shorts|pants|trunks|skort|windbreaker|sweater|belt)\b/],
+  ["shoes", /\b(shoes?|cleats|sneakers?)\b/],
+  ["bag", /\b(stand|cart|staff|carry|golf|sunday|tour|travel) bag\b/],
+  ["balls", /\b(golf balls?|dozen|pro v1x?)\b/],
+  ["shaft", /\bshaft only\b/],
+  ["iron-set", /\biron sets?\b|\birons\b/],
+  ["putter", /\bputter\b/], ["wedge", /\bwedge\b/], ["hybrid", /\b(hybrid|rescue)\b/],
+  ["single-iron", /\b([1-9]|one|two|three|four|five|six|seven|eight|nine) ?-?iron\b/],
+  ["fairway", /\b(fairway|[3579] ?-?wood)\b/], ["driver", /\bdriver\b/],
+];
+function kindOf(d) {
+  const title = String(d.title || "").toLowerCase();
+  const own = String(d.specCategory || "");
+  // Sold one at a time, a pitching wedge is filed as a single iron ("PW").
+  // Someone tapping Wedges expects it there.
+  if (own === "single-iron") return /\b(pitching|gap|approach|sand|lob) wedge\b/.test(title) ? "wedge" : own;
+  if (KINDS.has(own)) return own;
+  const hit = TITLE_KINDS.find(([, re]) => re.test(title));
+  if (hit) return hit[0];
+  return {apparel: "apparel", shoes: "shoes", balls: "balls", bags: "bag", headcovers: "headcover", shafts: "shaft"}[d.cat] || "accessories";
+}
+
+// Order for a search: clubs, then bags and shafts, then everything else.
+const TIER = {"bag": 1, "shaft": 1, "headcover": 2, "shoes": 2, "apparel": 2, "balls": 2, "accessories": 2};
+// A search that names a kind of item ("scotty headcover") wants that kind
+// first, whatever its tier. The add-on words win over the club words they come
+// with: "putter cover" is a headcover search.
+const ASKED = [
+  [["headcover"], ["headcover", "headcovers", "cover", "covers"]],
+  [["accessories"], ["accessories", "accessory", "grip", "grips", "towel", "glove", "gloves", "strap", "rangefinder", "divot"]],
+  [["shaft"], ["shaft", "shafts"]], [["bag"], ["bag", "bags"]],
+  [["shoes"], ["shoe", "shoes"]], [["balls"], ["ball", "balls"]],
+  [["apparel"], ["apparel", "hat", "hats", "polo", "polos", "shirt", "shirts", "jacket", "hoodie", "vest", "visor", "shorts", "pants"]],
+  [["iron-set"], ["set", "sets"]], [["iron-set", "single-iron"], ["iron", "irons"]],
+  [["driver"], ["driver", "drivers"]], [["hybrid"], ["hybrid", "hybrids", "rescue"]], [["wedge"], ["wedge", "wedges"]],
+  [["putter"], ["putter", "putters"]], [["fairway"], ["fairway", "fairways", "wood", "woods"]],
+];
+function askedKinds(q) {
+  const hit = ASKED.find(([, w]) => q.some((x) => w.includes(x)));
+  return hit ? hit[0] : null;
+}
+const CONDITION = {"new with tags": 1, "like new": 1, "very good": 0.5, "fair": -1};
+
+/**
+ * How high a matching listing sits within its tier. Brand first, then full
+ * sets and price, nudged by condition, photos and age, so a well-kept $400
+ * driver passes a $20 one but a rough one does not pass its equal.
+ */
+function score(e, q, now) {
+  const c = e.card;
+  let s = 0;
+  if (starts(words(c.brand), q[0] || " ") || (q[1] && starts(words(c.brand), q[1]))) s += 2;
+  if (e.kind === "iron-set") s += 3;
+  // Each doubling of price from $20 to about $1,000 is worth one point. The
+  // cap keeps a made-up price from buying the top spot.
+  s += Math.min(5.6, Math.max(0, Math.log2(Math.max(1, c.ask) / 20)));
+  s += CONDITION[c.condition.toLowerCase()] || 0;
+  s += c.photoCount >= 4 ? 0.5 : (c.photoCount < 2 ? -0.5 : 0);
+  if (now - e.at < 14 * 864e5) s += 0.5;
+  return s;
 }
 
 // Words that don't tell one shop from another.
@@ -197,9 +270,11 @@ function shopAndItem(shops, entries, q) {
  * @param {Array<object>} entries toEntry results
  * @param {{q?: string, cat?: string, brand?: string}} query
  * @param {Array<object>} [shops] toShop results; without them shop names are not searched
- * @return {Array<object>} cards: gear that matches itself, then the named shop's; newest first in each
+ * @param {number} [now]
+ * @return {Array<object>} cards. A search: gear that matches itself, then the named shop's; in each,
+ *   the kind asked for, then clubs, bags and shafts, the rest; best score first. No search: newest first.
  */
-function search(entries, query, shops) {
+function search(entries, query, shops, now = Date.now()) {
   const q = words(String(query.q || "").slice(0, MAX_QUERY)).slice(0, MAX_WORDS);
   const brand = String(query.brand || "").trim().toLowerCase();
   let out = entries;
@@ -219,7 +294,11 @@ function search(entries, query, shops) {
   if (query.cat && query.cat !== "all") out = out.filter((e) => inCategory(e.card, query.cat));
   if (brand) out = out.filter((e) => e.card.brand.trim().toLowerCase() === brand);
   const late = (e) => (own && own.size && !own.has(e) ? 1 : 0);
-  return out.slice().sort((a, b) => late(a) - late(b) || b.at - a.at).map((e) => e.card);
+  if (!q.length) return out.slice().sort((a, b) => b.at - a.at).map((e) => e.card);
+  const asked = askedKinds(q);
+  const tier = (e) => (asked && asked.includes(e.kind) ? -1 : (TIER[e.kind] || 0));
+  return out.map((e) => ({e, l: late(e), t: tier(e), s: score(e, q, now)}))
+      .sort((a, b) => a.l - b.l || a.t - b.t || b.s - a.s || b.e.at - a.e.at).map((x) => x.e.card);
 }
 
-module.exports = {FIELDS, MAX_QUERY, words, index, matchesAll, toEntry, inCategory, search, toShop, searchShops};
+module.exports = {FIELDS, MAX_QUERY, words, index, matchesAll, toEntry, inCategory, kindOf, search, toShop, searchShops};

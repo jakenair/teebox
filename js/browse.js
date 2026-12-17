@@ -59,7 +59,19 @@
   const KIND_SET = { cond: 'conditions', hand: 'hands', flex: 'flexes', shaft: 'shafts' };
   const KIND_OPTS = { cond: CONDITIONS, hand: HANDS, flex: FLEXES, shaft: SHAFTS };
 
-  const blank = (cat, q) => ({ cat: cat || 'all', q: q || null, sort: 'newest', min: null, max: null, brand: null, loft: null,
+  // Category chips over search results (2026-12-17). Each listing from the
+  // server carries its kind; a chip gathers one or more kinds. Counts follow
+  // the other filters, and a chip with nothing in it is left out.
+  const KIND_CHIPS = [
+    ['driver', 'Drivers', ['driver']], ['fairway', 'Fairways', ['fairway']], ['hybrid', 'Hybrids', ['hybrid']],
+    ['iron-set', 'Iron Sets', ['iron-set']], ['wedge', 'Wedges', ['wedge']], ['putter', 'Putters', ['putter']],
+    ['bag', 'Bags', ['bag']], ['apparel', 'Apparel', ['apparel', 'shoes']], ['balls', 'Balls', ['balls']],
+    ['accessories', 'Accessories', ['accessories', 'headcover', 'shaft']],
+  ];
+  const kindsOf = (k) => (KIND_CHIPS.find(([key]) => key === k) || [])[2] || null;
+  const inKind = (p, k) => { const w = kindsOf(k); return !w || w.includes(p.kind || p.specCategory || ''); };
+
+  const blank = (cat, q, kind) => ({ cat: cat || 'all', q: q || null, kind: kind || null, sort: q ? 'best' : 'newest', min: null, max: null, brand: null, loft: null,
     conditions: new Set(), hands: new Set(), flexes: new Set(), shafts: new Set() });
 
   // Loft (2026-12-11). Listings store specs.loft as text: "10.5°", "56°" or
@@ -90,12 +102,14 @@
     const key = JSON.stringify(opts);
     const mine = remote = { key, items: null, failed: false };
     const done = () => { if (remote === mine && isOpen() && !$('browseResults').hidden) rerender(); };
-    window.TBSearch.fetch(opts).then((items) => { mine.items = items; }, () => { mine.failed = true; }).then(done);
+    window.TBSearch.fetch(opts).then((items) => { mine.items = items; mine.rank = new Map(items.map((p, i) => [String(p.id), i])); }, () => { mine.failed = true; }).then(done);
   }
   const waiting = () => !remote.items && !remote.failed;
 
   function filtered(f) {
     if (typeof window.applyFilters !== 'function') return [];
+    // Chips need the server's answer: only its listings carry a kind.
+    const kind = remote.items && f.q ? f.kind : null;
     // The server has already matched the search words.
     if (remote.items && f.q) f = Object.assign({}, f, { q: null });
     let out = window.applyFilters(pool(), f);
@@ -105,6 +119,9 @@
       const hc = new Set(window.applyFilters(pool(), blank('headcovers')).map((p) => String(p.id)));
       if (hc.size) out = out.filter((p) => !hc.has(String(p.id)));
     }
+    if (kind) out = out.filter((p) => inKind(p, kind));
+    // Best match is the server's order; applyFilters does not know it.
+    if (f.sort === 'best' && remote.rank) out = out.slice().sort((a, b) => remote.rank.get(String(a.id)) - remote.rank.get(String(b.id)));
     return loftOn(f) ? out.filter((p) => loftOf(p) === f.loft) : out;
   }
   let bf = blank('all');
@@ -132,7 +149,7 @@
     const u = new URLSearchParams();
     u.set('view', 'browse');
     if (!$('browseResults').hidden) {
-      if (bf.q) u.set('q', bf.q); else if (bf.cat) u.set('cat', bf.cat);
+      if (bf.q) { u.set('q', bf.q); if (bf.kind) u.set('type', bf.kind); } else if (bf.cat) u.set('cat', bf.cat);
     }
     return location.pathname + '?' + u.toString() + location.hash;
   }
@@ -194,10 +211,12 @@
   }
 
   // ── Results ──────────────────────────────────────────────────────────
-  function openCat(cat, q) {
-    bf = blank(cat, q);
+  function openCat(cat, q, kind) {
+    bf = blank(cat, q, q && kindsOf(kind) ? kind : null);
     $('browseResTitle').textContent = q ? `“${q}”` : (LABEL[cat] || 'All listings');
-    $('browseSort').value = 'newest';
+    const best = $('browseSort').querySelector('option[value="best"]');
+    if (best) best.hidden = best.disabled = !q;
+    $('browseSort').value = bf.sort;
     $('browseMin').value = ''; $('browseMax').value = '';
     $('browseHome').hidden = true;
     $('browseResults').hidden = false;
@@ -209,7 +228,7 @@
   }
 
   // Base list for the brand menu: this category / search, no other filters.
-  function baseList() { return filtered(blank(bf.cat, bf.q)); }
+  function baseList() { return filtered(blank(bf.cat, bf.q, bf.kind)); }
 
   function pillsHtml(kind) {
     const set = bf[KIND_SET[kind]];
@@ -286,6 +305,19 @@
     const n = chips.length;
     const badge = $('browseFilterCount');
     badge.textContent = String(n); badge.hidden = !n;
+  }
+
+  function renderKinds() {
+    const host = $('browseKinds'); if (!host) return;
+    if (!bf.q || !remote.items) { host.hidden = true; host.innerHTML = ''; return; }
+    const all = filtered(Object.assign({}, bf, { kind: null }));
+    const rows = KIND_CHIPS.map(([k, label]) => [k, label, all.filter((p) => inKind(p, k)).length])
+      .filter(([k, , n]) => n || k === bf.kind);
+    host.hidden = !rows.length;
+    const left = host.scrollLeft;
+    host.innerHTML = rows.map(([k, label, n]) =>
+      `<button type="button" class="condition-pill browse-kind${k === bf.kind ? ' active' : ''}" data-action="browse-kind" data-val="${k}" aria-pressed="${k === bf.kind}">${esc(label)} <span class="browse-kind-n">${n.toLocaleString()}</span></button>`).join('');
+    host.scrollLeft = left;
   }
 
   function hydrate(cards) {
@@ -402,6 +434,7 @@
   function renderResults() {
     budget = BUDGET;
     renderChips();
+    renderKinds();
     if (waiting()) {
       list = []; shown = 0;
       $('browseGrid').innerHTML = '<div class="sk-card"><div class="sk sk-img"></div><div class="sk sk-line short"></div><div class="sk sk-line long"></div><div class="sk sk-line short"></div></div>'.repeat(8);
@@ -446,6 +479,11 @@
     if (set.has(v)) set.delete(v); else set.add(v);
     rerender();
   };
+  // One tap filters to a category; tapping it again shows everything.
+  A['browse-kind'] = (el) => {
+    bf.kind = bf.kind === el.dataset.val ? null : el.dataset.val;
+    rerender(); syncUrl();
+  };
   A['browse-chip-x'] = (el) => {
     const k = el.dataset.kind, v = el.dataset.val;
     if (k === 'price') { bf.min = null; bf.max = null; $('browseMin').value = ''; $('browseMax').value = ''; }
@@ -455,8 +493,8 @@
     rerender();
   };
   A['browse-clear-all'] = () => {
-    const keep = { cat: bf.cat, q: bf.q, sort: bf.sort };
-    bf = Object.assign(blank(keep.cat, keep.q), { sort: keep.sort });
+    const keep = { cat: bf.cat, q: bf.q, kind: bf.kind, sort: bf.sort };
+    bf = Object.assign(blank(keep.cat, keep.q, keep.kind), { sort: keep.sort });
     $('browseMin').value = ''; $('browseMax').value = '';
     rerender();
   };
@@ -548,7 +586,8 @@
       showTiles();
     }
     setNavActive();
-    if (q) { if (bf.q !== q || $('browseResults').hidden) openCat('all', q); }
+    const kind = u.get('type') || null;
+    if (q) { if (bf.q !== q || (bf.kind || null) !== kind || $('browseResults').hidden) openCat('all', q, kind); }
     else if (cat && (LABEL[cat] || cat === 'all')) { if (bf.cat !== cat || bf.q || $('browseResults').hidden) openCat(cat, null); }
     else if (!$('browseResults').hidden) { closeFilters(); showTiles(); }
   }

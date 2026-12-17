@@ -127,3 +127,45 @@ test("shop and item words together", () => {
 test("without shop names the search works as before", () => {
   assert.deepEqual(S.search(entries(STOCK), {q: "gimmie"}).length, 0); assert.deepEqual(S.search(entries(STOCK), {q: "vokey"}).map((c) => c.id), ["g1"]);
 });
+
+// ── Category chips and ranking (2026-12-17) ─────────────────────────────
+const K = (title, specCategory, extra = {}) => S.toEntry(title, {status: "active", title, specCategory, brand: "Ping", cat: "clubs",
+  photos: ["a", "b"], ask: 100, condition: "Good", createdAt: 1, sellerId: "s", ...extra}, null);
+const order = (list, q) => S.search(list, {q}, [], 1e13).map((c) => c.title);
+
+test("a listing's chip is its own category; a missing one is read from the title", () => {
+  const k = (title, specCategory, cat) => S.kindOf({title, specCategory, cat});
+  assert.equal(k("Ping G430 Driver", "driver"), "driver");
+  assert.equal(k("L.A.B DF2.1 Putter", undefined, "clubs"), "putter");
+  assert.equal(k("Travis Matthew Polo", undefined, "apparel"), "apparel");
+  assert.equal(k("NEW Golf Pride Tour Velvet Jumbo 60X", "other", "accessories"), "accessories");
+  assert.equal(k("Callaway Hand Warmer", undefined, "accessories"), "accessories");
+  assert.equal(k("Garsen Putter Grip Oversize Jumbo", undefined, "accessories"), "accessories");
+  assert.equal(k("Titleist AP1 Pitching Wedge", "single-iron"), "wedge");
+  assert.equal(k("Ping Eye 2 7 Iron", "single-iron"), "single-iron");
+  assert.equal(k("", "", ""), "accessories");
+});
+
+test("brand search: clubs, then bags and shafts, then apparel, balls and accessories", () => {
+  const list = [K("Ping Hat", "apparel", {ask: 900, createdAt: 9}), K("Ping Balls", "balls", {ask: 500}), K("Ping Bag", "bag", {ask: 800}),
+    K("Ping Wedge", "wedge", {ask: 20})];
+  assert.deepEqual(order(list, "ping"), ["Ping Wedge", "Ping Bag", "Ping Hat", "Ping Balls"]);
+});
+
+test("full iron sets and dearer clubs come first when quality is similar", () => {
+  const list = [K("Ping 7 Iron", "single-iron", {ask: 30}), K("Ping Driver", "driver", {ask: 300}), K("Ping Iron Set", "iron-set", {ask: 250})];
+  assert.deepEqual(order(list, "ping"), ["Ping Iron Set", "Ping Driver", "Ping 7 Iron"]);
+  // Price never beats everything: the same club in poor shape drops below.
+  const worn = [K("Ping Worn", "driver", {ask: 220, condition: "Fair"}), K("Ping Clean", "driver", {ask: 200, condition: "Like New"})];
+  assert.deepEqual(order(worn, "ping"), ["Ping Clean", "Ping Worn"]);
+  // And a silly price gains nothing past the cap.
+  const silly = [K("Ping Silly", "driver", {ask: 99999, condition: "Fair"}), K("Ping Fine", "driver", {ask: 1000})];
+  assert.deepEqual(order(silly, "ping"), ["Ping Fine", "Ping Silly"]);
+});
+
+test("a search that names a kind of item gets that kind first", () => {
+  const list = [K("Scotty Putter W/ Headcover", "putter", {ask: 900}), K("Scotty Headcover", "headcover", {ask: 40}), K("Scotty Putter Grip", "accessories", {ask: 15})];
+  assert.equal(order(list, "scotty headcover")[0], "Scotty Headcover");
+  assert.equal(order(list, "scotty putter")[0], "Scotty Putter W/ Headcover");
+  assert.equal(order(list, "putter grip")[0], "Scotty Putter Grip");
+});
