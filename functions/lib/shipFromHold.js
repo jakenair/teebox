@@ -19,6 +19,7 @@ const {inCheckout} = require("./checkoutHold");
 const vault = require("./listingVault");
 
 const REASON = "awaiting_ship_from";
+const DAILY_HOUR = 4; // Central
 const HOLD_CAP = 20; // the daily check never hides more than this in one run
 const SHIP_FROM_URL = "https://teeboxmarket.com/ship-from/";
 
@@ -194,4 +195,26 @@ async function holdLive(db, FieldValue, deps) {
   return out;
 }
 
-module.exports = {REASON, HOLD_CAP, SHIP_FROM_URL, publishHeld, sweep, noticeHeld, holdIfNeeded, recheck, holdLive};
+const centralDay = (nowMs) => new Intl.DateTimeFormat("en-CA", {timeZone: "America/Chicago"}).format(new Date(nowMs));
+
+/**
+ * holdLive once a day, on the first run at or after 4 AM Central. Called by
+ * the half-hourly job (hideUnonboardedListings is paused in production, so it
+ * can't live there). The day is recorded only after a run that finished, so a
+ * failed one is tried again half an hour later.
+ * @return {Promise<object|null>} holdLive's result, or null when not due
+ */
+async function dailyHold(db, FieldValue, deps) {
+  const nowMs = deps.nowMs || Date.now();
+  if (centralHour(nowMs) < DAILY_HOUR) return null;
+  const ref = db.doc("config/shipFromDaily");
+  const day = centralDay(nowMs);
+  const s = await ref.get();
+  if (s.exists && s.data().day === day) return null;
+  const r = await holdLive(db, FieldValue, deps);
+  await ref.set({day, ...r, at: FieldValue.serverTimestamp()});
+  logger.info("shipFromHold: daily check", {day, ...r});
+  return r;
+}
+
+module.exports = {dailyHold, REASON, HOLD_CAP, SHIP_FROM_URL, publishHeld, sweep, noticeHeld, holdIfNeeded, recheck, holdLive};

@@ -48,12 +48,17 @@ const both = async (name, id, make, act) => {
   const {clearAutoFlagIfClean} = require(path.join(FN, "lib/autoClearFlag"));
   await address(false); await put("af0"); assert.equal(await H.recheck(db, FV, "af0"), true); await held("af0"); assert.equal(typeof clearAutoFlagIfClean, "function"); ok("shared check used by cleared flags and photo retries holds it");
 
-  // ── daily check, through the real scheduled function ──
+  // ── daily check, through the real half-hourly function. Due once a day from
+  // 4 AM Central; here the day's record is cleared and the clock set to noon. ──
+  const daily = async () => { await db.doc("config/shipFromDaily").delete(); const RealDate = Date; const shift = noon - Date.now();
+    global.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [RealDate.now() + shift])); } static now() { return RealDate.now() + shift; } };
+    try { await fns.releaseExpiredReservations.run({}); } finally { global.Date = RealDate; }
+    assert.ok((await db.doc("config/shipFromDaily").get()).exists); };
   const wipe = async () => { for (const c of ["listings", "listingsPrivate"]) for (const d of (await db.collection(c).get()).docs) await d.ref.delete(); };
   await wipe(); await address(false); await db.doc("users/s9").set({stripeChargesEnabled: true, shippingFrom: FROM});
-  const later = TS.fromMillis(Date.now() + 9e5);
+  const later = TS.fromMillis(Date.now() + 9 * 864e5);
   await put("old"); await put("fine", {sellerId: "s9"}); await put("shoe", {cat: "shoes"}); await put("busy", {quantity: 2, quantityReserved: 1, pendingUntil: later}); await put("paying", {status: "pending", pendingPaymentIntentId: "pi", pendingUntil: later});
-  await fns.hideUnonboardedListings.run({});
+  await daily();
   await held("old"); for (const [id, s] of [["fine", "active"], ["shoe", "active"], ["busy", "active"], ["paying", "pending"]]) assert.equal((await get(id)).status, s, id);
   assert.equal(ALERTS.length, 0); ok("daily check: an 80-day-old putter without an address is held; shoes, other sellers and anything in checkout are left alone");
 
@@ -62,13 +67,13 @@ const both = async (name, id, make, act) => {
   TOLD.length = 0; await sweep(); await sweep(); await sweep();
   assert.equal(TOLD.length, 1); assert.equal(TOLD[0].email.subject, "Your listing needs a ship-from address"); assert.equal(TOLD[0].inApp.type, "listings_need_ship_from"); await held("old"); ok("the seller is told once: in-app and email");
   await address(true); await fns.releaseExpiredReservations.run({}); const l = await get("old"); assert.deepEqual([l.status, l.hiddenReason, l.shipFromNoticeAt], ["active", undefined, undefined]); ok("address saved: back on sale on the next half-hourly run");
-  TOLD.length = 0; await address(false); await fns.hideUnonboardedListings.run({}); await held("old"); await sweep(); assert.equal(TOLD.length, 1); ok("address deleted later: held again the next day, told again");
+  TOLD.length = 0; await address(false); await daily(); await held("old"); await sweep(); assert.equal(TOLD.length, 1); ok("address deleted later: held again the next day, told again");
 
   // ── the safety cap ──
   await wipe(); for (let i = 0; i < 21; i++) await put("cap" + i); ALERTS.length = 0;
-  await fns.hideUnonboardedListings.run({});
+  await daily();
   for (let i = 0; i < 21; i++) assert.equal((await get("cap" + i)).status, "active");
   assert.equal(ALERTS.length, 1); assert.equal(ALERTS[0][2].wouldHide, 21); ok("21 at once: none hidden, one alert to us");
-  await db.doc("listings/cap20").delete(); await fns.hideUnonboardedListings.run({}); for (let i = 0; i < 20; i++) await held("cap" + i); assert.equal(ALERTS.length, 1); ok("20 at once: all held, no alert");
+  await db.doc("listings/cap20").delete(); await daily(); for (let i = 0; i < 20; i++) await held("cap" + i); assert.equal(ALERTS.length, 1); ok("20 at once: all held, no alert");
   assert.ok(vault && cf); console.log("ALL PASS", n); process.exit(0);
 })().catch((e) => { console.error("FAILED", e); process.exit(1); });

@@ -3974,8 +3974,8 @@ async function applySellerSaleStatsIdempotent(db, orderId) {
 // payment_intent.processing handler extends pendingUntil by 10 days, so it
 // never looks expired here; a succeeded payment flips status to sold.
 exports.releaseExpiredReservations = onSchedule(
-  // The secrets are for the ship-from notice (lib/shipFromHold noticeHeld).
-  {schedule: "every 30 minutes", ...SCHEDULED_BATCH, secrets: [RESEND_KEY, require("./lib/email").UNSUBSCRIBE_SECRET]},
+  // The secrets are for the ship-from notice and the daily check's alert (lib/shipFromHold).
+  {schedule: "every 30 minutes", ...SCHEDULED_BATCH, secrets: [RESEND_KEY, require("./lib/email").UNSUBSCRIBE_SECRET, OPS_ALERT_WEBHOOK]},
   async () => {
     const db = admin.firestore();
     const now = Date.now();
@@ -3990,6 +3990,13 @@ exports.releaseExpiredReservations = onSchedule(
       if (n) logger.info(`shipFromHold: published ${n} listing(s)`);
     } catch (e) {
       logger.error("shipFromHold sweep failed", e);
+    }
+    // Once a day from 4 AM Central: every live club and bag is checked too.
+    try {
+      await require("./lib/shipFromHold").dailyHold(db, admin.firestore.FieldValue,
+        {alert: (title, details) => opsAlert("warn", title, details)});
+    } catch (e) {
+      logger.error("shipFromHold daily check failed", e);
     }
     const snap = await db.collection("listings")
         .where("status", "==", "pending").limit(300).get();

@@ -16,8 +16,6 @@
 //                            ALSO the self-heal pass that relists + notifies
 //                            buyers for sellers who became ready since the
 //                            last run (no onUpdate trigger — the #34 rule).
-//                            ALSO holds live clubs and bags whose seller has
-//                            no ship-from address (2026-12-17).
 
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
@@ -26,7 +24,6 @@ const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
 const {notify} = require("./lib/notify");
 const {RESEND_API_KEY, UNSUBSCRIBE_SECRET} = require("./lib/email");
-const {opsAlert, OPS_ALERT_WEBHOOK} = require("./opsAlert");
 const {
   APP_URL, PAYOUT_SETUP_URL, RATE_WINDOW_MS, PAYOUT_HIDE_DAYS,
   HIDDEN_STATUS, HIDDEN_REASON, AWAITING_REASON,
@@ -205,7 +202,7 @@ exports.hideUnonboardedListings = onSchedule(
       region: "us-central1",
       memory: "512MiB",
       timeoutSeconds: 300,
-      secrets: [...EMAIL_SECRETS, OPS_ALERT_WEBHOOK],
+      secrets: EMAIL_SECRETS,
     },
     async () => {
       const db = admin.firestore();
@@ -335,15 +332,6 @@ exports.hideUnonboardedListings = onSchedule(
         summary.healedSellers++;
         summary.relisted += r.relisted;
         summary.buyersNotified += r.buyersNotified;
-      }
-      // Pass C (2026-12-17): a live club or bag whose seller has no ship-from
-      // address is held (lib/shipFromHold). releaseExpiredReservations tells
-      // the seller and publishes it once the address is there.
-      try {
-        summary.shipFrom = await require("./lib/shipFromHold").holdLive(db, admin.firestore.FieldValue,
-            {alert: (title, details) => opsAlert("warn", title, details)});
-      } catch (e) {
-        logger.error("[hideUnonboarded] ship-from check failed", e);
       }
       logger.info("[hideUnonboarded] done", summary);
     },
