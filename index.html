@@ -6789,7 +6789,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r496</span></div>
+        <span class="auth-build" aria-hidden="true">r497</span></div>
     </div>
   </div>
 </div>
@@ -7497,20 +7497,20 @@ window.tbEvent = function (name, surface) {
 </div>
 
 <!-- DELETE LISTING CONFIRM MODAL -->
-<!-- "Put this item back on sale?" after a seller's full refund (js/refund-relist.js). Closing it without
-     answering leaves the listing off sale. -->
+<!-- After a seller's full refund (js/refund-relist.js). An order that never shipped is already back on
+     sale; one with a label stays off sale until Yes. -->
 <div class="modal-backdrop info-backdrop" id="refundRelistBackdrop">
   <div class="info-modal" role="dialog" aria-modal="true" aria-labelledby="refundRelistTitle" style="max-width:480px">
     <div class="modal-header">
-      <span class="modal-title" id="refundRelistTitle">Put this item back on sale?</span>
+      <span class="modal-title" id="refundRelistTitle">Do you still have this item?</span>
       <button class="modal-close" data-relist="close" aria-label="Close" data-ico="close"></button>
     </div>
     <div class="info-body">
-      <p style="color:var(--gray-700);margin-bottom:0.5rem">The buyer has been refunded and your listing is off sale.</p>
-      <p style="font-size:13px;color:var(--gray-500);margin-bottom:0">Choose Yes only if you still have the item and it is ready to sell. If you close this, the listing stays off sale.</p>
+      <p style="color:var(--gray-700);margin-bottom:0.5rem">The buyer has been refunded.</p>
+      <p style="font-size:13px;color:var(--gray-500);margin-bottom:0">If it never shipped, your listing is already back on sale. If you don't have it anymore, take it off sale. If you made a label, it stays off sale until you choose.</p>
       <div class="profile-actions">
-        <button class="btn-full ghost" id="refundRelistNo" data-relist="no">No, keep it off sale</button>
-        <button class="btn-full" id="refundRelistYes" data-relist="yes" style="background:var(--gold-400);color:var(--green-900)">Yes, relist it</button>
+        <button class="btn-full ghost" id="refundRelistNo" data-relist="no">No, take it off sale</button>
+        <button class="btn-full" id="refundRelistYes" data-relist="yes" style="background:var(--gold-400);color:var(--green-900)">Yes, sell it</button>
       </div>
     </div>
   </div>
@@ -8717,8 +8717,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r496"></script>
-      <script async src="/js/feed-rank.js?v=r496"></script>
+      <script async src="/js/feed-rank-config.js?v=r497"></script>
+      <script async src="/js/feed-rank.js?v=r497"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -10435,6 +10435,7 @@ async function fbRelayToServer(name, eventId, params) {
       fbp: ids.fbp || '',
       fbc: ids.fbc || '',
       sourceUrl: (window.location && window.location.href) || '',
+      tz: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_e) { return ''; } })(), // Admin stats: US or not
       testEventCode: (window.metaTestEventCode && window.metaTestEventCode()) || '',
       // 2026-11-15: TikTok Events API copy (same event id as the TikTok pixel).
       ...(window.TEEBOX_TIKTOK_PIXEL_ID ? ttMatchIds() : {}),
@@ -11118,21 +11119,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r496"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r496"></script>
-<script defer src="/js/checkout-guest.js?v=r496"></script>
-<script defer src="/js/grid-window.js?v=r496"></script>
-<script defer src="/js/search.js?v=r496"></script>
-<script defer src="/js/browse.js?v=r496"></script>
-<script defer src="/js/pull-refresh.js?v=r496"></script>
+<script defer src="/js/ship-info.js?v=r497"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r497"></script>
+<script defer src="/js/checkout-guest.js?v=r497"></script>
+<script defer src="/js/grid-window.js?v=r497"></script>
+<script defer src="/js/search.js?v=r497"></script>
+<script defer src="/js/browse.js?v=r497"></script>
+<script defer src="/js/pull-refresh.js?v=r497"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r496" data-bingo="/js/bingo.js?v=r496" data-s9="/js/sunday-nine.js?v=r496"></script>
-<script defer src="/js/refund-relist.js?v=r496"></script>
-<script defer src="/js/shop-remove.js?v=r496"></script>
-<script type="module" src="/js/app-auth.js?v=r496"></script>
-<script type="module" src="/js/featured-shops.js?v=r496"></script>
+<script defer src="/js/deeplinks.js?v=r497" data-bingo="/js/bingo.js?v=r497" data-s9="/js/sunday-nine.js?v=r497"></script>
+<script defer src="/js/refund-relist.js?v=r497"></script>
+<script defer src="/js/shop-remove.js?v=r497"></script>
+<script type="module" src="/js/app-auth.js?v=r497"></script>
+<script type="module" src="/js/featured-shops.js?v=r497"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

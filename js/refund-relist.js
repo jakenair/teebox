@@ -1,7 +1,7 @@
-// "Put this item back on sale?" after a seller's full refund (2026-12-10).
-// A full refund takes the listing off sale on the server. Only a Yes here puts
-// it back. No, the X, the backdrop, Escape, or leaving the page all leave it
-// off sale, so a lost or sold-elsewhere item never returns by accident.
+// "Do you still have this item?" after a seller's full refund (2026-12-10,
+// changed 2026-12-17). An order that never shipped is already back on sale and
+// No takes it down; one with a label stays off sale until Yes. Closing this
+// changes nothing.
 // Called from the refund button's handler in the main app script:
 //   window.tbRefundRelist.ask(orderId)
 (function () {
@@ -16,7 +16,7 @@
   function setBusy(on) {
     busy = !!on;
     ['refundRelistYes', 'refundRelistNo'].forEach(function (id) { var b = el(id); if (b) b.disabled = !!on; });
-    var y = el('refundRelistYes'); if (y) y.textContent = on === 'yes' ? 'Relisting…' : 'Yes, relist it';
+    var y = el('refundRelistYes'); if (y) y.textContent = on === 'yes' ? 'Saving…' : 'Yes, sell it';
   }
   function close() {
     var bd = el('refundRelistBackdrop');
@@ -38,7 +38,7 @@
       var m = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js');
       var res = (await m.httpsCallable(m.getFunctions(), 'refundOrder')({ orderId: orderId, relist: !!yes })).data || {};
       close();
-      if (!yes) toast('Okay. The listing stays off sale.');
+      if (!yes) toast('Okay. The listing is off sale.');
       else if (res.needsShipFrom) toast('Saved. It goes back on sale once you add a ship-from address.');
       else if (res.result === 'relisted') toast('Your item is back on sale.');
       else toast('This listing can’t be put back on sale. Contact support if that looks wrong.', 'error');
@@ -46,8 +46,7 @@
     } catch (e) {
       console.error('refund relist answer failed:', e);
       setBusy(false);
-      toast(yes ? 'Couldn’t relist it. The listing is still off sale. Try again.' : 'Couldn’t save that. The listing is still off sale.', 'error');
-      if (!yes) close();
+      toast(yes ? 'Couldn’t save that. Try again.' : 'Couldn’t take it off sale. Try again, or remove it from your shop.', 'error');
     }
   }
 
@@ -55,7 +54,7 @@
     var bd = el('refundRelistBackdrop');
     if (!bd || !bd.classList.contains('open')) return;
     var t = ev.target;
-    if (t === bd) { if (!busy) close(); return; }            // backdrop = no answer = stays off sale
+    if (t === bd) { if (!busy) close(); return; }            // backdrop = no answer = nothing changes
     var b = t.closest ? t.closest('[data-relist]') : null;
     if (!b || !bd.contains(b)) return;
     ev.preventDefault(); ev.stopPropagation();

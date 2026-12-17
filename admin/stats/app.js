@@ -1,7 +1,7 @@
 // The Admin section's screens. Loaded by index.html only for team accounts;
 // every number comes from a function that checks the caller: statsDashboard
 // (Live stats, Daily metrics) or adminTools (the rest, in tools.js).
-import { screens } from '/admin/stats/tools.js?v=r496';
+import { screens } from '/admin/stats/tools.js?v=r497';
 
 const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.flat().forEach((k) => k != null && n.append(k)); return n; };
 const num = (v) => v == null ? '–' : Number(v).toLocaleString('en-US');
@@ -13,9 +13,9 @@ const KIND = { listed: 'Listed', add_to_cart: 'Added to cart', purchased: 'Purch
 const REFRESH_MS = 45000;
 
 const tag = (t, grey) => el('span', { className: 'tag' + (grey ? ' grey' : ''), textContent: t });
-const tags = (x) => [x.internal === true && tag('internal'), x.refunded && tag('refunded', true)].filter(Boolean);
+const tags = (x) => [x.internal === true && tag('internal'), x.refunded && tag('refunded', true), x.outsideUS && tag('outside US', true)].filter(Boolean);
 const tile = (k, v, s) => el('div', { className: 'tile' }, el('div', { className: 'k', textContent: k }), el('div', { className: 'v', textContent: v }), el('div', { className: 's', textContent: s || '' }));
-const ours = (t) => t.internal ? `${num(t.internal)} internal` : '';
+const ours = (t) => [t.internal ? `${num(t.internal)} internal` : '', t.outsideUS ? `${num(t.outsideUS)} outside the US left out` : ''].filter(Boolean).join(' · ');
 
 function tiles(t) {
   const p = t.purchases;
@@ -27,6 +27,7 @@ function tiles(t) {
     tile('Listing views', num(t.views.count), 'our team left out'),
     tile('New listings', num(t.newListings.count), ours(t.newListings)),
     tile('New signups', num(t.signups.count), ours(t.signups)),
+    tile('High shipping quotes', num((t.highQuotes || {}).count || 0), (t.highQuotes || {}).count ? `one club, over $18 · ${num(t.highQuotes.listings)} listing${t.highQuotes.listings === 1 ? '' : 's'}` : 'one club, over $18'),
     tile('Conversion rate', pct(t.conversion), 'purchases ÷ checkout starts'));
 }
 
@@ -40,8 +41,8 @@ function funnel(t) {
     fill.style.width = (s.count / max * 100) + '%';
     return el('div', { className: 'step', title: `${name}: ${num(s.count)}` }, el('div', { textContent: name }), el('div', { className: 'track' }, fill),
       el('div', { className: 'num' }, num(s.count), el('small', { textContent: sub })));
-  }), el('p', { className: 'note', textContent: 'Add to cart is a Buy Now tap, so it opens checkout too. The app doesn\'t report add to cart or payment details yet. ' +
-    'Cart and checkout history starts Nov 20, guests Nov 25, payment details Dec 10. Cart and checkout events from before this page existed have no internal label.' }));
+  }), el('p', { className: 'note', textContent: 'Add to cart is a Buy Now tap, so it opens checkout too. The app reports only the checkout, so each app checkout is counted as an add to cart too. It doesn\'t report payment details yet. ' +
+    'Cart and checkout history starts Nov 20, guests Nov 25, payment details Dec 10. Cart and checkout events from before this page existed have no internal label. Carts and checkouts from outside the US are left out of the counts (we only ship in the US); this goes by the browser\'s time zone and started Dec 17.' }));
 }
 
 const row = (x, kind) => el('li', null,
@@ -69,9 +70,9 @@ function daily(days) {
 
 const TABS = [['stats', 'Live stats'], ['daily', 'Daily metrics'], ['inventory', 'Inventory'], ['popular', 'Popular'], ['users', 'Users'], ['activity', 'Activity']];
 
-export function start(call, api) {
+export function start(call, api, recent) {
   document.title = 'Admin · TeeBox';
-  for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r496']) document.head.append(el('link', { rel: 'stylesheet', href }));
+  for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r497']) document.head.append(el('link', { rel: 'stylesheet', href }));
   document.documentElement.style.background = '#faf8f3';
   // #users/<id> is one account; the rest are the tabs.
   const where = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: TABS.some(([k]) => k === v) ? v : 'stats', id: v === 'users' && id ? decodeURIComponent(id) : '' }; };
@@ -86,7 +87,7 @@ export function start(call, api) {
     if (location.hash === (k === 'stats' ? '' : '#' + k)) return show();
     history.pushState(null, '', to); show();
   }
-  const more = screens({ el, num, usd, api, go });
+  const more = screens({ el, num, usd, api, go, recent });
   function show() {
     const w = where(); view = w.view; scrollTo(0, 0);
     document.querySelectorAll('dialog').forEach((d) => d.remove());

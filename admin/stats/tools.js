@@ -1,7 +1,7 @@
 // Inventory, Popular, Users and Activity (2026-12-17). Every row and every
 // action comes from the adminTools function, which checks the caller itself;
 // nothing here decides who may do what.
-export function screens({ el, num, usd, api, go }) {
+export function screens({ el, num, usd, api, go, recent }) {
   const money = (d) => '$' + Number(d || 0).toLocaleString('en-US', { minimumFractionDigits: Number(d) % 1 ? 2 : 0, maximumFractionDigits: 2 });
   const day = (ms) => ms ? new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' }) : '–';
   const stamp = (ms) => ms ? new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–';
@@ -200,7 +200,7 @@ export function screens({ el, num, usd, api, go }) {
   }
 
   const ACT = { pull_listing: 'Pulled listing', restore_listing: 'Restored listing', ban_user: 'Banned account', unban_user: 'Unbanned account', feature_shop: 'Made Featured Shop', unfeature_shop: 'Removed from Featured Shops', suspend_user: 'Suspended account',
-    take_down_listing: 'Took down listing', auth_review_approve: 'Approved authenticity review', auth_review_reject: 'Rejected authenticity review', release_hold: 'Released held message', reject_hold: 'Rejected held message', release_listing_hold: 'Released held listing', resolve_report: 'Resolved report' };
+    take_down_listing: 'Took down listing', auth_review_approve: 'Approved authenticity review', auth_review_reject: 'Rejected authenticity review', release_hold: 'Released held message', reject_hold: 'Rejected held message', release_listing_hold: 'Released held listing', resolve_report: 'Resolved report', refund_order: 'Refunded order' };
   const actionName = (a) => ACT[a] || a.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   const actionItem = (a) => el('li', null, el('div', { className: 't' }, el('strong', { textContent: actionName(a.action) }), a.target ? [': ', a.type === 'user' ? userLink(a.targetId, a.target) : itemLink(a.targetId, a.target)] : '',
     a.reason ? el('div', { textContent: 'Reason: ' + a.reason }) : '', a.before || a.after ? el('div', { className: 'm', textContent: `${a.before || '–'} → ${a.after || '–'}` }) : '', el('div', { className: 'm', textContent: `${a.who} · ${stamp(a.at)}` })));
@@ -223,7 +223,18 @@ export function screens({ el, num, usd, api, go }) {
         lines: [u.featured ? 'Their logo leaves the Featured Shops band on the home page. Their listings stay up.' : 'They join the Featured Shops band on the home page, at the end. Their name shows until a logo is added.'],
         async run(reason) { await api({ op: 'feature', uid, on: !u.featured, reason }); return { title: u.featured ? 'Removed from Featured Shops' : 'Now a Featured Shop', lines: ['The home page shows this the next time it loads.'] }; } })));
       const fact = (k, v) => el('div', null, el('dt', { textContent: k }), el('dd', null, v));
-      const order = (o) => el('li', { className: o.open ? 'open' : '' }, el('div', { className: 't' }, itemLink(o.listingId, o.title), o.open ? tag('open order') : '', el('div', { className: 'm' }, `${o.state} · ${day(o.at)} · `, userLink(o.otherId, o.other))), el('div', { className: 'p', textContent: usd(o.cents) }));
+      const refund = (o) => confirm({ title: 'Refund this order?', yes: `Refund ${usd(o.totalCents)}`, danger: true, done: again,
+        lines: [el('p', null, el('strong', { textContent: o.title }), `, ${o.state.toLowerCase()}`), `The buyer gets ${usd(o.totalCents)} back, including shipping. This can't be undone.`,
+          'The buyer and the seller are both emailed. If it never shipped, the listing goes back on sale.', ...(recent.ok() ? [] : ['Google will ask you to sign in again first.'])],
+        async run(reason, say) {
+          if (!recent.ok()) {
+            say('Waiting for sign-in…');
+            try { await recent.again(); } catch (_e) { throw new Error('You need to sign in again with this same Google account. Nothing was refunded.'); }
+            say('Refunding…');
+          }
+          const r = await api({ op: 'refund', orderId: o.id, reason }); return { title: r.busy ? 'A refund is already running' : r.already ? 'This order was already refunded' : `Refunded ${usd(r.cents)}`, lines: [r.busy ? 'Check this account again in a minute.' : r.relisted ? 'The listing is back on sale.' : 'The listing did not go back on sale.'] };
+        } });
+      const order = (o) => el('li', { className: o.open ? 'open' : '' }, el('div', { className: 't' }, itemLink(o.listingId, o.title), o.open ? tag('open order') : '', el('div', { className: 'm' }, `${o.state} · ${day(o.at)} · `, userLink(o.otherId, o.other))), el('div', { className: 'p' }, usd(o.cents), o.canRefund ? el('div', null, btn('Refund', 'small', () => refund(o), 'Refund ' + o.title)) : ''));
       const orders = (title, rows, empty) => card(title, rows.length ? el('ul', { className: 'rows' }, rows.map(order)) : note(empty));
       body.replaceChildren(...[el('a', { href: '#users', className: 'crumb', textContent: 'All users' }),
         el('div', { className: 'who' }, el('h2', null, u.name, ...flags(u)), el('div', { className: 'acts' }, acts)),
