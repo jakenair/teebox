@@ -43,6 +43,10 @@
   .state.ok { background: var(--ok-bg); color: var(--ok); }
   .card h2 .state { margin-left: 8px; vertical-align: middle; }
   .hidden { display: none !important; }
+  /* Shopify's own Shopping Bag file, unchanged (shopify.com/brand-assets). Their rules: keep clear space, link it to shopify.com. */
+  .with-logo { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; }
+  .with-logo > .tool-logo { align-self: center; display: block; line-height: 0; border-radius: 4px; } .tool-logo img { height: 36px; width: auto; display: block; }
+  .with-logo > h2 { align-self: center; } .with-logo > :not(.tool-logo):not(h2) { grid-column: 2; }
   .choice { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 12px 0 0; } .choice legend { font-weight: 600; font-size: .9rem; padding: 0 4px; }
 </style>
 </head>
@@ -142,6 +146,7 @@ async function load(fresh) {
   $('list').replaceChildren(...parts);
   noToolsWording();
 }
+const shopifyLogo = () => el('a', { className: 'tool-logo', href: 'https://www.shopify.com', target: '_blank', rel: 'noopener' }, el('img', { src: '/assets/brand-logos/shopify-glyph.svg', alt: 'Shopify', width: 32, height: 36 }));
 // ── Shopify (pilot: shown only to accounts Shopify sync is open to) ─────────
 const SHOP_STATE = { active: ['Connected', 'ok'], blocked: ["Connected, but its items can't be listed", ''], needs_reauth: ['Needs to be connected again', 'rejected'], uninstalled: ['App removed in Shopify', 'rejected'] };
 const claimCode = (() => {
@@ -175,7 +180,7 @@ function shopCard(c) {
   const [label, cls] = SHOP_STATE[c.status] || [c.status, ''];
   const counts = c.counts || {}, waiting = (counts.needsInfo || 0) + (counts.ready || 0), live = (counts.live || 0) + (counts.held || 0);
   const last = c.lastWebhookAt || c.lastFullSyncAt;
-  const parts = [el('h2', { textContent: 'Shopify: ' + (c.shopName || c.shopDomain) }, el('span', { className: 'state ' + cls, textContent: label })),
+  const parts = [shopifyLogo(), el('h2', { textContent: 'Shopify: ' + (c.shopName || c.shopDomain) }, el('span', { className: 'state ' + cls, textContent: label })),
     el('p', { className: 'meta', textContent: c.shopDomain + ' · connected ' + day(c.claimedAt) + ' · last sync ' + day(last) + ' · ' + live + (live === 1 ? ' listing' : ' listings') + ' on TeeBox' })];
   if (c.status === 'active') parts.push(el('p', { className: 'meta', textContent: waiting ? waiting + (waiting === 1 ? ' item is' : ' items are') + ' waiting for your review.' : 'No items are waiting for review.' }));
   if (c.status === 'needs_reauth') parts.push(el('p', { className: 'meta', textContent: 'Open the TeeBox app in your Shopify admin to connect it again. Your listings are unchanged.' }));
@@ -199,7 +204,7 @@ function shopCard(c) {
     };
     row.append(d);
   }
-  return el('section', { className: 'card' }, ...parts, choice, row);
+  return el('section', { className: 'card with-logo' }, ...parts, choice, row);
 }
 // With a Shopify shop connected, "No tools" would contradict the card above it (founder, 2026-12-03).
 let shopConnected = false, shopPilotCard = false;
@@ -213,7 +218,7 @@ async function loadShopify() {
   let st;
   try { st = await call('shopifyGetStatus'); } catch (_e) { $('shopify').replaceChildren(); return; }
   if (!st || !st.available) {
-    $('shopify').replaceChildren(...(pendingClaim ? [el('section', { className: 'card' }, el('h2', { textContent: 'Shopify' }),
+    $('shopify').replaceChildren(...(pendingClaim ? [el('section', { className: 'card with-logo' }, shopifyLogo(), el('h2', { textContent: 'Shopify' }),
       el('p', { className: 'meta', textContent: "This TeeBox account can't connect Shopify yet. Sign in with the account TeeBox set up for the pilot, then open the link from Shopify again." }))] : []));
     return;
   }
@@ -221,7 +226,7 @@ async function loadShopify() {
   const parts = [];
   if (pendingClaim) parts.push(claimCard(st));
   parts.push(...shown.map(shopCard));
-  if (!pendingClaim && !shown.length) parts.push(el('section', { className: 'card' }, el('h2', { textContent: 'Shopify' }),
+  if (!pendingClaim && !shown.length) parts.push(el('section', { className: 'card with-logo' }, shopifyLogo(), el('h2', { textContent: 'Shopify' }),
     el('p', { className: 'meta', textContent: 'List your Shopify products on TeeBox and keep price and stock in step. Shopify sync is in a small pilot: TeeBox sends you an install link to get set up.' })));
   $('shopify').replaceChildren(...parts);
   shopConnected = shown.some((c) => c.status === 'active');
