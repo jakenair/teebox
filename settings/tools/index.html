@@ -138,7 +138,7 @@ async function load(fresh) {
   if (fresh) parts.push(keyCard(fresh));
   parts.push(...(on.length ? on.map(connectedCard) : [el('p', { className: 'lede', id: 'no-tools', textContent: 'No tools are connected.' })]));
   if (!tools.open) parts.push(el('p', { className: 'lede', textContent: 'Connecting new tools isn\'t open yet.' }));
-  else parts.push(el('h1', { textContent: 'Connect a tool' }), ...(tools.partners.length ? tools.partners.map((p) => connectCard(p, has.has(p.partnerId))) : [el('p', { className: 'lede', textContent: 'No tools are available yet.' })]));
+  else parts.push(el('h1', { textContent: 'Connect a tool' }), ...(tools.partners.length ? tools.partners.map((p) => connectCard(p, has.has(p.partnerId))) : [el('p', { className: 'lede', id: 'no-partners', textContent: 'No tools are available yet.' })]));
   $('list').replaceChildren(...parts);
   noToolsWording();
 }
@@ -202,10 +202,14 @@ function shopCard(c) {
   return el('section', { className: 'card' }, ...parts, choice, row);
 }
 // With a Shopify shop connected, "No tools" would contradict the card above it (founder, 2026-12-03).
-let shopConnected = false;
-function noToolsWording() { const p = $('no-tools'); if (p) p.textContent = shopConnected ? 'No listing tools are connected.' : 'No tools are connected.'; }
+let shopConnected = false, shopPilotCard = false;
+function noToolsWording() {
+  const q = $('no-partners');
+  if (q) q.textContent = shopPilotCard ? "Shopify is in a small pilot. We'll send you an install link." : shopConnected ? 'No other tools are available yet.' : 'No tools are available yet.';
+  const p = $('no-tools'); if (p) p.textContent = shopConnected ? 'No listing tools are connected.' : 'No tools are connected.';
+}
 async function loadShopify() {
-  shopConnected = false;
+  shopConnected = shopPilotCard = false;
   let st;
   try { st = await call('shopifyGetStatus'); } catch (_e) { $('shopify').replaceChildren(); return; }
   if (!st || !st.available) {
@@ -221,6 +225,7 @@ async function loadShopify() {
     el('p', { className: 'meta', textContent: 'List your Shopify products on TeeBox and keep price and stock in step. Shopify sync is in a small pilot: TeeBox sends you an install link to get set up.' })));
   $('shopify').replaceChildren(...parts);
   shopConnected = shown.some((c) => c.status === 'active');
+  shopPilotCard = !shown.length;
   noToolsWording();
 }
 onAuthStateChanged(auth, async (u) => {
