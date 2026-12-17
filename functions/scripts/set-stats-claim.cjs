@@ -5,14 +5,19 @@
 // the account are kept. The claim lives on the account, server-side: nobody can
 // give it to themselves, and it grants nothing but this section.
 //
-//   node scripts/set-stats-claim.cjs --project teebox-market            # dry run
-//   node scripts/set-stats-claim.cjs --project teebox-market --apply
+//   node scripts/set-stats-claim.cjs --project teebox-market --list <file>          # dry run
+//   node scripts/set-stats-claim.cjs --project teebox-market --list <file> --apply
 //   node scripts/set-stats-claim.cjs --project teebox-market --apply --remove <email>
 const admin = require("firebase-admin");
-const TEAM = ["jakenair@teeboxmarket.com", "dylanstovall@teeboxmarket.com"];
+// Two accounts each for Jake and Dylan, 2026-12-17. Nobody else.
+// The addresses live outside the repo (it is public): one per line in the file
+// named by --list.
+const fs = require("fs");
 const argv = process.argv.slice(2);
 const opt = (k) => { const i = argv.indexOf(k); return i < 0 ? "" : argv[i + 1] || ""; };
 const project = opt("--project");
+const TEAM = opt("--list") ? fs.readFileSync(opt("--list"), "utf8").split(/\s+/).filter(Boolean) : [];
+if (!opt("--remove") && !TEAM.length) { console.error("--list <file> is required"); process.exit(2); }
 if (!project) { console.error("--project <id> is required"); process.exit(2); }
 admin.initializeApp({projectId: project});
 
