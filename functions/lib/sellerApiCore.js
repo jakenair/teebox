@@ -681,6 +681,8 @@ async function savePatch(deps, ctx, id, body, newUrls, need, degraded) {
   if (stored && deps.deleteRemovedPhotos) {
     try { await deps.deleteRemovedPhotos(prevPhotos, stored, id); } catch (_e) { /* best-effort, like updateListing */ }
   }
+  // New photos or a new category can put a club or bag on sale (2026-12-17).
+  if (newUrls || body.category != null || body.browse_category != null) await require("./shipFromHold").recheck(db, FieldValue, id);
   const snap = await vault.get(db, id);
   return {status: 200, listingId: id, body: {listing: serializeListing(id, snap.data() || {}, deps.cfg, await originOf(deps, ctx, id)),
     ...(newUrls ? {photo_errors: photoErrors} : {})}};

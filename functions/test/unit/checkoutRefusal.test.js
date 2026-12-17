@@ -23,7 +23,7 @@ test("logs refusals only, passes the answer through, never an email", () => {
 });
 
 test("ship-from hold: only clubs and bags, only without an address", async () => {
-  const run = async (l, u) => { let up = null; const db = {runTransaction: (f) => f({get: async () => ({exists: true, data: () => l}), update: (_r, o) => { up = o; }})}; const r = await H.holdIfNeeded(db, {serverTimestamp: () => 1}, {}, u); return [r, up]; };
+  const run = async (l, u) => { let up = null; const db = {runTransaction: (f) => f({get: async () => ({exists: true, data: () => l}), update: (_r, o) => { up = o; }})}; const r = await H.holdIfNeeded(db, {serverTimestamp: () => 1, delete: () => undefined}, {}, u); return [r, up]; };
   const A = {shippingFrom: {line1: "1", city: "X", state: "IL", postal_code: "60647"}};
   assert.equal((await run({status: "active", cat: "clubs"}, {}))[1].hiddenReason, H.REASON);
   assert.equal((await run({status: "active", cat: "clubs"}, A))[0], false);

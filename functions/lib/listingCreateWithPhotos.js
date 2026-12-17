@@ -117,6 +117,7 @@ async function createListingWithPhotos(deps, o) {
     const stored = await storePhotos(deps, o.uid, listingId, pre.photos, photoErrors, o.logLabel);
     await lc.attachListingPhotos({db, FieldValue, uid: o.uid, listingId, urls: stored, isPhotoUrl: deps.isPhotoUrl,
       ...(resumed ? {paymentReady: o.seller.paymentReady} : {})});
+    if (resumed) await require("./shipFromHold").recheck(db, FieldValue, listingId);
   } catch (e) {
     // Never leave it for sale without photos; a retry finishes it.
     try { await lc.hideIfPhotoless({db, FieldValue, uid: o.uid, listingId}); } catch (e2) {

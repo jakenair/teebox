@@ -94,6 +94,11 @@ exports.approveFlaggedListing = onCall(
           photos: plan.photos || data.photos || [], backfilled: 0};
       }));
 
+      // A club or bag waits for its seller's ship-from address (2026-12-17).
+      if (result.status === "active" && await require("./lib/shipFromHold").recheck(db, FV, listingId)) {
+        result.status = "hidden"; result.needsShipFrom = true;
+      }
+
       // Variant backfill — outside the transaction, best-effort, bounded.
       if (!result.noop && result.variantGaps.length) {
         const bucket = admin.storage().bucket(BUCKET);

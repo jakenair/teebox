@@ -34,7 +34,7 @@ function api(over = {}, docs = {}) {
     ["apiKeys/" + keys.hashKey(CK)]: {kind: "connection", partnerId: "p", connectionId: "c", uid: "s1"},
     "apiPartners/p": {status: "active", keyHash: keys.hashKey(PK), name: "P"},
     "apiConnections/c": {status: "active", keyHash: keys.hashKey(CK), partnerId: "p", uid: "s1"},
-    "users/s1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}, ...docs});
+    "users/s1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true, shippingFrom: {line1: "1 Main", city: "X", state: "IL", postal_code: "60647"}}, ...docs});
   const seen = {fetched: [], stored: [], deleted: [], scanned: []};
   let clock = 1.7e12;
   const deps = {db: f.db, FieldValue, Timestamp, cfg: config.resolve("live", {GCLOUD_PROJECT: "teebox-market"}),
@@ -383,6 +383,15 @@ test("L11 no edit to a high-value listing the admin has seen sends it back or ho
     assert.equal(code(await a.call("PATCH", "/v1/listings/L1", body)), "200 ok", JSON.stringify(body));
     assert.equal(a.listing().authReviewState, "approved", JSON.stringify(body));
   }
+});
+
+test("2026-12-17 a seller without a ship-from address: new photos never put a club live, and it can still be edited", async () => {
+  const a = api({}, {"users/s1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}, "listings/L1": LISTING({status: "hidden", hiddenReason: "photos_missing", photos: []})});
+  assert.equal(code(await a.call("PATCH", "/v1/listings/L1", {photo_urls: URLS(2)})), "200 ok");
+  const now = () => { const l = a.listing(); return l.unavailable ? a.store.get("listingsPrivate/L1") : l; };
+  assert.deepEqual([now().status, now().hiddenReason], ["hidden", "awaiting_ship_from"]);
+  assert.equal(code(await a.call("PATCH", "/v1/listings/L1", {price: 210})), "200 ok");
+  assert.deepEqual([now().status, now().hiddenReason, now().ask], ["hidden", "awaiting_ship_from", 210]);
 });
 
 // ── L12 ────────────────────────────────────────────────────────────────────

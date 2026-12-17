@@ -3974,13 +3974,19 @@ async function applySellerSaleStatsIdempotent(db, orderId) {
 // payment_intent.processing handler extends pendingUntil by 10 days, so it
 // never looks expired here; a succeeded payment flips status to sold.
 exports.releaseExpiredReservations = onSchedule(
-  {schedule: "every 30 minutes", ...SCHEDULED_BATCH},
+  // The secrets are for the ship-from notice (lib/shipFromHold noticeHeld).
+  {schedule: "every 30 minutes", ...SCHEDULED_BATCH, secrets: [RESEND_KEY, require("./lib/email").UNSUBSCRIBE_SECRET]},
   async () => {
     const db = admin.firestore();
     const now = Date.now();
     // Clubs and bags waiting on a ship-from address (lib/shipFromHold).
     try {
-      const n = await require("./lib/shipFromHold").sweep(db, admin.firestore.FieldValue);
+      const lf = require("./lib/listFirstCore");
+      const ta = require("./lib/testAccounts");
+      const n = await require("./lib/shipFromHold").sweep(db, admin.firestore.FieldValue, {
+        notify: require("./lib/notify").notify, lookupUser: lf.lookupUser, emailFor: lf.emailFor,
+        isTestUid: (uid) => ta.isTestUid(uid, ta.adminCtx()),
+      });
       if (n) logger.info(`shipFromHold: published ${n} listing(s)`);
     } catch (e) {
       logger.error("shipFromHold sweep failed", e);
@@ -6525,7 +6531,7 @@ exports.refundOrder = onCall(
         throw new HttpsError(
           "failed-precondition", "Refund the order before choosing.");
       }
-      return VAULT.withOpen(db, pre.listingId, () => db.runTransaction(async (tx) => {
+      const answered = await VAULT.withOpen(db, pre.listingId, () => db.runTransaction(async (tx) => {
         const oSnap = await tx.get(orderRef);
         const o = oSnap.data() || {};
         // "no" can still become "yes" later (a seller cannot reactivate a
@@ -6550,6 +6556,10 @@ exports.refundOrder = onCall(
         });
         return {relistOffer: answer, result: d.result};
       }));
+      // A club or bag waits for the seller's ship-from address (2026-12-17).
+      const held = answered.result === "relisted" &&
+        await require("./lib/shipFromHold").recheck(db, FV, pre.listingId);
+      return held ? {...answered, needsShipFrom: true} : answered;
     }
 
     if (pre.refunded && !Number.isFinite(Number(amount))) {
@@ -7479,6 +7489,10 @@ exports.updateListing = onCall(USER_CALLABLE, async (request) => {
   } catch (e) {
     logger.error("updateListing write failed", e);
     throw new HttpsError("internal", "Could not save your changes.");
+  }
+  // Moved to clubs or bags: that needs a ship-from address (2026-12-17).
+  if (cat !== cur.cat) {
+    await require("./lib/shipFromHold").recheck(db, admin.firestore.FieldValue, listingId);
   }
   // Removing the photo that failed its check may be all a flagged listing
   // needed; there is no new upload to trigger a re-scan in that case.

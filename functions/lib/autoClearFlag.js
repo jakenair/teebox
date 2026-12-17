@@ -135,6 +135,7 @@ async function clearAutoFlagIfClean(deps, args) {
       moderationFlags: FieldValue.delete(),
       updatedAt: FieldValue.serverTimestamp(),
     });
+    if (back === "active") await require("./shipFromHold").recheck(db, FieldValue, listingId);
 
     // Audit row — what it was flagged for, and what the passing scan said.
     try {

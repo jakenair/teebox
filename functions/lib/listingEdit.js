@@ -120,7 +120,7 @@ function guardEditable(l) {
   // status this file doesn't know: TeeBox is looking at it.
   // test_account (2026-12-05): a test account's listing stays hidden; its
   // seller may still edit it (no edit path changes that status).
-  if (s !== "active" && !(s === "hidden" && ["awaiting_payouts", "photos_missing", "test_account"].includes(l.hiddenReason))) {
+  if (s !== "active" && !(s === "hidden" && ["awaiting_payouts", "awaiting_ship_from", "photos_missing", "test_account"].includes(l.hiddenReason))) {
     throw new ApiError(409, "listing_under_review", "This listing is under review by TeeBox and can't be changed right now.");
   }
 }

@@ -39,6 +39,7 @@
       var res = (await m.httpsCallable(m.getFunctions(), 'refundOrder')({ orderId: orderId, relist: !!yes })).data || {};
       close();
       if (!yes) toast('Okay. The listing stays off sale.');
+      else if (res.needsShipFrom) toast('Saved. It goes back on sale once you add a ship-from address.');
       else if (res.result === 'relisted') toast('Your item is back on sale.');
       else toast('This listing can’t be put back on sale. Contact support if that looks wrong.', 'error');
       if (yes && typeof window.loadShopData === 'function') { try { await window.loadShopData(); } catch (_e) {} }

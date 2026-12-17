@@ -10,7 +10,7 @@
  * Refused while a buyer is paying, with the same checks as deleteListing.
  *
  * Input:  {listingId, removed: true|false}
- * Output: {ok: true, status}
+ * Output: {ok: true, status, needsShipFrom?: true}
  */
 "use strict";
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
@@ -18,8 +18,11 @@ const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
 const {inCheckout} = require("./lib/checkoutHold");
 const vault = require("./lib/listingVault");
+const {hasShipFrom, needsShipFrom} = require("./lib/buyable");
+const shipFromHold = require("./lib/shipFromHold");
 
 const REASON = "seller_removed";
+const HOLD = "hold"; // restoreTo: hidden until there is a ship-from address
 const REMOVABLE = ["active", "pending", "hidden", "flagged", "expired"];
 const BLOCKED = "This item is in a buyer's checkout. Try again in a few minutes.";
 const no = (msg, reason) => new HttpsError("failed-precondition", msg, {reason});
@@ -58,6 +61,8 @@ async function restoreTo(tx, db, uid, l, now) {
   if (from === "hidden" && !(ready && ["awaiting_payouts", "payouts_pending"].includes(l.hiddenReason))) return "hidden";
   if (!Array.isArray(l.photos) || !l.photos.length) throw no("Add a photo before putting this listing back.", "no_photos");
   if (!ready) throw no("Finish setting up payouts, then put this listing back.", "payouts");
+  // A club or bag waits for the seller's address instead (2026-12-17).
+  if (needsShipFrom(l) && !hasShipFrom(u)) return HOLD;
   return "active";
 }
 
@@ -72,7 +77,9 @@ exports.setListingRemoved = onCall(
       const db = admin.firestore();
       const FV = admin.firestore.FieldValue;
       const ref = db.doc(`listings/${listingId}`);
+      let needsShipFromNow = false;
       const status = await vault.withOpen(db, listingId, () => db.runTransaction(async (tx) => {
+        needsShipFromNow = false; // a retried transaction starts over
         const snap = await tx.get(ref);
         if (!snap.exists) throw new HttpsError("not-found", "Listing not found.");
         const l = snap.data();
@@ -87,11 +94,14 @@ exports.setListingRemoved = onCall(
             removedFrom: !l.status || l.status === "pending" ? "active" : l.status, updatedAt: FV.serverTimestamp()});
           return "removed";
         }
-        const to = await restoreTo(tx, db, uid, l, now);
+        const dest = await restoreTo(tx, db, uid, l, now);
+        const to = dest === HOLD ? "hidden" : dest;
+        needsShipFromNow = dest === HOLD || (to === "hidden" && l.hiddenReason === shipFromHold.REASON);
         tx.update(ref, {status: to, removedReason: FV.delete(), removedAt: FV.delete(), removedFrom: FV.delete(),
-          ...(to === "active" ? {hiddenReason: FV.delete()} : {}), updatedAt: FV.serverTimestamp()});
+          ...(to === "active" ? {hiddenReason: FV.delete()} : {}),
+          ...(dest === HOLD ? {hiddenReason: shipFromHold.REASON, awaitingSince: FV.serverTimestamp(), shipFromNoticeAt: FV.delete()} : {}), updatedAt: FV.serverTimestamp()});
         return to;
       }), {sellerId: uid});
       logger.info("setListingRemoved", {listingId, uid, removed, status});
-      return {ok: true, status};
+      return {ok: true, status, ...(needsShipFromNow ? {needsShipFrom: true} : {})};
     });

@@ -32,6 +32,8 @@
     const was = row.status || 'active';
     row.status = (res && res.data && res.data.status) || (removed ? 'removed' : 'active');
     if (removed) row.removedReason = 'seller_removed'; else delete row.removedReason;
+    if (res && res.data && res.data.needsShipFrom) row.hiddenReason = 'awaiting_ship_from';
+    else if (row.status === 'active') delete row.hiddenReason;
     bump(was, -1); bump(row.status, 1);
     return row.status;
   }
@@ -44,7 +46,7 @@
     try {
       const now = await call(row, removed);
       window.showToast(removed ? 'Removed from sale. Use “Put back” to relist it.'
-        : now === 'active' ? 'Back on sale.' : 'Put back. Buyers can’t see it yet; check its status.');
+        : now === 'active' ? 'Back on sale.' : row.hiddenReason === 'awaiting_ship_from' ? 'Put back. It goes on sale once you add a ship-from address.' : 'Put back. Buyers can’t see it yet; check its status.');
     } catch (e) {
       console.error('setListingRemoved failed:', e);
       // Server refusals are written for sellers ("This item is in a buyer's checkout…").

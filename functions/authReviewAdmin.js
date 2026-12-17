@@ -85,6 +85,8 @@ exports.decideAuthReview = onCall({...FN, secrets: [RESEND_API_KEY]}, async (req
       tellSeller: decision === "reject" || plan.update.status !== undefined};
   }));
   if (!after) return {ok: true, noop: true, emailed: false};
+  // A club or bag waits for its seller's ship-from address (2026-12-17).
+  if (after.status === "active" && await require("./lib/shipFromHold").recheck(db, FV, listingId)) after.status = "hidden";
   let emailed = false;
   if (after.tellSeller) try {
     emailed = await require("./lib/authReviewEmail").sendReviewEmail(after, decision, reason);
