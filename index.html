@@ -1515,6 +1515,16 @@ window.tbEvent = function (name, surface) {
   .ship-est input { width: 96px; min-height: 40px; padding: 0 10px; border: 1.5px solid var(--gray-200); border-radius: var(--radius-md); font: inherit; font-size: 16px; }
   .ship-est button { min-height: 40px; padding: 0 16px; border: 1.5px solid var(--green-700); border-radius: 50px; background: var(--white); color: var(--green-700); font: inherit; font-weight: 600; cursor: pointer; }
   .ship-est button:disabled { opacity: .5; cursor: default; }
+  .ship-est-note { font-size: 12.5px; color: var(--gray-600); }
+  .co-top { order: -2; background: var(--green-50); border: 1px solid var(--green-200); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 14px; }
+  .co-top[hidden], .co-top-zip[hidden], .co-top-iab[hidden] { display: none; }
+  .co-top-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .co-top-label { font-size: 13px; font-weight: 700; color: var(--gray-900); }
+  .co-top-sub { font-size: 12.5px; color: var(--gray-700); }
+  .co-top-total { font-family: var(--font-display); font-size: 1.45rem; font-weight: 800; color: var(--gray-900); white-space: nowrap; }
+  .co-top-zip { margin: 10px 0 0; }
+  .co-top-msg { font-size: 12.5px; color: var(--gray-700); }
+  .co-top-link { background: none; border: 0; padding: 10px 0 2px; min-height: 32px; font: 600 13px/1.2 var(--font-body); color: var(--green-700); text-decoration: underline; cursor: pointer; }
   .ship-est-out strong { color: var(--gray-900); font-weight: 600; }
   .ship-totals { margin: 8px 0; padding: 8px 0; border-top: 1px solid var(--gray-200); border-bottom: 1px solid var(--gray-200); font-size: 13px; color: var(--gray-700); }
   .ship-total { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; font-variant-numeric: tabular-nums; }
@@ -1530,6 +1540,8 @@ window.tbEvent = function (name, surface) {
   .ship-payout strong { color: var(--gray-900); }
   .ship-payout span { display: block; font-size: 12px; color: var(--gray-500); }
   .ship-by { font-weight: 600; color: var(--gray-900); }
+  .ship-max-box { font-size: 13px; line-height: 1.45; color: var(--gray-700); }
+  .ship-max-box strong { display: block; color: var(--gray-900); }
   .ship-by.is-late { color: var(--red-500); }
   .ship-pack summary { cursor: pointer; font-weight: 600; color: var(--green-700); min-height: 32px; display: flex; align-items: center; }
   .ship-pack ol { margin: 4px 0 0; padding-left: 18px; }
@@ -6777,7 +6789,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r495</span></div>
+        <span class="auth-build" aria-hidden="true">r496</span></div>
     </div>
   </div>
 </div>
@@ -8705,8 +8717,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r495"></script>
-      <script async src="/js/feed-rank.js?v=r495"></script>
+      <script async src="/js/feed-rank-config.js?v=r496"></script>
+      <script async src="/js/feed-rank.js?v=r496"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -9613,6 +9625,23 @@ window.tbEvent = function (name, surface) {
       <button class="modal-close" data-action="close-checkout-direct" aria-label="Close" data-ico="close"></button>
     </div>
     <div class="modal-body">
+      <!-- Total before any typing + the in-app-browser way out (js/ship-info.js, js/checkout-guest.js) -->
+      <div class="co-top" id="coTop" hidden>
+        <div class="co-top-row">
+          <div><div class="co-top-label" id="coTopLabel">Total</div><div class="co-top-sub" id="coTopSub"></div></div>
+          <div class="co-top-total" id="coTopTotal"></div>
+        </div>
+        <form class="ship-est co-top-zip" id="coTopZip" hidden>
+          <label for="coTopZipInput">Your ZIP</label>
+          <input id="coTopZipInput" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="ZIP code" />
+          <button type="submit">Update</button>
+        </form>
+        <div class="co-top-msg" id="coTopMsg" role="status" aria-live="polite"></div>
+        <div class="co-top-iab" id="guestIabHint" hidden>
+          <button type="button" class="co-top-link" data-action="iab-open-browser"><span id="guestIabBtnLabel">Open in Safari for Apple Pay</span></button>
+          <p class="guest-iab-sub" id="guestIabHint2" hidden>If nothing opened: tap the three dots at the top right, then Open in browser. The link is copied.</p>
+        </div>
+      </div>
       <div class="modal-product">
         <div class="modal-emoji placeholder-art" id="checkoutEmoji" style="border-radius:8px"></div>
         <div class="modal-info">
@@ -9677,11 +9706,6 @@ window.tbEvent = function (name, surface) {
         <div class="guest-co-label">Email</div>
         <div id="guest-email-element"></div>
         <p class="guest-co-note">For your receipt and tracking. No account needed.</p>
-        <div class="guest-iab" id="guestIabHint" hidden>
-          <span class="guest-iab-text">Want Apple Pay?</span>
-          <button type="button" class="guest-iab-btn" data-action="iab-open-browser"><span id="guestIabBtnLabel">Open in Safari</span></button>
-          <p class="guest-iab-sub" id="guestIabHint2" hidden>If nothing opened: tap the three dots at the top right, then Open in browser. The link is copied.</p>
-        </div>
       </div>
 
       <div class="modal-input-row" id="checkoutShipRow" style="margin-bottom:14px;">
@@ -10214,6 +10238,7 @@ function renderCheckoutTotals(d) {
     if (shipEl) shipEl.textContent = '—';
     renderShipBreakdown(null, fmtC);
     if (totalEl && Number.isFinite(d.itemCents)) totalEl.textContent = fmtC(d.itemCents) + ' + shipping';
+    if (window.TBShip) window.TBShip.checkout.price(null);
     if (payBtn) { payBtn.disabled = true; payBtn.textContent = 'Enter address for shipping'; }
     return;
   }
@@ -10221,6 +10246,7 @@ function renderCheckoutTotals(d) {
   if (shipEl) shipEl.textContent = (Number(d.shippingCents) > 0) ? fmtC(d.shippingCents) : 'Free';
   renderShipBreakdown(d, fmtC);
   if (totalEl && Number.isFinite(d.amountCents)) totalEl.textContent = fmtC(d.amountCents);
+  if (window.TBShip) window.TBShip.checkout.price(d);
   if (payBtn) { payBtn.disabled = false; payBtn.textContent = 'Pay ' + fmtC(d.amountCents); }
 }
 
@@ -10254,9 +10280,11 @@ async function onCheckoutAddressChange(ev) {
     st.quoted = false;
     st.quoteSeq++; // invalidate any in-flight quote
     if (shipEl) shipEl.textContent = '—';
+    if (window.TBShip) window.TBShip.checkout.price(null);
     if (payBtn) { payBtn.disabled = true; payBtn.textContent = 'Enter address for shipping'; }
     return;
   }
+  if (window.TBShip) window.TBShip.checkout.zip(ev.value && ev.value.address && ev.value.address.postal_code);
   const seq = ++st.quoteSeq;
   st.quoted = false;
   setCheckoutError('');
@@ -10718,6 +10746,7 @@ window.openCheckout = async function(productId, qty, opts) {
     requestedQty > 1 ? `Item × ${requestedQty}` : 'Item';
   document.getElementById('checkoutItemPrice').textContent = fmt(totalDollars);
   document.getElementById('checkoutTotal').textContent = fmt(totalDollars);
+  if (window.TBShip) window.TBShip.checkout.open(p, totalDollars * 100);
 
   // Seller line — name + verified pill if applicable. openDetailModal already
   // warms PROFILE_CACHE via loadProfile(sellerId), so read that cache
@@ -10899,6 +10928,7 @@ window.closeCheckoutDirect = function() {
   stripeElements = null;
   checkoutClientSecret = null;
   checkoutShipState = null;
+  if (window.TBShip) window.TBShip.checkout.close();
   const _shipEl = document.getElementById('checkoutShipPrice');
   if (_shipEl) _shipEl.textContent = '—';
   // Reset the Pay button back to its default action so a stale "Try again"
@@ -11088,21 +11118,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r495"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r495"></script>
-<script defer src="/js/checkout-guest.js?v=r495"></script>
-<script defer src="/js/grid-window.js?v=r495"></script>
-<script defer src="/js/search.js?v=r495"></script>
-<script defer src="/js/browse.js?v=r495"></script>
-<script defer src="/js/pull-refresh.js?v=r495"></script>
+<script defer src="/js/ship-info.js?v=r496"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r496"></script>
+<script defer src="/js/checkout-guest.js?v=r496"></script>
+<script defer src="/js/grid-window.js?v=r496"></script>
+<script defer src="/js/search.js?v=r496"></script>
+<script defer src="/js/browse.js?v=r496"></script>
+<script defer src="/js/pull-refresh.js?v=r496"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r495" data-bingo="/js/bingo.js?v=r495" data-s9="/js/sunday-nine.js?v=r495"></script>
-<script defer src="/js/refund-relist.js?v=r495"></script>
-<script defer src="/js/shop-remove.js?v=r495"></script>
-<script type="module" src="/js/app-auth.js?v=r495"></script>
-<script type="module" src="/js/featured-shops.js?v=r495"></script>
+<script defer src="/js/deeplinks.js?v=r496" data-bingo="/js/bingo.js?v=r496" data-s9="/js/sunday-nine.js?v=r496"></script>
+<script defer src="/js/refund-relist.js?v=r496"></script>
+<script defer src="/js/shop-remove.js?v=r496"></script>
+<script type="module" src="/js/app-auth.js?v=r496"></script>
+<script type="module" src="/js/featured-shops.js?v=r496"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

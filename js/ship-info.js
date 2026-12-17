@@ -47,7 +47,7 @@
   }
   async function fetchEstimate(listingId, zip) {
     const { getFunctions, httpsCallable } = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js');
-    const r = await httpsCallable(getFunctions(), 'getShippingEstimate')({ listingId: listingId, zip: zip });
+    const r = await httpsCallable(getFunctions(), 'getShippingEstimate')(zip ? { listingId: listingId, zip: zip } : { listingId: listingId, lowest: true });
     return r.data;
   }
   /** Fill the line under the price on a listing. */
@@ -80,7 +80,79 @@
       go(z);
     });
     const z = savedZip();
-    if (/^\d{5}$/.test(z)) { input.value = z; setTimeout(() => { if (my === seq && el.isConnected) go(z); }, 900); }
+    if (/^\d{5}$/.test(z)) { input.value = z; setTimeout(() => { if (my === seq && el.isConnected) go(z); }, 300); return; }
+    // No ZIP yet: the cheapest this box ships for.
+    fetchEstimate(p.id, '').then((e) => {
+      if (my === seq && !out.textContent && e && e.lowest) out.innerHTML = '<strong>Shipping from ' + esc(usd(e.totalCents)) + '</strong> <span class="ship-est-note">Enter your ZIP for your price.</span>';
+    }).catch(() => { /* the ZIP box still works */ });
+  }
+
+  // ── Top of checkout (2026-12-17) ───────────────────────────────────
+  // A total before any typing. Clubs and bags show an estimate (to the ZIP we
+  // know, else "from") until the server has the real address; the exact price
+  // then replaces it. Display only: Pay always uses the server's number.
+  let co = null;
+  const $id = (id) => document.getElementById(id);
+  function coPaint() {
+    const bar = $id('coTop'); if (!bar || !co) return;
+    const e = co.est, x = co.exact, form = $id('coTopZip');
+    const total = x ? usd(x.amountCents) : (e ? (e.lowest ? 'From ' : '≈ ') + usd(co.itemCents + e.totalCents) : usd(co.itemCents));
+    const ship = x ? (x.shippingCents > 0 ? usd(x.shippingCents) : 'Free') : (e ? (e.lowest ? 'from ' : '≈ ') + usd(e.totalCents) : '');
+    $id('coTopLabel').textContent = x ? 'Total' : 'Estimated total';
+    $id('coTopTotal').textContent = total;
+    $id('coTopSub').textContent = ship ? 'Includes ' + ship + ' shipping' + (!x && e && !e.lowest ? ' to ' + e.zip : '') : (co.live ? 'Plus shipping' : '');
+    form.hidden = !co.live || !!x;
+    if (!x && e) {
+      const s = $id('checkoutShipPrice'), t = $id('checkoutTotal');
+      if (s) s.textContent = (e.lowest ? 'From ' : '≈ ') + usd(e.totalCents);
+      if (t) t.textContent = total;
+    }
+  }
+  async function coFetch(zip) {
+    const mine = co; if (!mine) return;
+    const msg = $id('coTopMsg'); msg.textContent = '';
+    try {
+      const e = await fetchEstimate(mine.id, zip);
+      if (co !== mine) return;
+      if (zip) keepZip(zip);
+      mine.est = e; coPaint();
+    } catch (err) {
+      if (co !== mine || !zip) return;
+      const m = String(err && err.message || '');
+      msg.textContent = (!m || /internal/i.test(m)) ? 'No estimate right now. Enter your address for the exact price.' : m;
+    }
+  }
+  const checkout = {
+    /** Checkout opened. itemCents = price x quantity. */
+    open(p, itemCents) {
+      const bar = $id('coTop'); if (!bar || !p) return;
+      const tier = (w.FLAT_SHIPPING_DOLLARS_BY_CAT || {})[String(p.cat || '').toLowerCase()];
+      co = { id: String(p.id), itemCents: Math.round(itemCents), live: isLive(p), est: null, exact: null };
+      bar.hidden = false; $id('coTopMsg').textContent = '';
+      const z = /^\d{5}$/.test(savedZip()) ? savedZip() : '';
+      $id('coTopZipInput').value = z;
+      if (!co.live && Number.isFinite(tier) && co.itemCents <= 10000) co.exact = { amountCents: co.itemCents + tier * 100, shippingCents: tier * 100 };
+      const ih = $id('guestIabHint'); if (ih) ih.hidden = !(w.tbInAppBrowser && w.tbInAppBrowser());
+      coPaint();
+      if (co.live) coFetch(z);
+    },
+    /** The server priced it, or (null) the address is incomplete again. */
+    price(d) {
+      if (!co) return;
+      co.exact = d && Number.isFinite(d.amountCents) ? { amountCents: d.amountCents, shippingCents: Number(d.shippingCents) || 0 } : null;
+      coPaint();
+    },
+    zip(z) { if (/^\d{5}/.test(String(z || ''))) keepZip(String(z).slice(0, 5)); },
+    close() { co = null; const b = $id('coTop'); if (b) b.hidden = true; },
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('submit', (ev) => {
+      if (!ev.target || ev.target.id !== 'coTopZip') return;
+      ev.preventDefault();
+      const z = $id('coTopZipInput').value.trim();
+      if (!/^\d{5}$/.test(z)) { $id('coTopMsg').textContent = 'Enter a 5-digit ZIP code.'; return; }
+      coFetch(z);
+    });
   }
 
   // ── Orders ─────────────────────────────────────────────────────────
@@ -125,6 +197,8 @@
       out.push('<div class="ship-by' + (late ? ' is-late' : '') + '">' + (late ? 'Was due ' : 'Ship by ') + niceDay(d, true) + '</div>');
     }
     if (waiting) {
+      const box = maxBoxLine(o.shippingParcelKey);
+      if (box) out.push('<div class="ship-max-box"><strong>' + box + '</strong> <span>The buyer paid shipping for this size and your label is made for it. Smaller is fine.</span></div>');
       const cat = String((listing && listing.cat) || String(o.shippingParcelKey || '').split(':')[0] || '').toLowerCase();
       if (!o.labelUrl && QR_CATS.includes(cat)) out.push('<button type="button" class="ship-btn secondary" data-ship-qr="' + esc(o.id) + '">No printer? Get a QR code</button>');
       if (o.labelQrUrl) out.push('<a class="ship-btn secondary" href="' + esc(o.labelQrUrl) + '" target="_blank" rel="noopener">Show QR code</a>');
@@ -136,10 +210,21 @@
     return '<div class="ship-seller">' + out.join('') + '</div>';
   }
 
+  // Same table as functions/lib/shippingParcels.js (a unit test compares).
+  const BOXES = {
+    'clubs:iron42': [42, 4, 4, 2], 'clubs:iron48': [48, 4, 4, 3], 'clubs:wood48': [48, 6, 6, 4],
+    'clubs:single': [48, 8, 8, 7], 'clubs:partial': [48, 10, 8, 12], 'clubs:partial48': [48, 8, 6, 9], 'clubs:full': [48, 14, 10, 22],
+    bags: [38, 14, 12, 12], shoes: [14, 10, 5, 3], apparel: [12, 10, 1, 1], headcovers: [12, 10, 4, 1],
+    balls: [12, 8, 4, 3], accessories: [12, 10, 4, 2],
+  };
+  function maxBoxLine(key) {
+    const b = BOXES[String(key || '')];
+    return b ? 'Ship in a box no bigger than ' + b.slice(0, 3).join(' × ') + ' in, ' + b[3] + ' lb or less packed.' : '';
+  }
   // ── Packing guides and box pictures ────────────────────────────────
   const QR_CATS = ['apparel', 'accessories', 'headcovers', 'balls', 'shoes'];
   const GUIDES = {
-    clubs: ['Cover each head with a headcover, bubble wrap or a sock, and tape it on.', 'Tape the shafts together and pad both ends so nothing slides.', 'Use a box that matches your pick. Fill the gaps, tape every seam, and measure the packed box.'],
+    clubs: ['Cover each head with a headcover, bubble wrap or a sock, and tape it on.', 'Tape the shafts together and pad both ends so nothing slides.', 'Use a box no bigger than the size on your order. Fill the gaps, tape every seam, and measure the packed box.'],
     bags: ['Empty every pocket and fold or remove the stand legs and straps.', 'Wrap the bag in plastic and pad the top and base.', 'Use a box no larger than 38 × 14 × 12 in. Tape every seam and measure it.'],
     shoes: ['Put paper inside each shoe and wrap them separately.', 'Keep them in the shoe box if you have it.', 'Put that inside a 14 × 10 × 5 in shipping box and tape it. Don’t ship in the shoe box alone.'],
     apparel: ['Fold it flat with tags inside.', 'Seal it in a plastic bag to keep it dry.', 'Use a poly mailer about 12 × 10 in and press the air out.'],
@@ -180,7 +265,7 @@
     document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-ship-qr]'); if (b) { e.preventDefault(); qrLabel(b); } });
   }
 
-  const api = { mountEstimate, estimateText, totalsHtml, timelineHtml, sellerHtml, packingHtml, boxSvg, shipByDate, isBusinessDay, holidays, GUIDES };
+  const api = { checkout, mountEstimate, estimateText, totalsHtml, timelineHtml, sellerHtml, packingHtml, maxBoxLine, BOXES, boxSvg, shipByDate, isBusinessDay, holidays, GUIDES };
   w.TBShip = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

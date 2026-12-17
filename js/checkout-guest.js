@@ -176,6 +176,7 @@
     if (window.renderShipBreakdown) window.renderShipBreakdown(q.shippingPending ? null : q, fmtC);
     const totalEl = $('checkoutTotal');
     if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = fmtC(q.itemCents + (q.shippingPending ? 0 : (q.shippingCents || 0)));
+    if (window.TBShip && Number.isFinite(q.itemCents)) window.TBShip.checkout.price(q.shippingPending ? null : { amountCents: q.itemCents + (q.shippingCents || 0), shippingCents: q.shippingCents });
     updatePayButton();
   }
 
@@ -236,7 +237,7 @@
     const ageCb = $('checkoutAge18Checkbox'); if (ageCb) ageCb.checked = false;
     const iab = window.tbInAppBrowser();
     const ih = $('guestIabHint'); if (ih) ih.hidden = !iab;
-    const ihl = $('guestIabBtnLabel'); if (ihl) ihl.textContent = isIOS(navigator.userAgent) ? 'Open in Safari' : 'Open in browser';
+    const ihl = $('guestIabBtnLabel'); if (ihl) ihl.textContent = isIOS(navigator.userAgent) ? 'Open in Safari for Apple Pay' : 'Open in browser for Google Pay';
     const sr = $('checkoutShipRow'); if (sr) sr.style.display = '';
     const ce = $('card-errors'); if (ce) ce.style.display = '';
     updatePayButton();
@@ -282,6 +283,7 @@
       if (G !== mine) return;
       G.addrComplete = !!ev.complete;
       G.addr = ev.complete ? addrPayload(ev.value) : null;
+      if (ev.complete && window.TBShip) window.TBShip.checkout.zip(ev.value && ev.value.address && ev.value.address.postal_code);
       if (G.quote && G.quote.shippingMethod !== 'flat' && G.addrComplete) {
         clearTimeout(G.qT); G.qT = setTimeout(() => requote(G.addr), 350);
       } else if (G.quote && G.quote.shippingMethod !== 'flat' && !G.addrComplete) {
