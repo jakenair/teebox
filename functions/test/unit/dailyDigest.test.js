@@ -42,7 +42,14 @@ test("team accounts: ours are not customers (2026-11-30)", () => {
   assert.equal(team.known.has("buyer"), true);
   const m = C.moneyFrom([{amountCents: 5000, itemCents: 4000, buyerId: "buyer", sellerId: "jake"}, {amountCents: 3500, buyerId: "jake"},
     {amountCents: 2000, buyerId: "guest_abc", receiptEmail: "someone@teeboxmarket.com"}, {amountCents: 2000, buyerId: "guest_abd", receiptEmail: "devphone@gmail.com"}], team);
-  assert.deepEqual([m.orders, m.gmvCents], [1, 4000]); // a real buyer buying a team-owned listing still counts
+  assert.deepEqual([m.orders, m.gmvCents], [4, 11500]); // 2026-12-17: a purchase counts even when one of us is the buyer
+  // Left out: we sold it to ourselves (signed in, or as a guest with a team address), or it was our own test listing.
+  const own = [{buyerId: "jake", sellerId: "staff"}, {buyerId: "guest_x", receiptEmail: "x@gmail.com", sellerId: "jake"}, {buyerId: "buyer", sellerId: "jake", testListing: true}]
+      .map((o) => ({amountCents: 100, ...o}));
+  assert.equal(C.moneyFrom(own, team).orders, 0);
+  // The Dec 16 order: a guest with a team address, buying a real seller's club.
+  const dec16 = C.moneyFrom([{amountCents: 3400, itemCents: 2400, shippingCents: 1000, buyerId: "guest_x", receiptEmail: "x@gmail.com", sellerId: "lou", livemode: true}], team);
+  assert.deepEqual([dec16.orders, dec16.gmvCents, dec16.paidCents], [1, 2400, 3400]);
   assert.equal(C.moneyFrom([{amountCents: 3500, buyerId: "jake"}]).orders, 1); // no team list given: unchanged
   assert.equal(C.teamFrom(null, {}).known, null);
 });

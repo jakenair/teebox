@@ -1,5 +1,8 @@
 // The Admin section's screens. Loaded by index.html only for team accounts;
-// every number comes from the statsDashboard function, which checks the caller.
+// every number comes from a function that checks the caller: statsDashboard
+// (Live stats, Daily metrics) or adminTools (the rest, in tools.js).
+import { screens } from '/admin/stats/tools.js?v=r494';
+
 const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.flat().forEach((k) => k != null && n.append(k)); return n; };
 const num = (v) => v == null ? '–' : Number(v).toLocaleString('en-US');
 const usd = (c) => c == null ? '' : '$' + (Number(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -48,14 +51,14 @@ const row = (x, kind) => el('li', null,
 const list = (title, rows, empty, kind) => el('section', { className: 'card' }, el('h2', { textContent: title }),
   rows.length ? el('ul', { className: 'rows' }, rows.map((x) => row(x, kind))) : el('p', { className: 'note', textContent: empty }));
 
-const COLS = [['Day', (d) => d.date], ['GMV', (d) => usd(d.money.gmvCents)], ['Orders', (d) => num(d.money.orders)], ['Fees', (d) => usd(d.money.feeCents)], ['Refunds', (d) => num(d.money.refunds)],
+const COLS = [['Day', (d) => d.date], ['GMV', (d) => usd(d.money.gmvCents)], ['Paid, with shipping', (d) => usd(d.money.paidCents)], ['Orders', (d) => num(d.money.orders)], ['Fees', (d) => usd(d.money.feeCents)], ['Refunds', (d) => num(d.money.refunds)],
   ['New listings', (d) => num(d.supply.newListings)], ['Active', (d) => num(d.supply.activeListings)], ['New members', (d) => num(d.demand.newUsers)], ['Views', (d) => num(d.demand.listingViews)],
   ['Conversations', (d) => num(d.demand.conversations)], ['Held', (d) => num(d.health.holdsPending)], ['Late to ship', (d) => num(d.health.ordersUnshippedOver3Days)], ['Reports', (d) => num(d.health.reports)]];
 function daily(days) {
   if (!days.length) return [el('p', { className: 'note', textContent: 'No days recorded yet.' })];
   const top = days[0].top || [];
   return [
-    el('p', { className: 'note', style: 'margin:0 0 14px', textContent: 'Midnight to midnight, Central time. A new day appears after the 7:00 AM digest. Our own accounts are left out here.' }),
+    el('p', { className: 'note', style: 'margin:0 0 14px', textContent: 'Midnight to midnight, Central time. A new day appears after the 7:00 AM digest. Orders between our own accounts and our own test listings are left out.' }),
     el('div', { className: 'tw', tabIndex: 0 }, el('table', null, el('thead', null, el('tr', null, COLS.map(([h]) => el('th', { scope: 'col', textContent: h })))),
       el('tbody', null, days.map((d) => el('tr', null, COLS.map(([, f]) => el('td', { textContent: f(d) }))))))),
     el('section', { className: 'card' }, el('h2', { textContent: 'Top listings by views, ' + days[0].date }),
@@ -64,16 +67,36 @@ function daily(days) {
   ];
 }
 
-export function start(call) {
+const TABS = [['stats', 'Live stats'], ['daily', 'Daily metrics'], ['inventory', 'Inventory'], ['popular', 'Popular'], ['users', 'Users'], ['activity', 'Activity']];
+
+export function start(call, api) {
   document.title = 'Admin · TeeBox';
-  for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r490']) document.head.append(el('link', { rel: 'stylesheet', href }));
+  for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r494']) document.head.append(el('link', { rel: 'stylesheet', href }));
   document.documentElement.style.background = '#faf8f3';
-  let view = location.hash === '#daily' ? 'daily' : 'stats', range = 'today', seq = 0, timer = 0;
+  // #users/<id> is one account; the rest are the tabs.
+  const where = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: TABS.some(([k]) => k === v) ? v : 'stats', id: v === 'users' && id ? decodeURIComponent(id) : '' }; };
+  let { view } = where(), range = 'today', seq = 0, timer = 0;
   const body = el('div'), stamp = el('span', { className: 'when', role: 'status' });
   const seg = el('div', { className: 'seg', role: 'group', ariaLabel: 'Time range' }, RANGES.map(([k, label]) => el('button', { type: 'button', textContent: label, onclick: () => { range = k; load(); } })));
   const bar = el('div', { className: 'bar' }, seg, stamp);
-  const tabs = el('div', { className: 'tabs', role: 'tablist' }, [['stats', 'Live stats'], ['daily', 'Daily metrics']].map(([k, label]) =>
-    el('button', { type: 'button', role: 'tab', textContent: label, onclick: () => { view = k; history.replaceState(null, '', k === 'daily' ? '#daily' : location.pathname); body.replaceChildren(); load(); } })));
+  const tabs = el('div', { className: 'tabs', role: 'tablist' }, TABS.map(([k, label]) =>
+    el('button', { type: 'button', role: 'tab', textContent: label, onclick: () => go(k) })));
+  function go(k) {
+    const to = k === 'stats' ? location.pathname : '#' + k;
+    if (location.hash === (k === 'stats' ? '' : '#' + k)) return show();
+    history.pushState(null, '', to); show();
+  }
+  const more = screens({ el, num, usd, api, go });
+  function show() {
+    const w = where(); view = w.view; scrollTo(0, 0);
+    document.querySelectorAll('dialog').forEach((d) => d.remove());
+    [...tabs.children].forEach((b, i) => { const on = TABS[i][0] === view; b.setAttribute('aria-selected', String(on)); if (on) b.scrollIntoView({ block: 'nearest', inline: 'center' }); });
+    body.replaceChildren();
+    if (view === 'stats' || view === 'daily') { bar.style.display = ''; load(); return; }
+    clearTimeout(timer); seq++; bar.style.display = 'none';
+    if (w.id) more.user(body, w.id); else more[view](body);
+  }
+  addEventListener('popstate', show);
   document.body.replaceChildren(
     el('header', null, el('div', { className: 'in' }, el('a', { className: 'logo', href: '/' }, 'Tee', el('span', { textContent: 'Box' })), el('a', { className: 'back', href: '/', textContent: 'Back to TeeBox' }))),
     el('main', { className: 'in' }, el('h1', { textContent: 'Admin' }), tabs, bar, body));
@@ -81,7 +104,6 @@ export function start(call) {
   async function load() {
     clearTimeout(timer);
     const mine = ++seq, isDaily = view === 'daily';
-    [...tabs.children].forEach((b, i) => b.setAttribute('aria-selected', String((i === 1) === isDaily)));
     [...seg.children].forEach((b, i) => b.setAttribute('aria-pressed', String(RANGES[i][0] === range)));
     seg.style.display = isDaily ? 'none' : '';
     stamp.className = 'when';
@@ -101,5 +123,5 @@ export function start(call) {
     if (!isDaily && !document.hidden) timer = setTimeout(load, REFRESH_MS);
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(timer); else if (view === 'stats') load(); });
-  load();
+  show();
 }

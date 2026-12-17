@@ -62,10 +62,19 @@ function teamOrder(o, team) {
   const e = metaGate.canonicalEmail(o.receiptEmail || o.guestEmail || o.buyerEmail);
   return !!e && (team.emails.has(e) || metaGate.isInternalAccount({email: e}, {}));
 }
-/** Real, live-mode orders only, and never our own test purchases; pure. */
+/**
+ * An order the money numbers leave out (2026-12-17): we sold it to ourselves,
+ * or it is one of our own test listings (`o.testListing`, set by collect()).
+ * A purchase from a real seller counts even when one of us is the buyer; pure.
+ */
+function ownOrder(o, team) {
+  if (o.testListing === true) return true;
+  return !!team && team.uids.has(String(o.sellerId || "")) && teamOrder(o, team);
+}
+/** Real, live-mode orders only, and never our own test orders; pure. */
 function moneyFrom(orders, team) {
   const real = orders.filter((o) => o.livemode !== false && !TEST_UID.test(String(o.buyerId || "")) &&
-    !TEST_UID.test(String(o.sellerId || "")) && !TEST_UID.test(String(o.listingId || "")) && !teamOrder(o, team));
+    !TEST_UID.test(String(o.sellerId || "")) && !TEST_UID.test(String(o.listingId || "")) && !ownOrder(o, team));
   const sum = (f) => real.reduce((a, o) => a + n(f(o)), 0);
   const paid = sum((o) => o.amountCents != null ? o.amountCents : o.amount);
   const gmv = sum((o) => o.itemCents != null ? o.itemCents : (o.amountCents != null ? o.amountCents : o.amount));
@@ -142,6 +151,12 @@ async function collect(db, date, ctx = {}) {
     return {label: String(s.data().label || "").slice(0, 40), contacted: uids.length,
       finished: snaps.filter((x) => x.exists && x.get("stripeChargesEnabled") === true).length};
   }, null);
+  // Orders on our own listings: was it one of our test listings?
+  const ourSales = [...orders, ...refunds].filter((o) => o.listingId && team.uids.has(String(o.sellerId || "")));
+  if (ourSales.length) {
+    const docs = await safe("ourListings", () => vault.getMany(db, ourSales.map((o) => String(o.listingId))), []);
+    docs.forEach((d, i) => { if (d.exists && isTestListingDoc(d.data(), d.id)) ourSales[i].testListing = true; });
+  }
   const listings = newListings.filter((l) => !isTestListingDoc(l, l.id));
   // Which sellers can't be paid yet (no charge is ever taken from their buyers).
   const liveReal = activeDocs ? activeDocs.filter((l) => !isTestListingDoc(l, l.id)) : null;
@@ -173,7 +188,7 @@ async function collect(db, date, ctx = {}) {
     !o.refundedAt && o.status === "paid" && o.createdAt && now - o.createdAt.toMillis() > 3 * 864e5).length;
   return {
     date, tz: TZ,
-    money: {...moneyFrom(orders, team), refunds: refunds.filter((o) => o.livemode !== false && !teamOrder(o, team)).length},
+    money: {...moneyFrom(orders, team), refunds: refunds.filter((o) => o.livemode !== false && !ownOrder(o, team)).length},
     supply: {newListings: listings.length, newNoPayouts: payable ? listings.filter(noPay).length : null,
       liveNoPayouts: payable && liveReal ? liveReal.filter(noPay).length : null, hiddenAwaitingPayouts: hiddenAwaiting,
       payoutOutreach: outreach,
@@ -262,5 +277,5 @@ function render(m, x = {}) {
   return {subject, html, text};
 }
 
-module.exports = {teamFrom, teamOrder, bounceAlert,
+module.exports = {teamFrom, teamOrder, ownOrder, bounceAlert,
   TZ, ctDate, ctMidnight, addDays, dayWindow, isMonday, moneyFrom, collect, weekly, render};

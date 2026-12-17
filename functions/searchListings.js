@@ -4,7 +4,10 @@
  *   GET /searchListings?q=scotty&cat=putter&brand=Ping   (all optional)
  *   -> {total, items: [card, …], shops: [{id, name, avatar, listings}]}   best match first with q, else newest first; shops only with q
  *
- * Public and read-only: it returns only what a listing card already shows.
+ * With &log=1 (sent once when a search has settled) the answer is empty and the
+ * search is counted for the Admin page, without anything about who searched.
+ *
+ * Otherwise public and read-only: it returns only what a listing card already shows.
  * Each instance keeps the live catalog in memory for CACHE_MS, so typing a
  * search costs no Firestore reads; a rebuild reads each live listing once.
  * A sold item can therefore show for up to a minute. Opening it reads the
@@ -16,6 +19,7 @@ const admin = require("firebase-admin");
 const zlib = require("zlib");
 const S = require("./lib/listingSearch");
 const {isTestListingDoc} = require("./lib/testAccounts");
+const searchLog = require("./lib/searchLog");
 
 const CACHE_MS = 60 * 1000;
 const MAX_SHOPS = 4;
@@ -86,6 +90,12 @@ async function handle(req, res, load) {
     const q = param(req.query.q, S.MAX_QUERY);
     const all = await entries(Date.now(), load);
     const items = S.search(all, {q, cat: param(req.query.cat, 40), brand: param(req.query.brand, 80)}, cache.shops);
+    if (req.query.log === "1") {
+      if (q && req.method === "GET") await searchLog.record(admin, {q, results: items.length});
+      res.set("Cache-Control", "no-store");
+      res.status(204).end();
+      return;
+    }
     const out = {total: items.length, items};
     if (q) {
       out.shops = S.searchShops(cache.shops, q).slice(0, MAX_SHOPS).map((s) => ({id: s.id, name: s.name, avatar: s.avatar, named: s.fit === 2,

@@ -94,7 +94,9 @@ async function seed() {
   // The two real addresses, on throwaway emulator accounts, so the real claim script can run.
   const jake = await mk("jakenair@teeboxmarket.com", "Team Test"); await mk("dylanstovall@teeboxmarket.com", "Team Test 2");
   const normal = await mk("golfer@example.test", "Pat Golfer");
-  const claim = (...a) => execFileSync("node", [path.join(FN, "scripts/set-stats-claim.cjs"), "--project", PROJECT, ...a], {encoding: "utf8"});
+  const LIST = path.join(fs.mkdtempSync(path.join(require("os").tmpdir(), "admin-list-")), "team.txt");
+  fs.writeFileSync(LIST, "jakenair@teeboxmarket.com\ndylanstovall@teeboxmarket.com\n");
+  const claim = (...a) => execFileSync("node", [path.join(FN, "scripts/set-stats-claim.cjs"), "--project", PROJECT, "--list", LIST, ...a], {encoding: "utf8"});
   await admin.auth().setCustomUserClaims(jake, {keepMe: 1});
   claim(); check("claim script: dry run changes nothing", (await admin.auth().getUser(jake)).customClaims.teamStats === undefined);
   claim("--apply"); const c = (await admin.auth().getUser(jake)).customClaims;
@@ -216,7 +218,7 @@ async function seed() {
         check("feed: 20 rows at most; internal and refunded labels shown", (await me.page.locator(".two ul.rows").first().locator("li").count()) === 20 && (await me.page.locator(".tag").count()) > 2);
       }
       await me.page.click('[role="tab"]:has-text("Daily metrics")'); await me.page.waitForSelector("table", {timeout: 15000}); await shot(me.page, `team-${tagName}-daily`);
-      if (size === DESK) check("daily metrics folded in: 30 days, 13 columns", (await me.page.locator("tbody tr").count()) === 30 && (await me.page.locator("thead th").count()) === 13);
+      if (size === DESK) check("daily metrics folded in: 30 days, 14 columns", (await me.page.locator("tbody tr").count()) === 30 && (await me.page.locator("thead th").count()) === 14);
       const wide = await me.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); check(`team (${tagName}): no sideways scroll`, wide <= 0, wide);
       if (size === DESK) {
         // signing out of TeeBox closes it

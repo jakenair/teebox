@@ -105,3 +105,5 @@ exports.setListingRemoved = onCall(
       logger.info("setListingRemoved", {listingId, uid, removed, status});
       return {ok: true, status, ...(needsShipFromNow ? {needsShipFrom: true} : {})};
     });
+// For adminTools. Not enumerable, so index.js never exports it as a function.
+Object.defineProperty(exports, "_internal", {value: {restoreTo, REASON, HOLD}});

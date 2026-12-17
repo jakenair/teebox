@@ -35,7 +35,24 @@
     return out;
   }
 
+  // Tell the server once what was searched for, after typing has stopped for
+  // two seconds. Only the words are sent. Our own team's searches are left out.
+  const logged = new Set();
+  let logTimer = 0;
+  function noteSearch(opts) {
+    const q = String((opts && opts.q) || '').trim().toLowerCase();
+    if (!q) return;
+    clearTimeout(logTimer);
+    if (q.length < 2 || logged.has(q)) return;
+    logTimer = setTimeout(() => {
+      if (logged.has(q) || document.querySelector('.tb-team-link')) return;
+      logged.add(q);
+      fetch(URL_BASE + '?' + keyOf({ q }) + '&log=1', { keepalive: true }).catch(() => { /* only a count */ });
+    }, 2000);
+  }
+
   function fetchListings(opts) {
+    noteSearch(opts);
     const key = keyOf(opts || {});
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < KEEP_MS) return hit.promise;

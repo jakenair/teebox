@@ -8203,6 +8203,11 @@ exports.sendMessage = onCall(USER_CALLABLE, async (request) => {
   if (recipientId === senderId) {
     throw new HttpsError("invalid-argument", "Cannot message yourself.");
   }
+  // A banned account's sign-in can outlive the ban by up to an hour.
+  const senderDoc = await admin.firestore().doc(`users/${senderId}`).get();
+  if (senderDoc.exists && senderDoc.data().banned === true) {
+    throw new HttpsError("permission-denied", "This account is suspended.", {error: "banned"});
+  }
 
   // Content moderation — runs BEFORE the write. Throws an HttpsError
   // with category metadata so the client can surface a localized toast.
@@ -8773,6 +8778,8 @@ Object.assign(exports, require("./buyerChecks"));
 { const {dailyActivityDigest, listDailyMetrics} = require("./dailyDigest"); Object.assign(exports, {dailyActivityDigest, listDailyMetrics}); }
 // The Admin section (/admin/stats). See statsDashboard.js.
 { const {statsDashboard} = require("./statsDashboard"); Object.assign(exports, {statsDashboard}); }
+// Its Inventory, Popular, Users and Activity tabs, and their actions. See adminTools.js.
+{ const {adminTools} = require("./adminTools"); Object.assign(exports, {adminTools}); }
 // Seller delete, refused while a buyer is checking out. See deleteListing.js.
 Object.assign(exports, require("./deleteListing"));
 // Seller takes a listing off sale or puts it back; nothing is deleted. See setListingRemoved.js.

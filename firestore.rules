@@ -57,6 +57,12 @@ service cloud.firestore {
     // it. Fail-OPEN when the doc is missing or the window has lapsed —
     // the trigger seeds it on the first create.
     function listingDailyCap() { return 10; }
+    // 2026-12-17: a banned account can't list or start a chat. Its sign-in is
+    // blocked too, but a token it already holds works for up to an hour.
+    function notBanned() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banned', false) != true;
+    }
     // r422: the caller's own users doc says Stripe charges are enabled
     // (server-written by the account.updated webhook / status callable).
     function sellerPaymentReady() {
@@ -123,6 +129,7 @@ service cloud.firestore {
         && appCheckOk()
         && request.resource.data.sellerId == request.auth.uid
         && isEmailVerified()
+        && notBanned()
         && underListingRateLimit(request.auth.uid)
         && isValidListingCreate(request.resource.data, listingId);
 
@@ -1004,6 +1011,7 @@ service cloud.firestore {
         && (!('lastMessageAt' in request.resource.data.keys())
             || request.resource.data.lastMessageAt is timestamp)
         && !creatorBlockedByOther()
+        && notBanned()
         && request.resource.data.listingId is string
         && request.resource.data.listingId.size() > 0
         && request.resource.data.listingId.size() <= 128
