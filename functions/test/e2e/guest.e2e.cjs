@@ -318,7 +318,9 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
 
   // 1. Guest on mobile web: Buy → guest sheet, no sign-up wall, no hold
   const A = await newCtx(M);
-  await boot(A.page, "?listing=gPolo&utm_source=facebook&utm_campaign=catalog");
+  // A device the old staff flag had switched off, on a Test Events link (2026-12-16).
+  await A.ctx.addInitScript(() => { try { localStorage.setItem("tb_meta_internal", "1"); } catch (_e) {} });
+  await boot(A.page, "?listing=gPolo&utm_source=facebook&utm_campaign=catalog&meta_test=TEST12345");
   await A.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
   const piBefore = S.calls.filter((c) => c.op === "pi.create").length;
   await A.page.click("#detailBuyNowBtn");
@@ -354,6 +356,9 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   let order = (await db.doc("orders/" + orderId).get()).data();
   check("order: written with buyer email, guest flag, guest buyer id", order && order.buyerEmail === "new.guest@example.test" && order.guestCheckout === true && G.isGuestBuyerId(order.buyerId) && order.status === "paid",
       order && {buyerEmail: order.buyerEmail, buyerId: order.buyerId});
+  check("meta: guest checkout passes the test code to the order", gp.p.metadata.capiTestCode === "TEST12345" && order.capiTestCode === "TEST12345", {md: gp.p.metadata.capiTestCode, order: order && order.capiTestCode});
+  const fbPurchase = await A.page.evaluate(() => (window.__fbqPending || []).filter((e) => e[1] === "Purchase"));
+  check("meta: browser Purchase fires once, staff flag ignored, same id as the server's", fbPurchase.length === 1 && fbPurchase[0][3].eventID === "purchase_" + orderId && fbPurchase[0][2].value === 40, fbPurchase);
   check("listing: sold after guest payment", (await db.doc("listings/gPolo").get()).data().status === "sold");
   const successNote = await A.page.textContent("#orderConfirmBody");
   check("success sheet: tells guest to use the email link, no View Order button", /new\.guest@example\.test/.test(successNote) && !(await A.page.$('#orderConfirmBody [data-action="view-my-orders"]')), successNote.slice(0, 200));
@@ -435,7 +440,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   // 5. Signed-in buyer: unchanged except the 18+ box is up front (no refusal)
   const D = await newCtx(M);
   const signedBuyer = await mkUser("signed.buyer@example.test", {}, {displayName: "Signed Buyer"});
-  await boot(D.page, "?listing=gSigned");
+  await boot(D.page, "?listing=gSigned&meta_test=TEST12345");
   await D.page.evaluate(async () => { for (let i = 0; i < 50 && !window.__emuSignIn; i++) await new Promise((r) => setTimeout(r, 100)); });
   const tokS = await admin.auth().createCustomToken(signedBuyer.uid);
   await D.page.evaluate(async (t) => { await window.signInWithCustomToken(window.__tbAuthForTest || (await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js")).getAuth(), t); }, tokS);
@@ -445,6 +450,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   await D.page.waitForFunction(() => { const b = document.getElementById("payBtn"); return b && /^Pay \$/.test(b.textContent) && !b.disabled; }, null, {timeout: 15000});
   const sp = S.calls.filter((c) => c.op === "pi.create").slice(-1)[0];
   check("signed-in, email not verified: payment form loads at once (one PI, real uid)", sp && sp.p.automatic_payment_methods && sp.p.metadata.buyerId === signedBuyer.uid && !sp.p.metadata.guest, sp && sp.p.metadata);
+  check("meta: signed-in checkout passes the test code", sp && sp.p.metadata.capiTestCode === "TEST12345", sp && sp.p.metadata.capiTestCode);
   await D.page.waitForTimeout(1200); // the sheet slides in
   const boxAt = await D.page.evaluate(() => { const c = document.getElementById("checkoutAge18Checkbox"), r = c.getBoundingClientRect(), b = document.getElementById("payBtn").getBoundingClientRect();
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return {shown: r.width > 0 && top === c, above: r.bottom <= b.top, gap: Math.round(b.top - r.bottom), inView: r.top >= 0 && r.bottom <= innerHeight,

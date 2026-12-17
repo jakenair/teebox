@@ -56,11 +56,14 @@ const LIGHT = {
  * POST a batch of events to the Conversions API.
  * @param {string} token Meta system-user access token.
  * @param {Array<object>} events CAPI event objects.
+ * @param {string} [testEventCode] Events Manager test code. Meta reads it only
+ *   at the top level, beside `data`; inside an event it is ignored (2026-12-16).
  * @return {Promise<{ok: boolean, status: number, body: string}>}
  */
-function postEvents(token, events) {
+function postEvents(token, events, testEventCode) {
   return new Promise((resolve) => {
-    const payload = JSON.stringify({data: events});
+    const payload = JSON.stringify(testEventCode ?
+      {data: events, test_event_code: String(testEventCode)} : {data: events});
     const req = https.request({
       method: "POST",
       hostname: "graph.facebook.com",
@@ -232,9 +235,9 @@ function buildUserData(order, extra, cfg) {
  * Cached per instance for 60s so the relay does not pay a read per event.
  * @return {Promise<{testEventCode: string, sendHashedPhone: boolean}>}
  */
-//   internalUids    string[] — accounts whose events never reach production
-//   internalEmails  string[] — same, by email (Gmail dots/+tags ignored)
-//                             (lib/metaGate.js also treats test domains as internal)
+//   internalUids    string[] — team accounts, left out of the daily digest's
+//   internalEmails  string[]   counts. They do NOT stop Meta/TikTok events
+//                             (Jake, 2026-12-16: events fire for every buyer).
 const EMPTY_CFG = {testEventCode: "", sendHashedPhone: false, internalUids: [], internalEmails: []};
 let _metaCfg = {at: 0, v: EMPTY_CFG};
 async function metaConfig() {
@@ -302,11 +305,10 @@ function purchaseValueDollars(order) {
  * @param {object} p.order      order document data
  * @param {string} p.orderId    order doc id (= PaymentIntent id)
  * @param {object} p.userData   from buildUserData()
- * @param {{testEventCode?: string}} [p.cfg]
  * @param {number} [p.now]      epoch seconds (tests)
  * @return {object} CAPI event
  */
-function buildPurchaseEvent({order, orderId, userData, cfg, now}) {
+function buildPurchaseEvent({order, orderId, userData, now}) {
   const o = order || {};
   const ev = {
     event_name: "Purchase",
@@ -329,7 +331,6 @@ function buildPurchaseEvent({order, orderId, userData, cfg, now}) {
   // Which client checked out ("ios" | "web"), so app sales are visible in
   // Events Manager even though both arrive as server events.
   if (o.checkoutPlatform) ev.custom_data.platform = String(o.checkoutPlatform);
-  if (cfg && cfg.testEventCode) ev.test_event_code = cfg.testEventCode;
   return ev;
 }
 
@@ -369,29 +370,22 @@ exports.capiPurchaseOnOrderCreated = onDocumentCreated(
       // Verified phone (and email as a fallback) from Auth — the order doc
       // carries neither. Best-effort: a lookup failure just means fewer keys.
       let extra = {};
-      let claims = {};
       if (order.buyerId) {
         try {
           const u = await admin.auth().getUser(String(order.buyerId));
           extra = {phone: u.phoneNumber || "", email: u.email || ""};
-          claims = u.customClaims || {};
         } catch (_e) {
           extra = {};
         }
       }
       const cfg = await metaConfig();
-      // 2026-11-14: our own accounts and non-prod runtimes never reach
-      // production reporting (lib/metaGate.js explains why a test code alone
-      // is not enough). A test code from the checkout session or config/meta
-      // sends the event to Test Events instead.
+      // 2026-12-16 (Jake): never skipped because of WHO bought it, our own
+      // accounts included. Only a QA listing or a non-prod runtime stops it. A
+      // test code from the checkout session or config/meta tags the event for
+      // the Test Events tab.
       const tl = require("./lib/testAccounts");
-      const tctx = tl.adminCtx();
-      const qaOrder = (order.listingId && await tl.isTestListingId(String(order.listingId), tctx)) ||
-        await tl.isTestUid(order.buyerId, tctx);
       const gate = metaGate.gateDecision({
-        // 2026-11-16: an order on a QA listing or by a QA buyer counts as internal.
-        internal: qaOrder || metaGate.isInternalAccount(
-            {uid: order.buyerId, email: order.receiptEmail || extra.email, claims}, cfg),
+        testListing: !!order.listingId && await tl.isTestListingId(String(order.listingId), tl.adminCtx()),
         nonProd: metaGate.isNonProdRuntime(),
         testEventCode: metaGate.cleanTestCode(order.capiTestCode) || cfg.testEventCode,
       });
@@ -420,7 +414,7 @@ exports.capiPurchaseOnOrderCreated = onDocumentCreated(
         return;
       }
 
-      const ev = buildPurchaseEvent({order, orderId, userData, cfg: {testEventCode: gate.testEventCode}});
+      const ev = buildPurchaseEvent({order, orderId, userData});
       const eventId = ev.event_id;
       const valueDollars = ev.custom_data.value;
 
@@ -436,7 +430,7 @@ exports.capiPurchaseOnOrderCreated = onDocumentCreated(
         }
       } catch (_e) { /* a failed read must not block the send; event_id still dedupes */ }
 
-      const res = await postWithRetry(() => postEvents(token, [ev]), module.exports._internal.retryOptions || {budgetMs: 15000});
+      const res = await postWithRetry(() => postEvents(token, [ev], gate.testEventCode), module.exports._internal.retryOptions || {budgetMs: 15000});
       const record = {
         status: res.ok ? "sent" : "failed", eventId, attempts: res.attempts, httpStatus: res.status,
         valueDollars, test: !!gate.testEventCode, at: admin.firestore.FieldValue.serverTimestamp(),
@@ -577,11 +571,10 @@ exports.capiRelay = onCall(
         }
       }
 
-      // 2026-11-14: internal accounts / non-prod never reach production.
+      // Non-prod never reaches production. Who is signed in does not matter
+      // (Jake, 2026-12-16: every Meta event fires for everyone).
       const relayCfg = await metaConfig();
       const gate = metaGate.gateDecision({
-        internal: !!auth && metaGate.isInternalAccount(
-            {uid: auth.uid, email: auth.token && auth.token.email, claims: auth.token}, relayCfg),
         nonProd: metaGate.isNonProdRuntime(),
         testEventCode: metaGate.cleanTestCode(d.testEventCode) || relayCfg.testEventCode,
       });
@@ -613,8 +606,9 @@ exports.capiRelay = onCall(
       }
       // 2026-11-30: the daily digest's "Listings started" reads this: who
       // opened the sell flow, one doc per Central day (server-only, rules
-      // default deny). Team accounts and non-prod never get this far.
-      if (eventName === "ListingStarted" && auth && auth.uid) {
+      // default deny). Team accounts stay out of that count.
+      if (eventName === "ListingStarted" && auth && auth.uid && !metaGate.isInternalAccount(
+          {uid: auth.uid, email: auth.token && auth.token.email, claims: auth.token}, relayCfg)) {
         const day = require("./lib/dailyDigestCore").ctDate(Date.now());
         await admin.firestore().doc(`metrics_events/${day}`)
             .set({listingStartedUids: admin.firestore.FieldValue.arrayUnion(auth.uid)}, {merge: true})
@@ -622,8 +616,8 @@ exports.capiRelay = onCall(
       }
 
       // 2026-11-15: TikTok Events API copy of the same browser event (same
-      // event_id as the TikTok pixel). Same gate as Meta: internal accounts and
-      // non-prod never reach production; a Meta test code also keeps TikTok
+      // event_id as the TikTok pixel). Same gate as Meta:
+      // non-prod never reaches production; a Meta test code also keeps TikTok
       // out of production (routed to TikTok's Test Events only with a TikTok
       // code). Hashed email only, never phone.
       let ttSend = Promise.resolve("not-applicable");
@@ -706,9 +700,8 @@ exports.capiRelay = onCall(
         custom_data: custom,
       };
       if (d.sourceUrl) evt.event_source_url = String(d.sourceUrl).slice(0, 500);
-      if (gate.testEventCode) evt.test_event_code = gate.testEventCode;
 
-      const res = await postEvents(token, [evt]);
+      const res = await postEvents(token, [evt], gate.testEventCode);
       await ttSend; // never rejects
       if (!res.ok) {
         logger.error("capiRelay: Meta rejected the event", {
@@ -782,7 +775,6 @@ function buildInitiateCheckoutEvent(p) {
       platform: p.platform || "web",
     },
   };
-  if (p.testEventCode) ev.test_event_code = p.testEventCode;
   return ev;
 }
 
@@ -819,7 +811,7 @@ async function sendServerInitiateCheckout(p) {
     const tl = require("./lib/testAccounts");
     const qaListing = !!p.listingId && await tl.isTestListingId(String(p.listingId), tl.adminCtx());
     const gate = metaGate.gateDecision({
-      internal: qaListing || metaGate.isInternalAccount({uid: au.uid, email: au.email, claims: au}, cfg),
+      testListing: qaListing,
       nonProd: metaGate.isNonProdRuntime(),
       testEventCode: c.capiTestCode || cfg.testEventCode,
     });
@@ -835,9 +827,9 @@ async function sendServerInitiateCheckout(p) {
     const ev = buildInitiateCheckoutEvent({
       paymentIntentId: p.paymentIntent.id, icEventId: c.capiIcEventId,
       listingId: p.listingId, itemCents: p.itemCents, quantity: p.quantity,
-      platform: c.capiPlatform, userData: ud, testEventCode: gate.testEventCode,
+      platform: c.capiPlatform, userData: ud,
     });
-    const res = await postEvents(token, [ev]);
+    const res = await postEvents(token, [ev], gate.testEventCode);
     if (!res.ok) {
       logger.warn("capiInitiateCheckout: Meta rejected", {status: res.status, body: res.body});
       return "rejected:" + res.status;
@@ -850,4 +842,4 @@ async function sendServerInitiateCheckout(p) {
   }
 }
 
-module.exports._internal = {postWithRetry, PURCHASE_SENDS, retryOptions: undefined, isProdSourceUrl, buildUserData, hashEmail, hashPhone, hashExternalId, PIXEL_ID, GRAPH_VERSION, CAPI_RELAY_EVENTS, CAPI_ANON_EVENTS, claimOnce, buildPurchaseEvent, purchaseSkipReason, purchaseValueDollars, initiateCheckoutSkipReason, buildInitiateCheckoutEvent, sendServerInitiateCheckout, META_CAPI_TOKEN};
+module.exports._internal = {postEvents, postWithRetry, PURCHASE_SENDS, retryOptions: undefined, isProdSourceUrl, buildUserData, hashEmail, hashPhone, hashExternalId, PIXEL_ID, GRAPH_VERSION, CAPI_RELAY_EVENTS, CAPI_ANON_EVENTS, claimOnce, buildPurchaseEvent, purchaseSkipReason, purchaseValueDollars, initiateCheckoutSkipReason, buildInitiateCheckoutEvent, sendServerInitiateCheckout, META_CAPI_TOKEN};

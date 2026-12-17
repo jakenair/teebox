@@ -25,11 +25,11 @@ test("not internal: ordinary buyers, look-alike domains, admin claim alone", () 
   assert.equal(G.isInternalAccount(null, null), false);
 });
 
-test("gate: production sends; internal/non-prod are dropped; a test code always sends tagged", () => {
-  assert.deepEqual(G.gateDecision({internal: false, nonProd: false}), {send: true, testEventCode: "", reason: "production"});
-  assert.equal(G.gateDecision({internal: true, nonProd: false}).send, false);
-  assert.equal(G.gateDecision({internal: false, nonProd: true}).send, false);
-  const t = G.gateDecision({internal: true, nonProd: false, testEventCode: "TEST123"});
+test("gate: production sends; QA listing/non-prod are dropped; a test code always sends tagged", () => {
+  assert.deepEqual(G.gateDecision({testListing: false, nonProd: false}), {send: true, testEventCode: "", reason: "production"});
+  assert.equal(G.gateDecision({testListing: true, nonProd: false}).send, false);
+  assert.equal(G.gateDecision({testListing: false, nonProd: true}).send, false);
+  const t = G.gateDecision({testListing: true, nonProd: false, testEventCode: "TEST123"});
   assert.equal(t.send, true); assert.equal(t.testEventCode, "TEST123");
 });
 
@@ -61,9 +61,8 @@ test("IC event: iOS id is ic_<PI>, web reuses the pixel id; item value, no shipp
   assert.equal(ios.custom_data.value, 25);
   assert.equal(ios.custom_data.platform, "ios");
   assert.equal(ios.test_event_code, undefined);
-  const web = M.buildInitiateCheckoutEvent({paymentIntentId: "pi_1", icEventId: "ic_L1_abc", listingId: "L1", itemCents: 999, userData: {}, testEventCode: "TEST9", now: 1});
+  const web = M.buildInitiateCheckoutEvent({paymentIntentId: "pi_1", icEventId: "ic_L1_abc", listingId: "L1", itemCents: 999, userData: {}, now: 1});
   assert.equal(web.event_id, "ic_L1_abc");
-  assert.equal(web.test_event_code, "TEST9");
 });
 
 test("carry: icEventId/test code validated; ad attribution allowlisted to the order", () => {

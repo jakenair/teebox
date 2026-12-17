@@ -337,6 +337,7 @@
         email: G.email, age18: true, shipTo,
         ...(window.metaMatchIds ? window.metaMatchIds() : {}),
         ...((window.tbMetaOptedOut && window.tbMetaOptedOut()) ? { metaOptOut: true } : {}),
+        ...((window.metaTestEventCode && window.metaTestEventCode()) ? { testEventCode: window.metaTestEventCode() } : {}),
       });
       if (G !== mine) return;
       if (window.tbMarkMyHold) window.tbMarkMyHold(G.product.id, String(d.clientSecret).split('_secret')[0]);

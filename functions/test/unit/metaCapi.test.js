@@ -79,10 +79,6 @@ test("buildPurchaseEvent: standard Purchase, event_id = purchase_<pi>, content_i
   assert.equal(ev.event_source_url, "https://teeboxmarket.com/listing/L1/");
   assert.ok(!("test_event_code" in ev));
 });
-test("buildPurchaseEvent: test_event_code attached only when config/meta sets it", () => {
-  const ev = M.buildPurchaseEvent({order: paidOrder, orderId: "pi_1", userData: {}, cfg: {testEventCode: "TEST1"}});
-  assert.equal(ev.test_event_code, "TEST1");
-});
 test("purchaseValueDollars: itemCents → unitPriceCents×qty → amountCents fallbacks", () => {
   assert.equal(M.purchaseValueDollars({itemCents: 12000, amountCents: 13500}), 120);
   assert.equal(M.purchaseValueDollars({unitPriceCents: 2500, quantity: 2, amountCents: 6000}), 50);

@@ -33,9 +33,6 @@ var TEEBOX_META_PIXEL_ID = '4535316483381655';
     if (navigator.globalPrivacyControl === true) return;
     try { if (window.localStorage && localStorage.getItem('tb_dnsps') === '1') return; } catch (_e) {}
     if (/(^|;\s*)tb_dnsps=1(;|$)/.test(document.cookie || '')) return;
-    // 2026-12-10: staff devices (flag set by index.html when the server says
-    // the signed-in account is one of ours). No pixel, so no gateway copy either.
-    try { if (window.localStorage && localStorage.getItem('tb_meta_internal') === '1') return; } catch (_e) {}
     if (window.Capacitor && window.Capacitor.isNativePlatform &&
         window.Capacitor.isNativePlatform()) return;
     if (!/^https?:$/.test(window.location.protocol)) return;

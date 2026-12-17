@@ -164,7 +164,7 @@ function postTikTok(token, body) {
 }
 
 /**
- * Best-effort send. Never throws. Callers run their own internal-account /
+ * Best-effort send. Never throws. Callers run their own test-listing /
  * non-prod / opt-out gate first (lib/metaGate.js) and pass only events that
  * passed it.
  * @param {object} p buildTikTokEvent input plus {testEventCode, tag}

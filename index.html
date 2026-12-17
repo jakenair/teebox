@@ -6781,7 +6781,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r487</span></div>
+        <span class="auth-build" aria-hidden="true">r489</span></div>
     </div>
   </div>
 </div>
@@ -8729,8 +8729,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r487"></script>
-      <script async src="/js/feed-rank.js?v=r487"></script>
+      <script async src="/js/feed-rank-config.js?v=r489"></script>
+      <script async src="/js/feed-rank.js?v=r489"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -10124,6 +10124,8 @@ async function mountPaymentElement(product) {
         ...(window.metaMatchIds ? window.metaMatchIds() : {}),
         // 2026-10-29: opted-out buyers get NO server-side Purchase event either.
         ...((window.tbMetaOptedOut && window.tbMetaOptedOut()) ? { metaOptOut: true } : {}),
+        // Test Events session (?meta_test=CODE): the server Purchase carries the code.
+        ...((window.metaTestEventCode && window.metaTestEventCode()) ? { testEventCode: window.metaTestEventCode() } : {}),
       }),
     });
     if (!res.ok) {
@@ -10400,14 +10402,6 @@ const FB_RELAY_EVENTS = new Set([
 // without auth; r446 added the last three) — an ad click lands a signed-out visitor on a listing, and that
 // ViewContent is the one retargeting runs on.
 const FB_RELAY_ANON = new Set(['ViewContent', 'PageView', 'EngagedView', 'AddToCart', 'InitiateCheckout', 'AddPaymentInfo']);
-// 2026-12-10 (Meta audit): staff devices. The server already drops events from
-// our own accounts; it says so ("internal-account") and from then on this
-// browser sends nothing to Meta at all: no pixel (fb-pixel.js checks the same
-// flag before it loads), no server copy. Sticky on purpose, so a staff device
-// stays out while signed out too. To undo: localStorage.removeItem('tb_meta_internal').
-window.tbMetaInternal = function () {
-  try { return localStorage.getItem('tb_meta_internal') === '1'; } catch (_e) { return false; }
-};
 async function fbRelayToServer(name, eventId, params) {
   try {
     // r386: web only. In the iOS shell there is no pixel, so a relayed event has
@@ -10416,7 +10410,6 @@ async function fbRelayToServer(name, eventId, params) {
     // the Meta SDK (App Events) in the next build, not this relay.
     if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return;
     if (!FB_RELAY_EVENTS.has(name)) return;
-    if (window.tbMetaInternal()) return;
     // 2026-12-10 (Meta audit): one PageView per page load, the pixel loader's.
     // Any other PageView relay (listing or checkout opening) had no pixel twin
     // and showed up in Meta as a server-only event.
@@ -10429,7 +10422,7 @@ async function fbRelayToServer(name, eventId, params) {
     const ids = (window.metaMatchIds && window.metaMatchIds()) || {};
     const { getFunctions, httpsCallable } =
       await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
-    const relayed = await httpsCallable(getFunctions(), 'capiRelay')({
+    await httpsCallable(getFunctions(), 'capiRelay')({
       eventName: name,
       eventId: String(eventId),
       params: params || {},
@@ -10440,9 +10433,6 @@ async function fbRelayToServer(name, eventId, params) {
       // 2026-11-15: TikTok Events API copy (same event id as the TikTok pixel).
       ...(window.TEEBOX_TIKTOK_PIXEL_ID ? ttMatchIds() : {}),
     });
-    if (relayed && relayed.data && relayed.data.skipped === 'internal-account') {
-      try { localStorage.setItem('tb_meta_internal', '1'); } catch (_e) {}
-    }
   } catch (_e) { /* never break the caller */ }
 }
 window.fbRelayToServer = fbRelayToServer;
@@ -10532,16 +10522,16 @@ window.metaTestEventCode = function () {
     return sessionStorage.getItem('tb_meta_test') || '';
   } catch (_e) { return ''; }
 };
+window.metaTestEventCode(); // keep the code before the router rewrites the URL
 
 window.fbTrack = function (name, params, opts) {
   try {
     const o = opts || {};
     if (o.once && fbAlreadyFired(o.once)) return false;
-    // 2026-12-10 (Meta audit). Staff devices send nothing. PageView belongs to
+    // 2026-12-10 (Meta audit). PageView belongs to
     // the pixel loader alone (once per page load, both legs). A ViewContent for
     // the listing that was viewed last (coming back from checkout to the same
     // listing) is the same view, not a new one.
-    if (window.tbMetaInternal()) return false;
     if (name === 'PageView') return false;
     if (name === 'ViewContent') {
       const vcId = params && Array.isArray(params.content_ids) && params.content_ids.length ? String(params.content_ids[0]) : '';
@@ -11120,21 +11110,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r487"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r487"></script>
-<script defer src="/js/checkout-guest.js?v=r487"></script>
-<script defer src="/js/grid-window.js?v=r487"></script>
-<script defer src="/js/search.js?v=r487"></script>
-<script defer src="/js/browse.js?v=r487"></script>
-<script defer src="/js/pull-refresh.js?v=r487"></script>
+<script defer src="/js/ship-info.js?v=r489"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r489"></script>
+<script defer src="/js/checkout-guest.js?v=r489"></script>
+<script defer src="/js/grid-window.js?v=r489"></script>
+<script defer src="/js/search.js?v=r489"></script>
+<script defer src="/js/browse.js?v=r489"></script>
+<script defer src="/js/pull-refresh.js?v=r489"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r487" data-bingo="/js/bingo.js?v=r487" data-s9="/js/sunday-nine.js?v=r487"></script>
-<script defer src="/js/refund-relist.js?v=r487"></script>
-<script defer src="/js/shop-remove.js?v=r487"></script>
-<script type="module" src="/js/app-auth.js?v=r487"></script>
-<script type="module" src="/js/featured-shops.js?v=r487"></script>
+<script defer src="/js/deeplinks.js?v=r489" data-bingo="/js/bingo.js?v=r489" data-s9="/js/sunday-nine.js?v=r489"></script>
+<script defer src="/js/refund-relist.js?v=r489"></script>
+<script defer src="/js/shop-remove.js?v=r489"></script>
+<script type="module" src="/js/app-auth.js?v=r489"></script>
+<script type="module" src="/js/featured-shops.js?v=r489"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

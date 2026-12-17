@@ -3,22 +3,21 @@
 // Decides whether a server-side Meta event goes to PRODUCTION, to Test Events
 // only, or nowhere. Pure functions so the rules are unit-tested offline.
 //
-// Why "nowhere" and not "tag it with test_event_code": Meta's Conversions API
-// docs say "Events sent with test_event_code are not dropped. They flow into
-// Events Manager and are used for targeting and ads measurement purposes."
-// So a test code alone does NOT keep our own traffic out of optimization.
-// Internal traffic is therefore DROPPED, unless someone is deliberately
-// watching Test Events (a test code is present), in which case it is sent
-// tagged so the Test Events tab shows it.
+// 2026-12-16 (Jake): events fire for EVERY buyer, our own accounts included.
+// Only a QA listing or a non-production runtime (emulator, or any project other
+// than teebox-market) is dropped, unless a test code is present.
 //
-// Internal = any of:
+// A test code does NOT keep an event out of ad measurement. Meta's docs:
+// "Events sent with test_event_code are not dropped. They flow into Events
+// Manager and are used for targeting and ads measurement purposes."
+//
+// isInternalAccount() below no longer gates any ad event. It only keeps team
+// accounts out of the daily digest's counts. Internal = any of:
 //   - a test/QA email domain (INTERNAL_DOMAINS, or any *.invalid address)
 //   - config/meta.internalUids contains the uid
 //   - config/meta.internalEmails contains the email (Gmail dots and +tags
 //     ignored, so jake+qa1@gmail.com matches jake@gmail.com)
 //   - a custom claim metaInternal: true
-// Non-production runtime (emulator, or any project other than teebox-market)
-// is treated the same way.
 
 const PROD_PROJECT = "teebox-market";
 const INTERNAL_DOMAINS = new Set([
@@ -79,7 +78,7 @@ function isNonProdRuntime(env) {
 
 /**
  * The single decision every server-side Meta event goes through.
- * @param {{internal: boolean, nonProd: boolean, testEventCode?: string}} p
+ * @param {{testListing?: boolean, nonProd: boolean, testEventCode?: string}} p
  * @return {{send: boolean, testEventCode: string, reason: string}}
  *   send=false → do not POST anything.
  *   testEventCode non-empty → POST with test_event_code (Test Events tab).
@@ -88,7 +87,7 @@ function gateDecision(p) {
   const code = String((p && p.testEventCode) || "").trim();
   if (code) return {send: true, testEventCode: code, reason: "test-event-code"};
   if (p && p.nonProd) return {send: false, testEventCode: "", reason: "non-prod-runtime"};
-  if (p && p.internal) return {send: false, testEventCode: "", reason: "internal-account"};
+  if (p && p.testListing) return {send: false, testEventCode: "", reason: "test-listing"};
   return {send: true, testEventCode: "", reason: "production"};
 }
 
