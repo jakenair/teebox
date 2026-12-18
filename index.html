@@ -386,7 +386,8 @@ window.tbEvent = function (name, surface) {
   "logo": "https://teeboxmarket.com/icon-512.png",
   "description": "The peer-to-peer marketplace for golfers. Buy and sell drivers, irons, putters, apparel, and accessories directly between members.",
   "sameAs": [
-    "https://instagram.com/teeboxmarket"
+    "https://instagram.com/teeboxmarket",
+    "https://apps.apple.com/us/app/teebox-market/id6763954448"
   ],
   "contactPoint": {
     "@type": "ContactPoint",
@@ -408,6 +409,23 @@ window.tbEvent = function (name, surface) {
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "TeeBox Market",
+  "alternateName": "TeeBox",
+  "url": "https://teeboxmarket.com/",
+  "potentialAction": {
+    "@type": "SearchAction",
+    "target": {
+      "@type": "EntryPoint",
+      "urlTemplate": "https://teeboxmarket.com/?view=browse&q={search_term_string}"
+    },
+    "query-input": "required name=search_term_string"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
   "@type": "FAQPage",
   "mainEntity": [
     {
@@ -415,7 +433,7 @@ window.tbEvent = function (name, surface) {
       "name": "How do I buy golf clubs on TeeBox?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Create a free account, browse the marketplace by brand or category, and purchase listings directly from members. All transactions are secured with Stripe."
+        "text": "Browse the marketplace by brand or category and buy listings directly from members. On the website you can check out as a guest; in the iPhone app you sign in with a free account. All payments are secured with Stripe."
       }
     },
     {
@@ -4327,7 +4345,7 @@ window.tbEvent = function (name, surface) {
   #shopDashboard .dash-body { animation: dashFadeIn 0.32s cubic-bezier(.4,0,.2,1) both; }
   @keyframes dashFadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   .dash-header { background: linear-gradient(135deg, var(--green-900) 0%, var(--green-700) 100%); color: var(--white); padding: 2rem; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; box-shadow: 0 1px 0 rgba(255,255,255,0.04) inset, 0 2px 12px rgba(11,26,14,0.18); }
-  .dash-header h1 { font-family: var(--font-display); font-size: var(--text-display-lg); font-weight: 700; letter-spacing: -0.01em; }
+  .dash-header h2 { font-family: var(--font-display); font-size: var(--text-display-lg); font-weight: 700; letter-spacing: -0.01em; }
   .dash-header p { font-size: 13px; color: rgba(255,255,255,0.62); margin-top: 4px; }
   /* Ship-it banner — action-needed alert for unshipped Paid orders. */
   /* r289 — Sold Items stacks into cards on a phone. As a 6-column table at
@@ -4530,7 +4548,7 @@ window.tbEvent = function (name, surface) {
   .adv-empty { font-size: 13px; color: var(--gray-500); padding: 12px 0; }
   @media (max-width: 720px) {
     #shopDashboard .dash-header { padding: 1.25rem 1rem; }
-    #shopDashboard .dash-header h1 { font-size: 1.4rem; }
+    #shopDashboard .dash-header h2 { font-size: 1.4rem; }
     #shopDashboard .dash-body { padding: 1rem; }
     .stat-card { padding: 1rem; }
     .stat-value { font-size: 1.55rem; }
@@ -6663,7 +6681,7 @@ window.tbEvent = function (name, surface) {
   </div>
   <div class="welcome-body">
     <div class="welcome-wordmark"><span>Tee</span>Box</div>
-    <h1 class="welcome-headline">Golf gear deserves a second round.</h1>
+    <h2 class="welcome-headline">Golf gear deserves a second round.</h2>
     <button type="button" class="welcome-btn welcome-btn-primary" data-action="welcome-signup">Sign up for TeeBox</button>
     <button type="button" class="welcome-btn welcome-btn-outline" data-action="welcome-login">I already have an account</button>
     <p class="welcome-fine">Golfer-to-golfer. Secured payments, flat 8.5% seller fee.</p>
@@ -6714,85 +6732,6 @@ window.tbEvent = function (name, surface) {
     } catch (_e) {}
   })();
 </script>
-<!-- AUTH -->
-<div id="authScreen">
-  <div class="auth-box">
-    <button type="button" class="auth-back" data-action="auth-back-to-sheet">&larr; Back</button>
-    <div class="auth-logo"><span>Tee</span>Box</div>
-    <div class="auth-sub">Buy and sell golf gear, golfer to golfer. 8.5% seller fee &middot; Stripe-secured checkout.</div>
-    <div id="authEmailMode">
-      <div class="auth-reason" id="authReason" role="status" aria-live="polite"></div>
-      <div class="auth-mode-toggle auth-emailmode-toggle">
-        <button type="button" class="auth-mode-btn active" data-emailmode="signin" data-action="set-email-mode">Sign In</button>
-        <button type="button" class="auth-mode-btn" data-emailmode="signup" data-action="set-email-mode">Create Account</button>
-      </div>
-      <div class="auth-title" id="emailTitle">Sign in to TeeBox</div>
-      <div class="auth-desc" id="emailDesc">Enter your email and password to continue.</div>
-      <!-- r170: name is required at signup — every TeeBox account has a
-           display name. Hidden in sign-in mode (applyEmailMode toggles). -->
-      <input class="auth-input email-input" type="text" id="nameSignupInput" placeholder="Your name" autocomplete="name" maxlength="60" style="display:none" />
-      <input class="auth-input email-input" type="email" id="emailInput" placeholder="you@example.com" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" />
-      <!-- Soft "did you mean X?" hint for obvious email typos (.con, gmial,
-           yahooo, …). Never blocks submit — one tap accepts the fix. -->
-      <div class="email-typo-hint" id="emailTypoHint" style="display:none"></div>
-      <input class="auth-input email-input" type="password" id="passwordInput" placeholder="Password (8+ characters)" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" />
-      <!-- GDPR marketing-consent checkbox. Hidden on sign-in; shown on
-           Create Account. Default unchecked — affirmative opt-in only. -->
-      <label class="auth-marketing-consent" id="marketingConsentRow" for="marketingConsentInput">
-        <input type="checkbox" id="marketingConsentInput" />
-        <span class="auth-marketing-label"><strong>Send me product updates, saved-search matches, and price drop alerts.</strong> You can unsubscribe anytime.</span>
-      </label>
-      <div class="auth-error" id="authErrorEmail"></div>
-      <button class="auth-btn" id="emailSubmitBtn" data-action="submit-email">Sign In</button>
-      <button type="button" class="auth-link" id="forgotPwBtn" data-action="forgot-password">Forgot your password?</button>
-      <!-- r186 lockout rider (approved after the 2026-08-03 live test
-           proved the reset route works end-to-end): 27 web-Google accounts
-           have no password and no Google button in-app — this line makes
-           the working recovery route discoverable. App-only (display:none
-           on web, where the Google button exists). -->
-      <div class="auth-google-hint">Signed up with Google on the web? Tap &ldquo;Forgot your password?&rdquo; to set a password for the app.</div>
-
-      <!-- Google sign-in — WEB ONLY (signInWithPopup). Hidden in-app by the
-           pod-state interlock rule (see .auth-google-btn CSS): the shipped
-           /Lite subspec compiles GIDSignIn out and a native tap would hang
-           silently. Native enablement = follow-up #6, isolated release.
-           The icon must be an <svg> (not a <span>) so the handler's
-           querySelector('span') targets the LABEL for its loading state.
-           In-app, CSS `order` lifts the social block (currently Apple)
-           above the email form (audit §8.3) — web DOM + layout unchanged. -->
-      <div class="auth-divider">or</div>
-      <button type="button" class="auth-google-btn" data-action="sign-in-google" aria-label="Continue with Google">
-        <svg class="auth-google-icon" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51 2.75-2.06 5.08-4.39 6.64v5.52h7.11c4.16-3.83 6.56-9.47 6.56-16.17z"/><path fill="#34A853" d="M24 46c5.94 0 10.92-1.97 14.56-5.33l-7.11-5.52c-1.97 1.32-4.49 2.1-7.45 2.1-5.73 0-10.58-3.87-12.31-9.07H4.34v5.7C7.96 41.07 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.69 28.18C11.25 26.86 11 25.45 11 24s.25-2.86.69-4.18v-5.7H4.34A21.99 21.99 0 0 0 2 24c0 3.55.85 6.91 2.34 9.88l7.35-5.7z"/><path fill="#EA4335" d="M24 10.75c3.23 0 6.13 1.11 8.41 3.29l6.31-6.31C34.91 4.18 29.93 2 24 2 15.4 2 7.96 6.93 4.34 14.12l7.35 5.7c1.73-5.2 6.58-9.07 12.31-9.07z"/></svg>
-        <span>Continue with Google</span>
-      </button>
-
-      <!-- Sign in with Apple (Phase 3, NATIVE half). Native-only (hidden on web
-           via body:not(.is-native) gate above; Google is the web peer). Wires to
-           the already-built A['sign-in-apple'] handler → FBAuthPlugin.signInWithApple
-           → exchangeIdTokenForCustomToken. The icon is an <svg> (not a <span>) so
-           the handler's querySelector('span') targets the LABEL for its loading
-           state, same as the Google button. Restores the element removed in
-           cc5f8dc; handler + entitlement + CF plumbing were left in place. -->
-      <button type="button" class="auth-apple-btn" data-action="sign-in-apple">
-        <svg class="auth-apple-icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M11.182.008C11.148-.03 9.923.023 8.857 1.18c-1.066 1.156-.902 2.482-.878 2.516.024.034 1.52.087 2.475-1.258.955-1.345.762-2.391.728-2.43Zm3.314 11.733c-.048-.096-2.325-1.234-2.113-3.422.212-2.189 1.675-2.789 1.698-2.854.023-.065-.597-.79-1.254-1.157a3.692 3.692 0 0 0-1.563-.434c-.108-.003-.483-.095-1.254.116-.508.139-1.653.589-1.968.607-.316.018-1.256-.522-2.267-.665-.647-.125-1.333.131-1.824.328-.49.196-1.422.754-2.074 2.237-.652 1.482-.311 3.83-.067 4.56.244.729.625 1.924 1.273 2.796.576.984 1.34 1.667 1.659 1.899.319.232 1.219.386 1.843.067.502-.308 1.408-.485 1.766-.472.357.013 1.061.154 1.782.539.571.197 1.111.115 1.652-.105.541-.221 1.324-1.059 2.238-2.758.347-.79.505-1.217.473-1.282Z"/>
-        </svg>
-        <span>Continue with Apple</span>
-      </button>
-
-      <button type="button" class="auth-guest-btn" data-action="continue-as-guest">
-        <span class="auth-guest-btn-label">Browse the marketplace first</span>
-        <span class="auth-guest-btn-sub">No account needed to look around</span>
-      </button>
-
-      <div class="auth-fineprint">By continuing you agree to our <a href="#" data-action="open-terms">Terms of Service</a> and <a href="#" data-action="open-privacy">Privacy Policy</a>.
-        <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
-             even when the boot wedges on this exact screen. BUMP PER RELEASE
-             alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r498</span></div>
-    </div>
-  </div>
-</div>
 <script>
   // ── r327: FIRST PAINT MUST NOT WAIT ON FIREBASE AUTH ──────────────────
   // The splash used to hold until onAuthStateChanged fired (it is the ONLY
@@ -7723,159 +7662,6 @@ window.tbEvent = function (name, surface) {
   </div>
 </div>
 
-<!-- SHOP DASHBOARD -->
-<div id="shopDashboard">
-  <div class="dash-header">
-    <div>
-      <h1>My Shop</h1>
-      <p id="dashSubtitle">Your seller dashboard</p>
-      <!-- Bulk upload (CSV or Excel), 2026-12 build. Web only; hidden in the app. -->
-      <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;margin-top:6px;font-size:13px;font-weight:700;color:var(--gold-300);text-decoration:underline;">Bulk upload (CSV or Excel)</a>
-      <script>(function(){try{var n=window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform();if(!n)document.getElementById('dashBulkLink').style.display='inline-block';}catch(_e){}})();</script>
-    </div>
-    <button class="dash-close" data-action="close-shop-dashboard" type="button" aria-label="Close My Shop">×</button>
-  </div>
-  <div class="dash-body">
-
-    <!-- SHIP-IT BANNER: persistent, action-needed alert for Paid orders
-         awaiting shipment. Email/push aren't guaranteed to reach the seller
-         (unverified/bouncing address, push permission off), so the dashboard
-         itself is the reliable signal. Populated by renderShipItBanner(). -->
-    <div id="shipItBanner" style="display:none"></div>
-
-    <!-- TIER BANNER (Pro Seller upsell / status) -->
-    <div id="proTierBanner"></div>
-
-    <!-- STAT CARDS -->
-    <div class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-label">Total Revenue</div>
-        <div class="stat-value" id="statRevenue" data-count="0" data-prefix="$">$0</div>
-        <div class="stat-sub" id="statRevenueSub">All time</div>
-        <span class="stat-delta flat" id="statRevenueDelta" title="vs previous 7 days">—</span>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Items Sold</div>
-        <div class="stat-value" id="statSold" data-count="0">0</div>
-        <div class="stat-sub" id="statSoldSub">All time</div>
-        <span class="stat-delta flat" id="statSoldDelta" title="vs previous 7 days">—</span>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Active Listings</div>
-        <div class="stat-value" id="statActive" data-count="0">0</div>
-        <div class="stat-sub">Currently for sale</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Avg. Sale Price</div>
-        <div class="stat-value" id="statAvg" data-count="0" data-prefix="$">$0</div>
-        <div class="stat-sub">Per item sold</div>
-        <span class="stat-delta flat" id="statAvgDelta" title="vs previous 7 days">—</span>
-      </div>
-    </div>
-
-    <!-- SECONDARY ANALYTICS — Total Views + Conversion Rate (views → sales). -->
-    <div class="analytics-row">
-      <div class="analytics-card">
-        <div>
-          <div class="a-label">Total Views</div>
-          <div class="a-value" id="statViews" data-count="0">0</div>
-          <div class="a-sub">Across all your listings</div>
-        </div>
-        <div class="a-ico a-ico-views" data-ico="chart" aria-hidden="true"></div>
-      </div>
-      <div class="analytics-card">
-        <div>
-          <div class="a-label">Conversion Rate</div>
-          <div class="a-value" id="statConv">0.0%</div>
-          <div class="a-sub" id="statConvSub">Views that turn into sales</div>
-        </div>
-        <div class="a-ico a-ico-conv" aria-hidden="true">↗</div>
-      </div>
-    </div>
-
-    <!-- REVENUE CHART -->
-    <div class="dash-section">
-      <!-- r186 §6: .dash-sec-head class is an app-only CSS hook (inert on
-           web — no web rule reads it); inline styles stay authoritative. -->
-      <div class="dash-sec-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
-        <h2 style="margin:0;">Revenue Over Time</h2>
-        <div class="dash-range" id="dashRange">
-          <button data-range="7" class="active">7d</button>
-          <button data-range="30">30d</button>
-          <button data-range="90">90d</button>
-          <button data-range="all">All</button>
-        </div>
-      </div>
-      <div class="chart-wrap">
-        <canvas id="revenueChart"></canvas>
-      </div>
-      <!-- r186 §6: app-only zero-state (display:none on web) — shown via
-           .rev-zero on the section when the plotted series is all zeros. -->
-      <div class="rev-empty" id="revEmpty" aria-hidden="true">
-        <div class="rev-empty-title">No sales yet</div>
-        <div class="rev-empty-sub">Your revenue chart will appear after your first sale.</div>
-      </div>
-    </div>
-
-    <!-- LISTINGS + ORDERS TABS -->
-    <div class="dash-section">
-      <div class="dash-tabs">
-        <button class="dash-tab active" data-tab="active" data-action="switch-dash-tab">Active Listings</button>
-        <button class="dash-tab" data-tab="sold" data-action="switch-dash-tab">Sold Items</button>
-        <button class="dash-tab" data-tab="payouts" data-action="switch-dash-tab">Payouts</button>
-        <button class="dash-tab" data-tab="offers" data-action="switch-dash-tab">Offers <span id="offersBadge" style="display:none;background:var(--gold-700);color:var(--white);border-radius:9px;padding:0 6px;font-size:11px;margin-left:4px"></span></button>
-      </div>
-      <div id="dashTabActive">
-        <div class="dash-empty">Loading your listings…</div>
-      </div>
-      <div id="dashTabSold" style="display:none;">
-        <div class="dash-empty">Loading your sales…</div>
-      </div>
-      <div id="dashTabPayouts" style="display:none;">
-        <div class="dash-empty">Loading payouts…</div>
-      </div>
-      <div id="dashTabOffers" style="display:none;">
-        <div class="dash-empty">Loading offers…</div>
-      </div>
-    </div>
-
-    <!-- ADVANCED INSIGHTS (collapsible) — best sellers, slowest movers,
-         payout cadence, average days-to-sell. All derived client-side from
-         the existing window.SHOP_DATA listings + orders cache. -->
-    <div class="advanced-section" id="advancedSection">
-      <button class="advanced-toggle" type="button" data-action="toggle-advanced-insights" aria-expanded="false" aria-controls="advancedBody">
-        <div class="at-left">
-          <div>
-            <div class="at-title">Advanced insights</div>
-            <div class="at-sub">Best sellers, slow movers, payout cadence &amp; days-to-sell</div>
-          </div>
-        </div>
-        <span class="at-chev" aria-hidden="true">▾</span>
-      </button>
-      <div class="advanced-body" id="advancedBody">
-        <div class="adv-grid">
-          <div class="adv-block">
-            <h3>Best sellers</h3>
-            <ul class="adv-list" id="advBestSellers"><li class="adv-empty">No sales yet.</li></ul>
-          </div>
-          <div class="adv-block">
-            <h3>Slowest movers</h3>
-            <ul class="adv-list" id="advSlowMovers"><li class="adv-empty">No active listings yet.</li></ul>
-          </div>
-          <div class="adv-block">
-            <h3>Payout cadence</h3>
-            <div class="adv-kv" id="advPayoutCadence"><div class="adv-empty">Connect Stripe to see cadence.</div></div>
-          </div>
-          <div class="adv-block">
-            <h3>Time on market</h3>
-            <div class="adv-kv" id="advDaysToSell"><div class="adv-empty">Once you sell items, we'll show how long they took to move.</div></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-  </div>
-</div>
 <!-- INBOX MODAL -->
 <div id="inboxBackdrop" data-close-on-backdrop="close-inbox">
   <div class="inbox-modal" role="dialog" aria-modal="true" aria-label="Messages inbox">
@@ -8151,137 +7937,6 @@ window.tbEvent = function (name, surface) {
   </div>
 </div>
 
-<div class="mobile-nav-drawer" id="mobileNavDrawer" data-action="close-mobile-nav" aria-hidden="true">
-  <div class="mobile-nav-drawer-inner" role="navigation" aria-label="App menu">
-    <div class="mobile-nav-drawer-head">
-      <span class="mobile-nav-drawer-title"><span>Tee</span>Box</span>
-      <button class="mobile-nav-drawer-close" data-action="close-mobile-nav" type="button" aria-label="Close menu">×</button>
-    </div>
-
-    <!-- r186: identity block — app only (CSS-gated body.is-native, hidden
-         while anon). Populated by syncDrawerIdentity() on drawer open. -->
-    <a href="#" class="drawer-identity" id="drawerIdentity" data-action="drawer-view-shop">
-      <span class="drawer-identity-avatar" id="drawerIdentityAvatar" aria-hidden="true"></span>
-      <span class="drawer-identity-text">
-        <span class="drawer-identity-name" id="drawerIdentityName"></span>
-        <span class="drawer-identity-link">View shop →</span>
-      </span>
-    </a>
-
-    <!-- Reorder 2026-06-04 — promote transactional items to first
-         section. Mirrors the desktop ribbon order: Dashboard, Orders,
-         Inbox, Notifications-equivalent (Likes/Offers), Saved Searches.
-         Discover section is now second; Bingo lives here. -->
-    <div class="mobile-nav-section mobile-nav-section-signed-in">
-      <span class="mobile-nav-section-label">My Activity</span>
-      <a href="#" class="mobile-nav-link" data-action="open-shop-dashboard">
-        <span class="mobile-nav-link-label">Seller Dashboard</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link" data-action="open-orders">
-        <span class="mobile-nav-link-label">My Orders</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link" data-action="open-inbox">
-        <span class="mobile-nav-link-label">Messages</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link" data-action="open-watchlist">
-        <span class="mobile-nav-link-label">Likes</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link" data-action="open-saved-searches">
-        <span class="mobile-nav-link-label">Saved Searches</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-    </div>
-
-    <div class="mobile-nav-section">
-      <span class="mobile-nav-section-label">Discover</span>
-      <a href="#" class="mobile-nav-link" data-action="open-browse">
-        <span class="mobile-nav-link-label">Browse</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <!-- 2.6.8: "Trending" link removed with the Trending section (it pointed
-           at #trending, which no longer exists). -->
-<!-- QA #4: "Drops" nav removed — DROPS=[] (feature retired v1.1); buildDrops()
-     hides the #drops section, so this link scrolled to a hidden anchor ("leads
-     nowhere"). Restore this link if/when curated Drops return. -->
-      <!-- 2026-12-08 Home redesign: the games' home for Logo Bingo, Sunday
-           Nine and Passport now that their Home cards are gone. Same rows,
-           same actions; each gains its card icon and card line. The Bingo
-           line shows the streak (syncDrawerBingoStreak, on drawer open). -->
-      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-bingo">
-        <span class="mobile-nav-link-ico mnl-ico-bingo" data-ico="flame" aria-hidden="true"></span>
-        <span class="mobile-nav-link-label">Logo Bingo<span class="mobile-nav-link-sub" id="drawerBingoSub">Guess today&rsquo;s nine courses</span></span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-sunday-nine">
-        <span class="mobile-nav-link-ico" data-ico="golfball" aria-hidden="true"></span>
-        <span class="mobile-nav-link-label">Sunday Nine<span class="mobile-nav-link-sub">Today&rsquo;s nine-square golf grid</span></span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-passport-feed">
-        <span class="mobile-nav-link-ico" data-ico="pin" aria-hidden="true"></span>
-        <span class="mobile-nav-link-label">Passport<span class="mobile-nav-link-sub">Stamp the courses you&rsquo;ve played</span></span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link" data-action="open-journal">
-        <span class="mobile-nav-link-label">Journal</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-    </div>
-
-    <div class="mobile-nav-section">
-      <span class="mobile-nav-section-label">Account</span>
-      <!-- r186: signed-out drawer fix (app-gated). Hidden everywhere by
-           default; shown ONLY body.is-native.is-anon — the demoted app
-           drawer previously offered a guest nothing but "Sign Out". Web
-           drawer keeps its pre-existing behavior (see investigation notes). -->
-      <a href="#" class="mobile-nav-link drawer-signin" data-action="show-auth">
-        <span class="mobile-nav-link-label">Sign In</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <!-- r298: My Shop was reachable only from the mobile account hub, which
-           is not where a seller looks for it. It is the seller's whole
-           dashboard — listings, payouts, sold items — so it leads the signed-in
-           ACCOUNT rows. Hidden for guests (body.is-anon): the action calls
-           requireAuth anyway, but offering a dashboard to someone with no
-           account is a dead end, not an invitation. -->
-      <a href="#" class="mobile-nav-link drawer-my-shop" data-action="open-shop-dashboard">
-        <span class="mobile-nav-link-label">My Shop</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link" data-action="open-profile-self">
-        <span class="mobile-nav-link-label">Profile</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <!-- r275: the ACCOUNT > "My Passport" row is gone. The drawer listed
-           Passport twice — once under DISCOVER (the feed) and again here —
-           which read as two different features. DISCOVER > Passport is the
-           single entry now; your own rounds are reachable from your profile,
-           and the open-my-passport action is still wired for that path. -->
-      <a href="#" class="mobile-nav-link" data-action="open-about">
-        <span class="mobile-nav-link-label">About TeeBox</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link" data-action="open-guidelines">
-        <span class="mobile-nav-link-label">Guidelines</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link" data-action="sign-out">
-        <span class="mobile-nav-link-label">Sign Out</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-      <a href="#" class="mobile-nav-link danger" data-action="open-delete-account">
-        <span class="mobile-nav-link-label">Delete Account</span>
-        <span class="mobile-nav-link-chev">›</span>
-      </a>
-    </div>
-
-    <div class="mobile-nav-footer-pad"></div>
-  </div>
-</div>
 
 <!-- NAV -->
 <!--
@@ -8717,8 +8372,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r498"></script>
-      <script async src="/js/feed-rank.js?v=r498"></script>
+      <script async src="/js/feed-rank-config.js?v=r499"></script>
+      <script async src="/js/feed-rank.js?v=r499"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -8825,13 +8480,16 @@ window.tbEvent = function (name, surface) {
                   ' width="400" height="500" alt="' + esc(str('title')) + '" decoding="async" /></div>' +
                   '<div class="product-body">' +
                     (str('brand') ? '<div class="product-brand"><span class="brand-link">' + esc(str('brand')) + '</span></div>' : '') +
-                    '<div class="product-name"><a class="product-name-link" href="/listing/' + esc(id) + '/">' + esc(str('title')) + '</a></div>' +
+                    '<div class="product-name"><a class="product-name-link" data-lid="' + esc(id) + '">' + esc(str('title')) + '</a></div>' +
                     '<div class="product-price"><span class="product-price-val">$' + (ask || 0).toLocaleString() + '</span></div>' +
                   '</div></div>');
                 n++;
               });
               if (!n) return;
               grid.innerHTML = html.join('');
+              // r499 SEO: href set here, not inside an HTML string, so crawlers that
+              // scan inline scripts no longer read a bare "/listing/" link (404).
+              grid.querySelectorAll('a[data-lid]').forEach(function (a) { a.setAttribute('href', '/listing/' + a.getAttribute('data-lid') + '/'); });
               window.__bootPaintedAt = performance.now();
               window.__bootRanked = !!rank;
               try { performance.mark('tb-boot-paint'); } catch (_e) {}
@@ -8908,22 +8566,426 @@ window.tbEvent = function (name, surface) {
   </div>
   <div class="tb-footer-extra">
     <span class="tb-footer-extra-label">Brands</span>
-    <a href="/brand/smathers-branson.html">Smathers &amp; Branson</a>
-    <a href="/brand/peter-millar.html">Peter Millar</a>
-    <a href="/brand/holderness-bourne.html">Holderness &amp; Bourne</a>
-    <a href="/brand/scotty-cameron.html">Scotty Cameron</a>
-    <a href="/brand/titleist.html">Titleist</a>
-    <a href="/brand/taylormade.html">TaylorMade</a>
+    <a href="/brand/adidas-shoes">Adidas Golf Shoes</a>
+    <a href="/brand/callaway">Callaway</a>
+    <a href="/brand/callaway-drivers">Callaway Drivers</a>
+    <a href="/brand/callaway-irons">Callaway Irons</a>
+    <a href="/brand/cleveland">Cleveland</a>
+    <a href="/brand/cleveland-wedges">Cleveland Wedges</a>
+    <a href="/brand/cobra">Cobra</a>
+    <a href="/brand/cobra-drivers">Cobra Drivers</a>
+    <a href="/brand/cobra-irons">Cobra Irons</a>
+    <a href="/brand/footjoy-gloves">FootJoy Gloves</a>
+    <a href="/brand/footjoy-shoes">FootJoy Golf Shoes</a>
+    <a href="/brand/holderness-bourne">Holderness &amp; Bourne</a>
+    <a href="/brand/holderness-bourne-headwear">Holderness &amp; Bourne Headwear</a>
+    <a href="/brand/holderness-bourne-polos">Holderness &amp; Bourne Polos</a>
+    <a href="/brand/mizuno">Mizuno</a>
+    <a href="/brand/mizuno-irons">Mizuno Irons</a>
+    <a href="/brand/mizuno-wedges">Mizuno Wedges</a>
+    <a href="/brand/nike-shoes">Nike Golf Shoes</a>
+    <a href="/brand/odyssey">Odyssey</a>
+    <a href="/brand/odyssey-putters">Odyssey Putters</a>
+    <a href="/brand/peter-millar">Peter Millar</a>
+    <a href="/brand/peter-millar-polos">Peter Millar Polos</a>
+    <a href="/brand/peter-millar-quarter-zips">Peter Millar Quarter Zips</a>
+    <a href="/brand/ping">Ping</a>
+    <a href="/brand/ping-drivers">Ping Drivers</a>
+    <a href="/brand/ping-irons">Ping Irons</a>
+    <a href="/brand/ping-putters">Ping Putters</a>
+    <a href="/brand/scotty-cameron">Scotty Cameron</a>
+    <a href="/brand/scotty-cameron-putters">Scotty Cameron Putters</a>
+    <a href="/brand/smathers-branson">Smathers &amp; Branson</a>
+    <a href="/brand/srixon">Srixon</a>
+    <a href="/brand/srixon-balls">Srixon Golf Balls</a>
+    <a href="/brand/taylormade">TaylorMade</a>
+    <a href="/brand/taylormade-drivers">TaylorMade Drivers</a>
+    <a href="/brand/taylormade-irons">TaylorMade Irons</a>
+    <a href="/brand/taylormade-wedges">TaylorMade Wedges</a>
+    <a href="/brand/titleist">Titleist</a>
+    <a href="/brand/titleist-balls">Titleist Pro V1 Golf Balls</a>
+    <a href="/brand/titleist-drivers">Titleist Drivers</a>
+    <a href="/brand/titleist-irons">Titleist Irons</a>
+    <a href="/brand/titleist-wedges">Titleist Wedges (Vokey)</a>
+    <a href="/brand/used-drivers">Used Golf Drivers</a>
+    <a href="/brand/used-putters">Used Golf Putters</a>
   </div>
   <div class="tb-footer-extra">
     <span class="tb-footer-extra-label">Explore</span>
     <a href="/about.html">About</a>
-    <a href="/reads/index.html">Reads</a>
+    <a href="/reads/">Reads</a>
     <a href="/evans-scholars.html">Evans Scholars</a>
   </div>
   <div class="tb-footer-legal"><span class="tb-footer-co">© 2026 TEEBOX MARKET LLC</span><span class="tb-footer-sep">·</span><span>16649 Oak Park Ave, Ste H #1160, Tinley Park, IL 60477</span></div>
 </footer>
 <!-- tb-footer:end -->
+
+<!-- r499 SEO: the sign-in screen and My Shop are fixed overlays (z-index 500 / 200);
+     they sit after the page content so the hero copy comes first in the HTML. Same ids, same markup. -->
+<!-- AUTH -->
+<div id="authScreen">
+  <div class="auth-box">
+    <button type="button" class="auth-back" data-action="auth-back-to-sheet">&larr; Back</button>
+    <div class="auth-logo"><span>Tee</span>Box</div>
+    <div class="auth-sub">Buy and sell golf gear, golfer to golfer. 8.5% seller fee &middot; Stripe-secured checkout.</div>
+    <div id="authEmailMode">
+      <div class="auth-reason" id="authReason" role="status" aria-live="polite"></div>
+      <div class="auth-mode-toggle auth-emailmode-toggle">
+        <button type="button" class="auth-mode-btn active" data-emailmode="signin" data-action="set-email-mode">Sign In</button>
+        <button type="button" class="auth-mode-btn" data-emailmode="signup" data-action="set-email-mode">Create Account</button>
+      </div>
+      <div class="auth-title" id="emailTitle">Sign in to TeeBox</div>
+      <div class="auth-desc" id="emailDesc">Enter your email and password to continue.</div>
+      <!-- r170: name is required at signup — every TeeBox account has a
+           display name. Hidden in sign-in mode (applyEmailMode toggles). -->
+      <input class="auth-input email-input" type="text" id="nameSignupInput" placeholder="Your name" autocomplete="name" maxlength="60" style="display:none" />
+      <input class="auth-input email-input" type="email" id="emailInput" placeholder="you@example.com" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" />
+      <!-- Soft "did you mean X?" hint for obvious email typos (.con, gmial,
+           yahooo, …). Never blocks submit — one tap accepts the fix. -->
+      <div class="email-typo-hint" id="emailTypoHint" style="display:none"></div>
+      <input class="auth-input email-input" type="password" id="passwordInput" placeholder="Password (8+ characters)" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" />
+      <!-- GDPR marketing-consent checkbox. Hidden on sign-in; shown on
+           Create Account. Default unchecked — affirmative opt-in only. -->
+      <label class="auth-marketing-consent" id="marketingConsentRow" for="marketingConsentInput">
+        <input type="checkbox" id="marketingConsentInput" />
+        <span class="auth-marketing-label"><strong>Send me product updates, saved-search matches, and price drop alerts.</strong> You can unsubscribe anytime.</span>
+      </label>
+      <div class="auth-error" id="authErrorEmail"></div>
+      <button class="auth-btn" id="emailSubmitBtn" data-action="submit-email">Sign In</button>
+      <button type="button" class="auth-link" id="forgotPwBtn" data-action="forgot-password">Forgot your password?</button>
+      <!-- r186 lockout rider (approved after the 2026-08-03 live test
+           proved the reset route works end-to-end): 27 web-Google accounts
+           have no password and no Google button in-app — this line makes
+           the working recovery route discoverable. App-only (display:none
+           on web, where the Google button exists). -->
+      <div class="auth-google-hint">Signed up with Google on the web? Tap &ldquo;Forgot your password?&rdquo; to set a password for the app.</div>
+
+      <!-- Google sign-in — WEB ONLY (signInWithPopup). Hidden in-app by the
+           pod-state interlock rule (see .auth-google-btn CSS): the shipped
+           /Lite subspec compiles GIDSignIn out and a native tap would hang
+           silently. Native enablement = follow-up #6, isolated release.
+           The icon must be an <svg> (not a <span>) so the handler's
+           querySelector('span') targets the LABEL for its loading state.
+           In-app, CSS `order` lifts the social block (currently Apple)
+           above the email form (audit §8.3) — web DOM + layout unchanged. -->
+      <div class="auth-divider">or</div>
+      <button type="button" class="auth-google-btn" data-action="sign-in-google" aria-label="Continue with Google">
+        <svg class="auth-google-icon" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51 2.75-2.06 5.08-4.39 6.64v5.52h7.11c4.16-3.83 6.56-9.47 6.56-16.17z"/><path fill="#34A853" d="M24 46c5.94 0 10.92-1.97 14.56-5.33l-7.11-5.52c-1.97 1.32-4.49 2.1-7.45 2.1-5.73 0-10.58-3.87-12.31-9.07H4.34v5.7C7.96 41.07 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.69 28.18C11.25 26.86 11 25.45 11 24s.25-2.86.69-4.18v-5.7H4.34A21.99 21.99 0 0 0 2 24c0 3.55.85 6.91 2.34 9.88l7.35-5.7z"/><path fill="#EA4335" d="M24 10.75c3.23 0 6.13 1.11 8.41 3.29l6.31-6.31C34.91 4.18 29.93 2 24 2 15.4 2 7.96 6.93 4.34 14.12l7.35 5.7c1.73-5.2 6.58-9.07 12.31-9.07z"/></svg>
+        <span>Continue with Google</span>
+      </button>
+
+      <!-- Sign in with Apple (Phase 3, NATIVE half). Native-only (hidden on web
+           via body:not(.is-native) gate above; Google is the web peer). Wires to
+           the already-built A['sign-in-apple'] handler → FBAuthPlugin.signInWithApple
+           → exchangeIdTokenForCustomToken. The icon is an <svg> (not a <span>) so
+           the handler's querySelector('span') targets the LABEL for its loading
+           state, same as the Google button. Restores the element removed in
+           cc5f8dc; handler + entitlement + CF plumbing were left in place. -->
+      <button type="button" class="auth-apple-btn" data-action="sign-in-apple">
+        <svg class="auth-apple-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M11.182.008C11.148-.03 9.923.023 8.857 1.18c-1.066 1.156-.902 2.482-.878 2.516.024.034 1.52.087 2.475-1.258.955-1.345.762-2.391.728-2.43Zm3.314 11.733c-.048-.096-2.325-1.234-2.113-3.422.212-2.189 1.675-2.789 1.698-2.854.023-.065-.597-.79-1.254-1.157a3.692 3.692 0 0 0-1.563-.434c-.108-.003-.483-.095-1.254.116-.508.139-1.653.589-1.968.607-.316.018-1.256-.522-2.267-.665-.647-.125-1.333.131-1.824.328-.49.196-1.422.754-2.074 2.237-.652 1.482-.311 3.83-.067 4.56.244.729.625 1.924 1.273 2.796.576.984 1.34 1.667 1.659 1.899.319.232 1.219.386 1.843.067.502-.308 1.408-.485 1.766-.472.357.013 1.061.154 1.782.539.571.197 1.111.115 1.652-.105.541-.221 1.324-1.059 2.238-2.758.347-.79.505-1.217.473-1.282Z"/>
+        </svg>
+        <span>Continue with Apple</span>
+      </button>
+
+      <button type="button" class="auth-guest-btn" data-action="continue-as-guest">
+        <span class="auth-guest-btn-label">Browse the marketplace first</span>
+        <span class="auth-guest-btn-sub">No account needed to look around</span>
+      </button>
+
+      <div class="auth-fineprint">By continuing you agree to our <a href="#" data-action="open-terms">Terms of Service</a> and <a href="#" data-action="open-privacy">Privacy Policy</a>.
+        <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
+             even when the boot wedges on this exact screen. BUMP PER RELEASE
+             alongside sw.js CACHE_VERSION (ship-plan step). -->
+        <span class="auth-build" aria-hidden="true">r499</span></div>
+    </div>
+  </div>
+</div>
+<!-- SHOP DASHBOARD -->
+<div id="shopDashboard">
+  <div class="dash-header">
+    <div>
+      <h2>My Shop</h2>
+      <p id="dashSubtitle">Your seller dashboard</p>
+      <!-- Bulk upload (CSV or Excel), 2026-12 build. Web only; hidden in the app. -->
+      <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;margin-top:6px;font-size:13px;font-weight:700;color:var(--gold-300);text-decoration:underline;">Bulk upload (CSV or Excel)</a>
+      <script>(function(){try{var n=window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform();if(!n)document.getElementById('dashBulkLink').style.display='inline-block';}catch(_e){}})();</script>
+    </div>
+    <button class="dash-close" data-action="close-shop-dashboard" type="button" aria-label="Close My Shop">×</button>
+  </div>
+  <div class="dash-body">
+
+    <!-- SHIP-IT BANNER: persistent, action-needed alert for Paid orders
+         awaiting shipment. Email/push aren't guaranteed to reach the seller
+         (unverified/bouncing address, push permission off), so the dashboard
+         itself is the reliable signal. Populated by renderShipItBanner(). -->
+    <div id="shipItBanner" style="display:none"></div>
+
+    <!-- TIER BANNER (Pro Seller upsell / status) -->
+    <div id="proTierBanner"></div>
+
+    <!-- STAT CARDS -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Total Revenue</div>
+        <div class="stat-value" id="statRevenue" data-count="0" data-prefix="$">$0</div>
+        <div class="stat-sub" id="statRevenueSub">All time</div>
+        <span class="stat-delta flat" id="statRevenueDelta" title="vs previous 7 days">—</span>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Items Sold</div>
+        <div class="stat-value" id="statSold" data-count="0">0</div>
+        <div class="stat-sub" id="statSoldSub">All time</div>
+        <span class="stat-delta flat" id="statSoldDelta" title="vs previous 7 days">—</span>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Active Listings</div>
+        <div class="stat-value" id="statActive" data-count="0">0</div>
+        <div class="stat-sub">Currently for sale</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Avg. Sale Price</div>
+        <div class="stat-value" id="statAvg" data-count="0" data-prefix="$">$0</div>
+        <div class="stat-sub">Per item sold</div>
+        <span class="stat-delta flat" id="statAvgDelta" title="vs previous 7 days">—</span>
+      </div>
+    </div>
+
+    <!-- SECONDARY ANALYTICS — Total Views + Conversion Rate (views → sales). -->
+    <div class="analytics-row">
+      <div class="analytics-card">
+        <div>
+          <div class="a-label">Total Views</div>
+          <div class="a-value" id="statViews" data-count="0">0</div>
+          <div class="a-sub">Across all your listings</div>
+        </div>
+        <div class="a-ico a-ico-views" data-ico="chart" aria-hidden="true"></div>
+      </div>
+      <div class="analytics-card">
+        <div>
+          <div class="a-label">Conversion Rate</div>
+          <div class="a-value" id="statConv">0.0%</div>
+          <div class="a-sub" id="statConvSub">Views that turn into sales</div>
+        </div>
+        <div class="a-ico a-ico-conv" aria-hidden="true">↗</div>
+      </div>
+    </div>
+
+    <!-- REVENUE CHART -->
+    <div class="dash-section">
+      <!-- r186 §6: .dash-sec-head class is an app-only CSS hook (inert on
+           web — no web rule reads it); inline styles stay authoritative. -->
+      <div class="dash-sec-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+        <h2 style="margin:0;">Revenue Over Time</h2>
+        <div class="dash-range" id="dashRange">
+          <button data-range="7" class="active">7d</button>
+          <button data-range="30">30d</button>
+          <button data-range="90">90d</button>
+          <button data-range="all">All</button>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="revenueChart"></canvas>
+      </div>
+      <!-- r186 §6: app-only zero-state (display:none on web) — shown via
+           .rev-zero on the section when the plotted series is all zeros. -->
+      <div class="rev-empty" id="revEmpty" aria-hidden="true">
+        <div class="rev-empty-title">No sales yet</div>
+        <div class="rev-empty-sub">Your revenue chart will appear after your first sale.</div>
+      </div>
+    </div>
+
+    <!-- LISTINGS + ORDERS TABS -->
+    <div class="dash-section">
+      <div class="dash-tabs">
+        <button class="dash-tab active" data-tab="active" data-action="switch-dash-tab">Active Listings</button>
+        <button class="dash-tab" data-tab="sold" data-action="switch-dash-tab">Sold Items</button>
+        <button class="dash-tab" data-tab="payouts" data-action="switch-dash-tab">Payouts</button>
+        <button class="dash-tab" data-tab="offers" data-action="switch-dash-tab">Offers <span id="offersBadge" style="display:none;background:var(--gold-700);color:var(--white);border-radius:9px;padding:0 6px;font-size:11px;margin-left:4px"></span></button>
+      </div>
+      <div id="dashTabActive">
+        <div class="dash-empty">Loading your listings…</div>
+      </div>
+      <div id="dashTabSold" style="display:none;">
+        <div class="dash-empty">Loading your sales…</div>
+      </div>
+      <div id="dashTabPayouts" style="display:none;">
+        <div class="dash-empty">Loading payouts…</div>
+      </div>
+      <div id="dashTabOffers" style="display:none;">
+        <div class="dash-empty">Loading offers…</div>
+      </div>
+    </div>
+
+    <!-- ADVANCED INSIGHTS (collapsible) — best sellers, slowest movers,
+         payout cadence, average days-to-sell. All derived client-side from
+         the existing window.SHOP_DATA listings + orders cache. -->
+    <div class="advanced-section" id="advancedSection">
+      <button class="advanced-toggle" type="button" data-action="toggle-advanced-insights" aria-expanded="false" aria-controls="advancedBody">
+        <div class="at-left">
+          <div>
+            <div class="at-title">Advanced insights</div>
+            <div class="at-sub">Best sellers, slow movers, payout cadence &amp; days-to-sell</div>
+          </div>
+        </div>
+        <span class="at-chev" aria-hidden="true">▾</span>
+      </button>
+      <div class="advanced-body" id="advancedBody">
+        <div class="adv-grid">
+          <div class="adv-block">
+            <h3>Best sellers</h3>
+            <ul class="adv-list" id="advBestSellers"><li class="adv-empty">No sales yet.</li></ul>
+          </div>
+          <div class="adv-block">
+            <h3>Slowest movers</h3>
+            <ul class="adv-list" id="advSlowMovers"><li class="adv-empty">No active listings yet.</li></ul>
+          </div>
+          <div class="adv-block">
+            <h3>Payout cadence</h3>
+            <div class="adv-kv" id="advPayoutCadence"><div class="adv-empty">Connect Stripe to see cadence.</div></div>
+          </div>
+          <div class="adv-block">
+            <h3>Time on market</h3>
+            <div class="adv-kv" id="advDaysToSell"><div class="adv-empty">Once you sell items, we'll show how long they took to move.</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+<!-- Moved with the two blocks above so it still paints over My Shop (both z-index 200). -->
+<div class="mobile-nav-drawer" id="mobileNavDrawer" data-action="close-mobile-nav" aria-hidden="true">
+  <div class="mobile-nav-drawer-inner" role="navigation" aria-label="App menu">
+    <div class="mobile-nav-drawer-head">
+      <span class="mobile-nav-drawer-title"><span>Tee</span>Box</span>
+      <button class="mobile-nav-drawer-close" data-action="close-mobile-nav" type="button" aria-label="Close menu">×</button>
+    </div>
+
+    <!-- r186: identity block — app only (CSS-gated body.is-native, hidden
+         while anon). Populated by syncDrawerIdentity() on drawer open. -->
+    <a href="#" class="drawer-identity" id="drawerIdentity" data-action="drawer-view-shop">
+      <span class="drawer-identity-avatar" id="drawerIdentityAvatar" aria-hidden="true"></span>
+      <span class="drawer-identity-text">
+        <span class="drawer-identity-name" id="drawerIdentityName"></span>
+        <span class="drawer-identity-link">View shop →</span>
+      </span>
+    </a>
+
+    <!-- Reorder 2026-06-04 — promote transactional items to first
+         section. Mirrors the desktop ribbon order: Dashboard, Orders,
+         Inbox, Notifications-equivalent (Likes/Offers), Saved Searches.
+         Discover section is now second; Bingo lives here. -->
+    <div class="mobile-nav-section mobile-nav-section-signed-in">
+      <span class="mobile-nav-section-label">My Activity</span>
+      <a href="#" class="mobile-nav-link" data-action="open-shop-dashboard">
+        <span class="mobile-nav-link-label">Seller Dashboard</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link" data-action="open-orders">
+        <span class="mobile-nav-link-label">My Orders</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link" data-action="open-inbox">
+        <span class="mobile-nav-link-label">Messages</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link" data-action="open-watchlist">
+        <span class="mobile-nav-link-label">Likes</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link" data-action="open-saved-searches">
+        <span class="mobile-nav-link-label">Saved Searches</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+    </div>
+
+    <div class="mobile-nav-section">
+      <span class="mobile-nav-section-label">Discover</span>
+      <a href="#" class="mobile-nav-link" data-action="open-browse">
+        <span class="mobile-nav-link-label">Browse</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <!-- 2.6.8: "Trending" link removed with the Trending section (it pointed
+           at #trending, which no longer exists). -->
+<!-- QA #4: "Drops" nav removed — DROPS=[] (feature retired v1.1); buildDrops()
+     hides the #drops section, so this link scrolled to a hidden anchor ("leads
+     nowhere"). Restore this link if/when curated Drops return. -->
+      <!-- 2026-12-08 Home redesign: the games' home for Logo Bingo, Sunday
+           Nine and Passport now that their Home cards are gone. Same rows,
+           same actions; each gains its card icon and card line. The Bingo
+           line shows the streak (syncDrawerBingoStreak, on drawer open). -->
+      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-bingo">
+        <span class="mobile-nav-link-ico mnl-ico-bingo" data-ico="flame" aria-hidden="true"></span>
+        <span class="mobile-nav-link-label">Logo Bingo<span class="mobile-nav-link-sub" id="drawerBingoSub">Guess today&rsquo;s nine courses</span></span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-sunday-nine">
+        <span class="mobile-nav-link-ico" data-ico="golfball" aria-hidden="true"></span>
+        <span class="mobile-nav-link-label">Sunday Nine<span class="mobile-nav-link-sub">Today&rsquo;s nine-square golf grid</span></span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link mobile-nav-link-rich" data-action="open-passport-feed">
+        <span class="mobile-nav-link-ico" data-ico="pin" aria-hidden="true"></span>
+        <span class="mobile-nav-link-label">Passport<span class="mobile-nav-link-sub">Stamp the courses you&rsquo;ve played</span></span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link" data-action="open-journal">
+        <span class="mobile-nav-link-label">Journal</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+    </div>
+
+    <div class="mobile-nav-section">
+      <span class="mobile-nav-section-label">Account</span>
+      <!-- r186: signed-out drawer fix (app-gated). Hidden everywhere by
+           default; shown ONLY body.is-native.is-anon — the demoted app
+           drawer previously offered a guest nothing but "Sign Out". Web
+           drawer keeps its pre-existing behavior (see investigation notes). -->
+      <a href="#" class="mobile-nav-link drawer-signin" data-action="show-auth">
+        <span class="mobile-nav-link-label">Sign In</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <!-- r298: My Shop was reachable only from the mobile account hub, which
+           is not where a seller looks for it. It is the seller's whole
+           dashboard — listings, payouts, sold items — so it leads the signed-in
+           ACCOUNT rows. Hidden for guests (body.is-anon): the action calls
+           requireAuth anyway, but offering a dashboard to someone with no
+           account is a dead end, not an invitation. -->
+      <a href="#" class="mobile-nav-link drawer-my-shop" data-action="open-shop-dashboard">
+        <span class="mobile-nav-link-label">My Shop</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link" data-action="open-profile-self">
+        <span class="mobile-nav-link-label">Profile</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <!-- r275: the ACCOUNT > "My Passport" row is gone. The drawer listed
+           Passport twice — once under DISCOVER (the feed) and again here —
+           which read as two different features. DISCOVER > Passport is the
+           single entry now; your own rounds are reachable from your profile,
+           and the open-my-passport action is still wired for that path. -->
+      <a href="#" class="mobile-nav-link" data-action="open-about">
+        <span class="mobile-nav-link-label">About TeeBox</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link" data-action="open-guidelines">
+        <span class="mobile-nav-link-label">Guidelines</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link" data-action="sign-out">
+        <span class="mobile-nav-link-label">Sign Out</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+      <a href="#" class="mobile-nav-link danger" data-action="open-delete-account">
+        <span class="mobile-nav-link-label">Delete Account</span>
+        <span class="mobile-nav-link-chev">›</span>
+      </a>
+    </div>
+
+    <div class="mobile-nav-footer-pad"></div>
+  </div>
+</div>
 
 <!-- PRODUCT DETAIL MODAL -->
 <div class="detail-backdrop" id="detailBackdrop" data-close-on-backdrop="close-detail-direct">
@@ -9520,7 +9582,7 @@ window.tbEvent = function (name, surface) {
   <div class="browse-scroll" id="browseScroll">
     <div class="browse-inner">
       <div class="browse-view" id="browseHome">
-        <h1 class="browse-title">Browse</h1>
+        <h2 class="browse-title">Browse</h2>
         <form class="browse-search" id="browseSearchForm" role="search" action="#">
           <svg class="ico browse-search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
           <input type="search" id="browseSearchInput" placeholder="Search for gear" aria-label="Search listings" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
@@ -9535,7 +9597,7 @@ window.tbEvent = function (name, surface) {
           <button type="button" class="browse-back" data-action="browse-back" aria-label="All categories">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
           </button>
-          <h1 class="browse-res-title" id="browseResTitle"></h1>
+          <h2 class="browse-res-title" id="browseResTitle"></h2>
           <span class="browse-res-count" id="browseResCount"></span>
         </div>
         <div class="browse-res-bar">
@@ -11119,21 +11181,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r498"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r498"></script>
-<script defer src="/js/checkout-guest.js?v=r498"></script>
-<script defer src="/js/grid-window.js?v=r498"></script>
-<script defer src="/js/search.js?v=r498"></script>
-<script defer src="/js/browse.js?v=r498"></script>
-<script defer src="/js/pull-refresh.js?v=r498"></script>
+<script defer src="/js/ship-info.js?v=r499"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r499"></script>
+<script defer src="/js/checkout-guest.js?v=r499"></script>
+<script defer src="/js/grid-window.js?v=r499"></script>
+<script defer src="/js/search.js?v=r499"></script>
+<script defer src="/js/browse.js?v=r499"></script>
+<script defer src="/js/pull-refresh.js?v=r499"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r498" data-bingo="/js/bingo.js?v=r498" data-s9="/js/sunday-nine.js?v=r498"></script>
-<script defer src="/js/refund-relist.js?v=r498"></script>
-<script defer src="/js/shop-remove.js?v=r498"></script>
-<script type="module" src="/js/app-auth.js?v=r498"></script>
-<script type="module" src="/js/featured-shops.js?v=r498"></script>
+<script defer src="/js/deeplinks.js?v=r499" data-bingo="/js/bingo.js?v=r499" data-s9="/js/sunday-nine.js?v=r499"></script>
+<script defer src="/js/refund-relist.js?v=r499"></script>
+<script defer src="/js/shop-remove.js?v=r499"></script>
+<script type="module" src="/js/app-auth.js?v=r499"></script>
+<script type="module" src="/js/featured-shops.js?v=r499"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

@@ -104,24 +104,31 @@ const GLOBAL_EXTRAS = [
   },
 ];
 
-/** Old index.html footer columns with real hrefs (SEO value) — index only. */
+/** r499 SEO: every brand hub, by its canonical extensionless URL — index only.
+ *  Built from brand/*.html so a new hub is linked on the next run. A hub whose
+ *  canonical points at another hub (a duplicate) is left out; the label is the
+ *  page's BRAND_NAME for a brand's main hub, else its <title> up to "For Sale". */
+function brandLinks() {
+  const dir = path.join(ROOT, 'brand');
+  const amp = (t) => t.replace(/&amp;/g, '&').replace(/&/g, '&amp;');
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.html')).map((f) => f.replace(/\.html$/, '')).sort().map((x) => x + '.html').flatMap((f) => {
+    const slug = f.replace(/\.html$/, '');
+    const html = fs.readFileSync(path.join(dir, f), 'utf8');
+    const canon = (html.match(/<link rel="canonical" href="([^"]+)"/) || [])[1] || '';
+    if (canon && !canon.endsWith('/brand/' + slug)) return [];
+    const bn = (html.match(/BRAND_NAME = "([^"]+)"/) || [])[1];
+    const bs = (html.match(/BRAND_SLUG = "([^"]+)"/) || [])[1];
+    const title = ((html.match(/<title>([^<]*)/) || [])[1] || slug).split(/ For Sale| — | \|/)[0].trim();
+    return [[amp(bn && bs === slug ? bn : title), '/brand/' + slug]];
+  });
+}
 const INDEX_EXTRAS = [
-  {
-    label: 'Brands',
-    links: [
-      ['Smathers &amp; Branson', '/brand/smathers-branson.html'],
-      ['Peter Millar', '/brand/peter-millar.html'],
-      ['Holderness &amp; Bourne', '/brand/holderness-bourne.html'],
-      ['Scotty Cameron', '/brand/scotty-cameron.html'],
-      ['Titleist', '/brand/titleist.html'],
-      ['TaylorMade', '/brand/taylormade.html'],
-    ],
-  },
+  { label: 'Brands', links: brandLinks() },
   {
     label: 'Explore',
     links: [
       ['About', '/about.html'],
-      ['Reads', '/reads/index.html'],
+      ['Reads', '/reads/'],
       ['Evans Scholars', '/evans-scholars.html'],
     ],
   },

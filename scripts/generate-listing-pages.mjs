@@ -16,7 +16,7 @@
 // build/push, not on each listing change — infrastructure so listings are
 // born indexable, not a live mirror.
 import { execSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const SITE = "https://teeboxmarket.com";
@@ -96,6 +96,20 @@ const SPEC_TEXT = [
   ["tipSize", "Tip size"], ["length", "Length"], ["adapter", "Adapter"], ["shaftType", "Shaft type"],
   ["shaftBrand", "Shaft brand"], ["shaftModel", "Shaft model"], ["dexterity", "Dexterity"], ["size", "Size"],
 ];
+// r499 SEO: our condition grades -> schema.org OfferItemCondition. Only "New
+// with Tags" is new; every other grade is used. Unknown grades are left out.
+const CONDITION_SCHEMA = {
+  "new with tags": "https://schema.org/NewCondition", "new": "https://schema.org/NewCondition",
+  "like new": "https://schema.org/UsedCondition", "excellent": "https://schema.org/UsedCondition",
+  "very good": "https://schema.org/UsedCondition", "good": "https://schema.org/UsedCondition",
+  "fair": "https://schema.org/UsedCondition", "poor": "https://schema.org/UsedCondition",
+};
+export const conditionSchema = (c) => CONDITION_SCHEMA[String(c || "").trim().toLowerCase()] || "";
+// Brand hub for the breadcrumb, only when brand/<slug>.html exists ("Scotty
+// Cameron" -> scotty-cameron, "Holderness & Bourne" -> holderness-bourne).
+export const brandSlug = (b) => String(b || "").toLowerCase().replace(/&/g, " ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const hubExists = (slug) => !!slug && existsSync(`brand/${slug}.html`);
+
 export function listingPage(l) {
   const category = CATEGORY_TEXT[l.cat] || "";
   const specRows = SPEC_TEXT.filter(([k]) => l.specs && l.specs[k]).slice(0, 10);
@@ -112,13 +126,21 @@ export function listingPage(l) {
   // so w-descriptors would overstate the width and pick a blurrier copy.
   const pv = l.photoVariants || {};
   const heroSrc = okPhoto(pv.w1200) ? esc(pv.w1200) : img;
+  const cond = conditionSchema(l.condition);
+  const slug = brandSlug(l.brand);
+  const crumbs = [{ name: "TeeBox", item: `${SITE}/` },
+    ...(hubExists(slug) ? [{ name: l.brand, item: `${SITE}/brand/${slug}` }] : []),
+    { name: l.title, item: url }];
+  const breadcrumb = JSON.stringify({ "@context": "https://schema.org", "@type": "BreadcrumbList",
+    itemListElement: crumbs.map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.name, item: c.item })) });
   const jsonld = JSON.stringify({
     "@context": "https://schema.org", "@type": "Product",
-    name: l.title, ...(l.brand ? { brand: { "@type": "Brand", name: l.brand } } : {}),
+    name: l.title, sku: l.id, ...(l.brand ? { brand: { "@type": "Brand", name: l.brand } } : {}),
     ...(category ? { category } : {}),
     ...(specRows.length ? { additionalProperty: specRows.map(([k, label]) => ({ "@type": "PropertyValue", name: label, value: String(l.specs[k]) })) } : {}),
     image: l.photo || undefined, description: (l.desc || "").slice(0, 500) || undefined,
-    offers: { "@type": "Offer", price: String(l.ask), priceCurrency: "USD",
+    ...(cond ? { itemCondition: cond } : {}),
+    offers: { "@type": "Offer", price: String(l.ask), priceCurrency: "USD", ...(cond ? { itemCondition: cond } : {}),
       availability: l.status === "active" ? "https://schema.org/InStock" : "https://schema.org/SoldOut", url },
   });
   return `<!DOCTYPE html>
@@ -142,6 +164,7 @@ export function listingPage(l) {
 <meta name="twitter:title" content="${name}" />
 <meta name="twitter:image" content="${img}" />
 <script type="application/ld+json">${jsonld}</script>
+<script type="application/ld+json">${breadcrumb}</script>
 <style>
   :root { --green-950:#0b1a0e; --green-900:#122016; --green-600:#2d5438; --green-700:#22402b;
     --gold-400:#e0b840; --cream:#faf8f3; --gray-500:#7a7a72; --gray-900:#1c1c18; }
@@ -188,10 +211,12 @@ export function listingPage(l) {
 export function buildSitemap(listings) {
   const urls = [
     { loc: `${SITE}/`, cf: "daily", pr: "1.0" },
-    { loc: `${SITE}/bingo.html`, cf: "daily", pr: "0.7" },
     { loc: `${SITE}/privacy.html`, cf: "monthly", pr: "0.3" },
   ];
   for (const f of readdirSync("brand").filter((x) => x.endsWith(".html")).sort()) {
+    // r499: a hub whose canonical points at another hub is a duplicate; leave it out.
+    const canon = (readFileSync(`brand/${f}`, "utf8").match(/<link rel="canonical" href="([^"]+)"/) || [])[1];
+    if (canon && canon !== `${SITE}/brand/${f.replace(/\.html$/, "")}`) continue;
     urls.push({ loc: `${SITE}/brand/${f.replace(/\.html$/, "")}`, cf: "daily", pr: "0.8" });
   }
   for (const f of readdirSync("reads").filter((x) => x.endsWith(".html") && x !== "index.html").sort()) {
