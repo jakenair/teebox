@@ -43,7 +43,18 @@
     ['wedge', 'Wedges'], ['putter', 'Putters'], ['bags', 'Bags'], ['apparel', 'Apparel'],
     ['headcovers', 'Headcovers'], ['shafts-grips', 'Shafts & Grips'], ['accessories', 'Accessories'], ['vintage', 'Vintage'],
   ];
-  const LABEL = Object.fromEntries(TILES);
+  // Link-only categories (2026-12-17, buyer welcome email): not tiles, but
+  // valid in ?view=browse&cat=. Bags & Accessories = the Bags tile plus the
+  // Accessories tile (which leaves headcovers to their own tile).
+  const COMBOS = { 'bags-accessories': ['bags', 'accessories'] };
+  const LABEL = Object.assign(Object.fromEntries(TILES), { 'bags-accessories': 'Bags & Accessories' });
+  // Friendly plural slugs for links (drivers -> driver). The URL is rewritten
+  // to the tile key once open.
+  const CAT_ALIAS = { drivers: 'driver', putters: 'putter', wedges: 'wedge', fairways: 'fairway', hybrids: 'hybrid' };
+  const catKey = (c) => { const k = String(c || '').toLowerCase(); return CAT_ALIAS[k] || k; };
+  // Campaign tags kept on the browse URL, so email / ad clicks stay
+  // attributable while the page rewrites its own params.
+  const KEEP = /^utm_(source|medium|campaign|term|content)$/;
   // Which spec filters make sense per tile (fields from listing-specs.json:
   // dexterity on every club; flex on all but putters; shaftType on iron sets,
   // single irons and shafts only).
@@ -113,6 +124,11 @@
     const kind = remote.items && f.q ? f.kind : null;
     // The server has already matched the search words.
     if (remote.items && f.q) f = Object.assign({}, f, { q: null });
+    if (COMBOS[f.cat] && !f.q) {
+      // Each part's exact rule, then the 'all' list (same filters and sort) narrowed to them.
+      const ids = new Set(COMBOS[f.cat].flatMap((c) => filtered(Object.assign({}, f, { cat: c }))).map((p) => String(p.id)));
+      return filtered(Object.assign({}, f, { cat: 'all' })).filter((p) => ids.has(String(p.id)));
+    }
     let out = window.applyFilters(pool(), f);
     // Headcovers have their own tile, so the Accessories tile leaves them out
     // (whatever the Headcovers tile shows, minus nothing else).
@@ -152,6 +168,7 @@
     if (!$('browseResults').hidden) {
       if (bf.q) { u.set('q', bf.q); if (bf.kind) u.set('type', bf.kind); } else if (bf.cat) u.set('cat', bf.cat);
     }
+    new URLSearchParams(location.search).forEach((v, k) => { if (KEEP.test(k)) u.set(k, v); });
     return location.pathname + '?' + u.toString() + location.hash;
   }
   function syncUrl() {
@@ -577,7 +594,7 @@
 
   // Show what a ?view=browse URL names, without adding history.
   function applyUrl(u) {
-    const cat = u.get('cat'); const q = (u.get('q') || '').trim();
+    const cat = catKey(u.get('cat')); const q = (u.get('q') || '').trim();
     const p = page(); if (!p) return;
     if (!isOpen()) {
       try { window.__closeShopMenu && window.__closeShopMenu(); } catch (_e) {}
