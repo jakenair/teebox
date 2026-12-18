@@ -6789,7 +6789,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r497</span></div>
+        <span class="auth-build" aria-hidden="true">r498</span></div>
     </div>
   </div>
 </div>
@@ -7670,7 +7670,7 @@ window.tbEvent = function (name, surface) {
       </ol>
 
       <h4>What TeeBox is not</h4>
-      <p>TeeBox is a venue, like eBay or Craigslist. We do not own the items, do not authenticate them, and we are not party to the transaction between buyer and seller. Read the <a href="#" data-action="open-terms">Terms of Service</a> for the full picture before you list or purchase.</p>
+      <p>TeeBox is a marketplace that connects buyers and sellers. We do not own the items, do not authenticate them, and we are not party to the transaction between buyer and seller. Read the <a href="#" data-action="open-terms">Terms of Service</a> for the full picture before you list or purchase.</p>
 
       <h4>Get in touch</h4>
       <p>Bug reports, feature requests, partnership inquiries: <a href="mailto:hello@teeboxmarket.com">hello@teeboxmarket.com</a>.</p>
@@ -8515,7 +8515,7 @@ window.tbEvent = function (name, surface) {
           <button class="btn-primary" data-action="open-modal-buy">Shop clubs &amp; gear</button>
           <button class="hero-sell-link" data-action="handle-sell" type="button">Sell your gear &rarr;</button>
         </div>
-        <p class="hero-fee-proof">Keep more of your sale: flat 8.5% fee. eBay takes ~13%.</p>
+        <p class="hero-fee-proof">Keep more of every sale. Just 8.5% when it sells.</p>
       </div>
       <!-- r271 (homepage restructure, bump 2): the hero's right panel is now a
            2x2 quick-action grid — the three things TeeBox does beyond buying,
@@ -8717,8 +8717,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r497"></script>
-      <script async src="/js/feed-rank.js?v=r497"></script>
+      <script async src="/js/feed-rank-config.js?v=r498"></script>
+      <script async src="/js/feed-rank.js?v=r498"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -11119,21 +11119,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r497"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r497"></script>
-<script defer src="/js/checkout-guest.js?v=r497"></script>
-<script defer src="/js/grid-window.js?v=r497"></script>
-<script defer src="/js/search.js?v=r497"></script>
-<script defer src="/js/browse.js?v=r497"></script>
-<script defer src="/js/pull-refresh.js?v=r497"></script>
+<script defer src="/js/ship-info.js?v=r498"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r498"></script>
+<script defer src="/js/checkout-guest.js?v=r498"></script>
+<script defer src="/js/grid-window.js?v=r498"></script>
+<script defer src="/js/search.js?v=r498"></script>
+<script defer src="/js/browse.js?v=r498"></script>
+<script defer src="/js/pull-refresh.js?v=r498"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r497" data-bingo="/js/bingo.js?v=r497" data-s9="/js/sunday-nine.js?v=r497"></script>
-<script defer src="/js/refund-relist.js?v=r497"></script>
-<script defer src="/js/shop-remove.js?v=r497"></script>
-<script type="module" src="/js/app-auth.js?v=r497"></script>
-<script type="module" src="/js/featured-shops.js?v=r497"></script>
+<script defer src="/js/deeplinks.js?v=r498" data-bingo="/js/bingo.js?v=r498" data-s9="/js/sunday-nine.js?v=r498"></script>
+<script defer src="/js/refund-relist.js?v=r498"></script>
+<script defer src="/js/shop-remove.js?v=r498"></script>
+<script type="module" src="/js/app-auth.js?v=r498"></script>
+<script type="module" src="/js/featured-shops.js?v=r498"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
