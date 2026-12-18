@@ -1,25 +1,49 @@
-// r182: static per-listing SEO pages + sitemap regeneration (build:web step).
+// Static per-listing SEO pages + sitemaps (r182; CI pre-render 2026-12-17).
 //
-// GitHub Pages serves the REPO ROOT, so pages are written to /listing/<id>/
-// index.html in the repo (committed like brand/ and reads/). Every ?listing=
-// deep link serves the identical SPA shell — query-param URLs can never be
-// indexed as distinct pages — so each active listing gets a real static URL
-// with unique <title>/meta/OG/Product JSON-LD and a crawlable path from the
-// feed cards' <a href> (see .product-name-link in index.html).
+// Every ?listing= deep link serves the identical SPA shell, which can't be
+// indexed as distinct pages, so each listing gets a real static URL with its
+// own <title>/meta/OG/Product JSON-LD and a crawlable path from the feed
+// cards' <a href>.
 //
-// Also regenerates sitemap.xml: static base + brand/*.html + reads/*.html +
-// generated listing URLs. Reads Firestore via REST using the local gcloud
-// ADC token (build runs on the deploy machine). FAIL-SOFT: any error leaves
-// the existing pages/sitemap untouched so a network blip can't break builds.
+// Runs in the Pages workflow (.github/workflows/pages.yml), AFTER
+// build-public.mjs, writing into the publish folder. Nothing is committed.
 //
-// Staleness is accepted (Jake, 2026-07-30): pages regenerate on each
-// build/push, not on each listing change — infrastructure so listings are
-// born indexable, not a live mirror.
-import { execSync } from "node:child_process";
+//   node scripts/generate-listing-pages.mjs --out public-web   write pages + sitemaps
+//   node scripts/generate-listing-pages.mjs --dry-run          read + check, write nothing
+//
+// Writes <out>/listing/<id>/index.html (active, pending, sold) and
+//   <out>/sitemap.xml           sitemap index
+//   <out>/sitemap-pages.xml     home, brand hubs, Reads
+//   <out>/sitemap-listings.xml  active listings only, <lastmod> from updatedAt
+//
+// Credentials: GOOGLE_ACCESS_TOKEN (CI: short-lived token for the read-only
+// seo-pages-reader account, via keyless Workload Identity Federation), else
+// the local `gcloud auth print-access-token`. Firestore reads only; no Auth.
+//
+// QA filter (no Firebase Auth access, Jake 2026-12-17): listing flags + QA id
+// prefixes (functions/lib/testAccounts.js), users.isTestAccount, and the QA
+// seller uids in the QA_SELLER_UIDS secret (comma-separated).
+//
+// FAIL CLOSED (exit 1, nothing written, so Pages keeps the last good site):
+// a read fails, QA_SELLER_UIDS is missing, zero active listings, fewer than
+// half of the live site's last listing count, or the live count can't be read.
+//
+// PUBLIC LOGS (the repo is public): print counts and pass/fail only. Never
+// print listing or user data, tokens, uids, or raw responses.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
 const SITE = "https://teeboxmarket.com";
+const DOCS = "https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents";
+export const PAGE_SIZE = 300;
+export const MIN_RATIO = 0.5;          // fewer than half of the last live count: don't publish
+export const SOLD_NOINDEX_DAYS = 30;   // sold pages: noindex 30 days after updatedAt
+const MAX_PAGES = 400;                 // 120,000 docs: a runaway-loop guard, not a business limit
+
+/** An error whose message is safe to print in public logs (no data). */
+export class FailClosed extends Error {}
 const esc = (s) => String(s == null ? "" : s)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -34,17 +58,71 @@ export const LISTINGS_QUERY = {
     // active-only below.
     where: { fieldFilter: { field: { fieldPath: "status" }, op: "IN", value: { arrayValue: { values: [
       { stringValue: "active" }, { stringValue: "pending" }, { stringValue: "sold" } ] } } } },
-    limit: 500,
+    // 2026-12-17: no 500 cap. Paged by document name (300 a page, startAt after the last).
+    orderBy: [{ field: { fieldPath: "__name__" }, direction: "ASCENDING" }],
+    limit: PAGE_SIZE,
   },
 };
 
-function fetchActiveListings() {
-  const token = execSync("gcloud auth print-access-token", { encoding: "utf8" }).trim();
-  const body = JSON.stringify(LISTINGS_QUERY);
-  const out = execSync(
-    `curl -s -X POST "https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents:runQuery" -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '${body.replace(/'/g, "'\\''")}'`,
-    { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  return parseRows(JSON.parse(out));
+// users.isTestAccount == true (ids only).
+export const QA_USERS_QUERY = {
+  structuredQuery: {
+    from: [{ collectionId: "users" }],
+    select: { fields: [{ fieldPath: "__name__" }] },
+    where: { fieldFilter: { field: { fieldPath: "isTestAccount" }, op: "EQUAL", value: { booleanValue: true } } },
+    orderBy: [{ field: { fieldPath: "__name__" }, direction: "ASCENDING" }],
+    limit: PAGE_SIZE,
+  },
+};
+
+/** The query for the page after `lastName` (a full document name). Pure. */
+export function pageQuery(base, lastName) {
+  const q = structuredClone(base);
+  if (lastName) q.structuredQuery.startAt = { values: [{ referenceValue: lastName }], before: false };
+  return q;
+}
+
+function accessToken() {
+  if (process.env.GOOGLE_ACCESS_TOKEN) return process.env.GOOGLE_ACCESS_TOKEN;
+  try {
+    return execFileSync("gcloud", ["auth", "print-access-token"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    throw new FailClosed("no credentials (GOOGLE_ACCESS_TOKEN unset and gcloud has no token)");
+  }
+}
+
+/**
+ * Every document a query matches, page by page. `post` is injectable for
+ * tests. Throws FailClosed on any HTTP or shape error, with only the status.
+ */
+export async function runPaged(base, { post, label }) {
+  const docs = [];
+  let last = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    let rows;
+    try {
+      rows = await post(pageQuery(base, last));
+    } catch (e) {
+      throw e instanceof FailClosed ? e : new FailClosed(`${label} read failed`);
+    }
+    if (!Array.isArray(rows)) throw new FailClosed(`${label} read returned an unexpected shape`);
+    const got = rows.filter((r) => r && r.document);
+    docs.push(...got);
+    if (got.length < base.structuredQuery.limit) return docs;
+    last = got[got.length - 1].document.name;
+  }
+  throw new FailClosed(`${label} read did not finish within ${MAX_PAGES} pages`);
+}
+
+function firestorePost(token) {
+  return async (body) => {
+    const r = await fetch(`${DOCS}:runQuery`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new FailClosed(`Firestore read failed (HTTP ${r.status})`);
+    return r.json();
+  };
 }
 
 // Firestore REST runQuery rows -> plain listing objects. Pure (exported for
@@ -66,6 +144,7 @@ export function parseRows(rows) {
       condition: v("condition") || "",
       status: v("status") || "active",
       hiddenReason: v("hiddenReason") || "",
+      updatedAt: (f.updatedAt || {}).timestampValue || null,
       desc: v("desc") || "",
       photo: photos.length ? photos[0].stringValue : null,
       // 2026-12-05 perf: photo 1's resized webp copies (w400/w800/w1200), when
@@ -110,7 +189,14 @@ export const conditionSchema = (c) => CONDITION_SCHEMA[String(c || "").trim().to
 export const brandSlug = (b) => String(b || "").toLowerCase().replace(/&/g, " ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const hubExists = (slug) => !!slug && existsSync(`brand/${slug}.html`);
 
-export function listingPage(l) {
+/** Sold 30+ days ago (by updatedAt; a sold listing with no date counts as old). Pure. */
+export function soldNoindex(l, now = Date.now()) {
+  if (l.status !== "sold") return false;
+  const t = Date.parse(l.updatedAt || "");
+  return !Number.isFinite(t) || now - t >= SOLD_NOINDEX_DAYS * 86400e3;
+}
+
+export function listingPage(l, now = Date.now()) {
   const category = CATEGORY_TEXT[l.cat] || "";
   const specRows = SPEC_TEXT.filter(([k]) => l.specs && l.specs[k]).slice(0, 10);
   const name = esc(l.title);
@@ -151,7 +237,7 @@ export function listingPage(l) {
 <title>${name}${brand ? ` — ${brand}` : ""} | TeeBox Market</title>
 <meta name="description" content="${desc}" />
 <link rel="canonical" href="${url}" />
-<meta name="theme-color" content="#0b1a0e" />
+${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta name="theme-color" content="#0b1a0e" />
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <meta name="apple-itunes-app" content="app-id=6763954448, app-argument=${SITE}/?listing=${l.id}" />
 <meta property="og:type" content="product" />
@@ -197,7 +283,7 @@ export function listingPage(l) {
   ${l.photo ? `<img class="photo" src="${heroSrc}" alt="${name}" width="600" height="600" fetchpriority="high" />` : ""}
   ${brand ? `<div class="brand">${brand}</div>` : ""}
   <h1>${name}</h1>
-  <div class="price">$${Number(l.ask).toLocaleString()}${l.status !== "active" ? `<span class="cond">Sold</span>` : l.condition ? `<span class="cond">${esc(l.condition)}</span>` : ""}</div>
+  <div class="price">$${Number(l.ask).toLocaleString()}${l.status === "pending" ? `<span class="cond">Pending</span>` : l.status !== "active" ? `<span class="cond">Sold</span>` : l.condition ? `<span class="cond">${esc(l.condition)}</span>` : ""}</div>
   ${specRows.length ? `<dl class="specs">${specRows.map(([k, label]) => `<dt>${esc(label)}</dt><dd>${esc(String(l.specs[k]).slice(0, 120))}</dd>`).join("")}</dl>` : ""}
   ${l.desc ? `<p class="desc">${esc(l.desc.slice(0, 600))}</p>` : ""}
   <a class="cta" href="/?listing=${l.id}">${l.status === "active" ? "View &amp; buy on TeeBox" : "See similar on TeeBox"} &rarr;</a>
@@ -208,7 +294,13 @@ export function listingPage(l) {
 `;
 }
 
-export function buildSitemap(listings) {
+const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const urlset = (urls) => `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+  urls.map((u) => `  <url>\n    <loc>${xmlEsc(u.loc)}</loc>\n${u.lastmod ? `    <lastmod>${u.lastmod}</lastmod>\n` : ""}    <changefreq>${u.cf}</changefreq>\n    <priority>${u.pr}</priority>\n  </url>`).join("\n") +
+  `\n</urlset>\n`;
+
+/** Home, privacy, brand hubs (self-canonical only), Reads. Reads brand/ and reads/ from the cwd (repo root). */
+export function buildPagesSitemap() {
   const urls = [
     { loc: `${SITE}/`, cf: "daily", pr: "1.0" },
     { loc: `${SITE}/privacy.html`, cf: "monthly", pr: "0.3" },
@@ -223,27 +315,58 @@ export function buildSitemap(listings) {
     urls.push({ loc: `${SITE}/reads/${f}`, cf: "weekly", pr: "0.7" });
   }
   urls.push({ loc: `${SITE}/reads/`, cf: "weekly", pr: "0.6" });
-  for (const l of listings) {
-    if (l.status && l.status !== "active") continue; // sold/pending pages exist but are not sitemap-worthy
-    urls.push({ loc: `${SITE}/listing/${l.id}/`, cf: "daily", pr: "0.9" });
-  }
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-    urls.map((u) => `  <url>\n    <loc>${u.loc}</loc>\n    <changefreq>${u.cf}</changefreq>\n    <priority>${u.pr}</priority>\n  </url>`).join("\n") +
-    `\n</urlset>\n`;
+  return urlset(urls);
 }
 
-// 2026-11-16: QA listings never get a public page or sitemap URL. Uses the
-// shared functions/lib/testAccounts.js (flagged users + QA Auth emails + QA
-// ids). If test accounts can't be loaded, generation is skipped (fail-soft,
-// existing pages untouched) rather than risk publishing a QA listing.
-async function loadTestFilter() {
-  const { createRequire } = await import("node:module");
-  const req = createRequire(new URL("../functions/package.json", import.meta.url));
-  const admin = req("firebase-admin");
-  if (!admin.apps.length) admin.initializeApp({ projectId: "teebox-market", credential: admin.credential.applicationDefault() });
-  const ta = req("./lib/testAccounts.js");
-  const uids = await ta.loadTestUids({ db: admin.firestore(), auth: admin.auth() });
-  return (l) => ta.isTestListingDoc(l, l.id) || (l.sellerId && uids.has(l.sellerId));
+/** Active listings only (pending/sold pages exist but aren't sitemap-worthy). Pure. */
+export function buildSitemap(listings) {
+  return urlset((listings || []).filter((l) => (l.status || "active") === "active").map((l) => ({
+    loc: `${SITE}/listing/${l.id}/`, cf: "daily", pr: "0.9",
+    ...(Number.isFinite(Date.parse(l.updatedAt || "")) ? { lastmod: new Date(l.updatedAt).toISOString() } : {}),
+  })));
+}
+
+export function buildSitemapIndex(now = Date.now()) {
+  const lm = new Date(now).toISOString();
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    ["sitemap-pages.xml", "sitemap-listings.xml"].map((f) => `  <sitemap>\n    <loc>${SITE}/${f}</loc>\n    <lastmod>${lm}</lastmod>\n  </sitemap>`).join("\n") +
+    `\n</sitemapindex>\n`;
+}
+
+/** Listing URLs in a sitemap (urlset or the old single sitemap.xml). Pure. */
+export const countListingUrls = (xml) => [...String(xml).matchAll(/<loc>[^<]*\/listing\/[^<]+<\/loc>/g)].length;
+
+/**
+ * The live site's last published listing count: sitemap-listings.xml once the
+ * CI build has published, else the listing URLs in today's single sitemap.xml.
+ * Any other outcome is FailClosed. `get` is injectable for tests.
+ */
+export async function liveBaseline(get) {
+  const a = await get(`${SITE}/sitemap-listings.xml`);
+  if (a.status === 200 && /<urlset/.test(a.text)) return { count: countListingUrls(a.text), from: "sitemap-listings.xml" };
+  if (a.status !== 404) throw new FailClosed(`live sitemap-listings.xml: HTTP ${a.status}`);
+  const b = await get(`${SITE}/sitemap.xml`);
+  if (b.status === 200 && /<urlset/.test(b.text)) return { count: countListingUrls(b.text), from: "sitemap.xml" };
+  throw new FailClosed(`live sitemap.xml: HTTP ${b.status}${b.status === 200 ? " (not a urlset)" : ""}`);
+}
+
+/** Pure: the publish/no-publish decision. Returns null when OK, else the reason. */
+export function thresholdProblem(activeCount, baseline) {
+  if (!activeCount) return "zero active listings";
+  if (baseline > 0 && activeCount < baseline * MIN_RATIO) return `active listings ${activeCount} < ${MIN_RATIO * 100}% of the last live count ${baseline}`;
+  return null;
+}
+
+/** QA_SELLER_UIDS (comma-separated). Missing or empty is FailClosed. Pure. */
+export function parseQaUids(raw) {
+  const ids = String(raw || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!ids.length) throw new FailClosed("QA_SELLER_UIDS is missing or empty");
+  return new Set(ids);
+}
+
+/** The QA predicate: listing flags + QA id prefixes + flagged users + the secret's uids. */
+export function testFilter(ta, qaUids) {
+  return (l) => ta.isTestListingDoc(l, l.id) || (!!l.sellerId && qaUids.has(l.sellerId));
 }
 
 // The listings that get a public page. The query already asks for
@@ -255,26 +378,64 @@ export function publicListings(all, isTest) {
   return (all || []).filter((l) => PAGE_STATUSES.has(l.status || "active") && !isTest(l));
 }
 
-async function main() {
-  const isTest = await loadTestFilter();
-  const all = fetchActiveListings();
-  const listings = publicListings(all, isTest);
-  if (all.length !== listings.length) console.log(`  (skipped ${all.length - listings.length} QA or hidden listing(s))`);
-  if (!listings.length) throw new Error("zero active listings returned — refusing to wipe pages");
-  if (existsSync("listing")) rmSync("listing", { recursive: true });
-  for (const l of listings) {
-    mkdirSync(`listing/${l.id}`, { recursive: true });
-    writeFileSync(`listing/${l.id}/index.html`, listingPage(l));
+async function main(argv) {
+  const dry = argv.includes("--dry-run");
+  const oi = argv.indexOf("--out");
+  const out = oi >= 0 ? argv[oi + 1] : null;
+  if (!dry && !out) throw new FailClosed("give --out <publish folder> or --dry-run (pages are no longer written into the repo)");
+  if (out && !existsSync(`${out}/index.html`)) throw new FailClosed(`--out ${out} has no index.html; run build-public.mjs first`);
+
+  const ta = createRequire(new URL("../functions/package.json", import.meta.url))("./lib/testAccounts.js");
+  const secretUids = parseQaUids(process.env.QA_SELLER_UIDS);
+  const post = firestorePost(accessToken());
+
+  const flagged = (await runPaged(QA_USERS_QUERY, { post, label: "QA users" })).map((r) => r.document.name.split("/").pop());
+  const qaUids = new Set([...secretUids, ...flagged]);
+  const all = parseRows(await runPaged(LISTINGS_QUERY, { post, label: "listings" }));
+  const listings = publicListings(all, testFilter(ta, qaUids));
+  const active = listings.filter((l) => l.status === "active").length;
+  const now = Date.now();
+  const noindex = listings.filter((l) => soldNoindex(l, now)).length;
+
+  const base = await liveBaseline(async (u) => {
+    try {
+      const r = await fetch(u, { redirect: "follow", cache: "no-store" });
+      return { status: r.status, text: r.status === 200 ? await r.text() : "" };
+    } catch { throw new FailClosed(`could not fetch the live ${u.split("/").pop()}`); }
+  });
+
+  console.log(`listings read: ${all.length} | QA filtered out: ${all.length - listings.length} | QA uids: ${qaUids.size} (${flagged.length} flagged in Firestore)`);
+  console.log(`pages: ${listings.length} (active ${active}, pending ${listings.filter((l) => l.status === "pending").length}, sold ${listings.filter((l) => l.status === "sold").length}, sold+noindex ${noindex})`);
+  console.log(`last live count: ${base.count} (from ${base.from}) | threshold: ${Math.ceil(base.count * MIN_RATIO)}`);
+  const problem = thresholdProblem(active, base.count);
+  if (problem) throw new FailClosed(problem);
+
+  const pagesXml = buildPagesSitemap();
+  const listingsXml = buildSitemap(listings);
+  const pageUrls = [...pagesXml.matchAll(/<loc>/g)].length;
+  if (dry) {
+    for (const l of listings) listingPage(l, now); // render everything once, so a template error fails the dry run too
+    console.log(`DRY RUN ok: would write ${listings.length} pages, sitemap-pages.xml ${pageUrls} URLs, sitemap-listings.xml ${countListingUrls(listingsXml)} URLs`);
+    return;
   }
-  writeFileSync("sitemap.xml", buildSitemap(listings));
-  console.log(`✓ ${listings.length} listing pages + sitemap.xml (${listings.length} listing URLs + brand + reads)`);
+  rmSync(`${out}/listing`, { recursive: true, force: true }); // committed pages copied by build-public are replaced, so removed listings drop out
+  for (const l of listings) {
+    mkdirSync(`${out}/listing/${l.id}`, { recursive: true });
+    writeFileSync(`${out}/listing/${l.id}/index.html`, listingPage(l, now));
+  }
+  writeFileSync(`${out}/sitemap-pages.xml`, pagesXml);
+  writeFileSync(`${out}/sitemap-listings.xml`, listingsXml);
+  writeFileSync(`${out}/sitemap.xml`, buildSitemapIndex(now));
+  console.log(`PASS: wrote ${listings.length} pages, sitemap-pages.xml ${pageUrls} URLs, sitemap-listings.xml ${countListingUrls(listingsXml)} URLs`);
 }
 
-// Runs only as a script (build:web), not when a test imports the helpers.
+// Runs only as a script, not when a test imports the helpers.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await main();
+    await main(process.argv.slice(2));
   } catch (e) {
-    console.warn(`⚠ listing-page generation skipped (${e.message}) — existing pages/sitemap left untouched`);
+    // Public log: only our own data-free messages; anything else is named, not dumped.
+    console.error(`FAIL (nothing published): ${e instanceof FailClosed ? e.message : `unexpected ${e && e.name ? e.name : "error"}`}`);
+    process.exit(1);
   }
 }
