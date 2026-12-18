@@ -372,7 +372,8 @@ window.tbEvent = function (name, surface) {
 };
 </script>
 
-<!-- Organization + FAQPage JSON-LD for Google Knowledge Graph + rich results.
+<!-- Organization + WebSite JSON-LD for Google Knowledge Graph. (r499: the FAQPage
+     block was removed — its questions weren't visible on this page.)
      Listing-level Product/Offer/BreadcrumbList JSON-LD is injected at runtime
      when the listing detail modal opens (see injectListingJsonLd). -->
 <script type="application/ld+json">
@@ -387,7 +388,8 @@ window.tbEvent = function (name, surface) {
   "description": "The peer-to-peer marketplace for golfers. Buy and sell drivers, irons, putters, apparel, and accessories directly between members.",
   "sameAs": [
     "https://instagram.com/teeboxmarket",
-    "https://apps.apple.com/us/app/teebox-market/id6763954448"
+    "https://apps.apple.com/us/app/teebox-market/id6763954448",
+    "https://www.tiktok.com/@teeboxmarketplace"
   ],
   "contactPoint": {
     "@type": "ContactPoint",
@@ -421,46 +423,6 @@ window.tbEvent = function (name, surface) {
     },
     "query-input": "required name=search_term_string"
   }
-}
-</script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "mainEntity": [
-    {
-      "@type": "Question",
-      "name": "How do I buy golf clubs on TeeBox?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Browse the marketplace by brand or category and buy listings directly from members. On the website you can check out as a guest; in the iPhone app you sign in with a free account. All payments are secured with Stripe."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "What fee does TeeBox charge sellers?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "TeeBox charges a flat 8.5% seller fee on completed sales. There are no listing fees or monthly charges."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I know a seller is trustworthy?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Every seller has a public profile showing their review rating, completed sales count, and buyer feedback. Stripe verifies each seller's identity and payout details before they can be paid."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Can I sell my used golf clubs on TeeBox?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. List your clubs in seconds. Agree to the seller terms, post photos with a price. TeeBox takes 8.5% only when your item sells."
-      }
-    }
-  ]
 }
 </script>
 
@@ -8585,7 +8547,6 @@ window.tbEvent = function (name, surface) {
     <a href="/brand/mizuno-wedges">Mizuno Wedges</a>
     <a href="/brand/nike-shoes">Nike Golf Shoes</a>
     <a href="/brand/odyssey">Odyssey</a>
-    <a href="/brand/odyssey-putters">Odyssey Putters</a>
     <a href="/brand/peter-millar">Peter Millar</a>
     <a href="/brand/peter-millar-polos">Peter Millar Polos</a>
     <a href="/brand/peter-millar-quarter-zips">Peter Millar Quarter Zips</a>
@@ -8594,7 +8555,6 @@ window.tbEvent = function (name, surface) {
     <a href="/brand/ping-irons">Ping Irons</a>
     <a href="/brand/ping-putters">Ping Putters</a>
     <a href="/brand/scotty-cameron">Scotty Cameron</a>
-    <a href="/brand/scotty-cameron-putters">Scotty Cameron Putters</a>
     <a href="/brand/smathers-branson">Smathers &amp; Branson</a>
     <a href="/brand/srixon">Srixon</a>
     <a href="/brand/srixon-balls">Srixon Golf Balls</a>
