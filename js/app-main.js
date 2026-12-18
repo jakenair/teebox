@@ -5613,7 +5613,7 @@ async function renderProTierBanner() {
   if (tier === 'pro') {
     const cancelNote = cancelAtPeriodEnd
       ? '<span>Your subscription will end at the next billing cycle. Reactivate any time.</span>'
-      : '<span>3% transaction fee, keeping more of every sale.</span>';
+      : '<span>Flat 8.5% fee, only when it sells.</span>';
     // On iOS we still show the Pro status banner (it's just an info
     // badge — no IAP issue), but we replace the "Manage subscription"
     // button (which would deep-link to Stripe's portal) with a plain
@@ -6449,12 +6449,8 @@ function openSellModal() {
           // modal-open for the future perks re-launch).
           const feePct = 8.5;
           const net = v * (1 - feePct / 100);
-          // Fee-only on the eBay line too — apples to apples (buyers
-          // commonly fund shipping on both platforms now).
-          const ebayNet = v * (1 - 13 / 100);
           th.innerHTML =
-            `You&rsquo;ll receive <strong>$${net.toFixed(2)}</strong>: ${feePct}% fee, and your buyer pays for shipping.` +
-            `<span style="display:block;font-weight:500;color:var(--gray-500);margin-top:2px;">On eBay (~13%): &asymp;$${ebayNet.toFixed(2)}.</span>`;
+            `You&rsquo;ll receive <strong>$${net.toFixed(2)}</strong>: ${feePct}% fee, and your buyer pays for shipping.`;
           th.style.display = '';
         } else {
           th.style.display = 'none';
@@ -10192,7 +10188,7 @@ const __sellerPath = (location.pathname.match(/^\/seller\/([A-Za-z0-9_\-]+)\/?$/
 if (__checkoutQ === 'pro_success') {
   setTimeout(async () => {
     if (typeof showToast === 'function') {
-      showToast("You're on Pro Seller. Fees are now 3%. Welcome aboard.", 'success');
+      showToast("You're on Pro Seller. Your fee is a flat 8.5%. Welcome aboard.", 'success');
     }
     // L2: force a token refresh + banner re-render so the user immediately
     // sees their new Pro status. Without this, the banner still reads the
