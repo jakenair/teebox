@@ -587,7 +587,41 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   await W.page.fill("#stubEmail", "desk@example.test");
   await shot(W.page, "F-guest-sheet-1280");
 
-  const allErr = [Z, Zt, A, B, C, D, E, F, I, IG, W].flatMap((x) => x.errors).filter((m) => !/ResizeObserver|Failed to fetch|NetworkError|net::/.test(m));
+  // 8. Offer email link → checkout on Android Facebook (2026-12-19). The Chrome
+  // handoff is guest-only: an offer checkout must stay put (the offer needs the
+  // signed-in session, which Chrome doesn't have) and charge the offer price.
+  await mkListing("gOffer", {sellerId: seller.uid, title: "QA Alignment Sticks", brand: "Titleist", cat: "accessories", ask: 60});
+  const offerBuyer = await mkUser("offer.buyer@example.test", {}, {displayName: "Offer Buyer"});
+  await db.doc("offers/offE2E").set({buyerId: offerBuyer.uid, sellerId: seller.uid, listingId: "gOffer", amount: 51, status: "accepted",
+    createdAt: admin.firestore.Timestamp.now(), expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() - 3600e3), respondedAt: admin.firestore.Timestamp.now()});
+  const O = await newCtx({...M, userAgent: UAS.FacebookAndroid});
+  await boot(O.page, "?offer=offE2E");
+  await O.page.waitForFunction(() => { const t = document.getElementById("authSheetTitle"); return t && /pay your accepted offer/.test(t.textContent); }, null, {timeout: 15000}).catch(() => {});
+  check("offer link, signed out (Android Facebook): asks to log in to pay the offer", await O.page.evaluate(() =>
+    document.getElementById("authSheetBackdrop").classList.contains("open") && /Log in to pay your accepted offer/.test(document.getElementById("authSheetTitle").textContent)));
+  check("offer link: this browser is handoff-eligible (so staying put is a real decision)", await O.page.evaluate(() => window.tbHandoffEligible && window.tbHandoffEligible()));
+  const piO = S.calls.filter((c) => c.op === "pi.create").length;
+  await O.page.evaluate(async () => { for (let i = 0; i < 50 && !window.__emuSignIn; i++) await new Promise((r) => setTimeout(r, 100)); });
+  const tokO = await admin.auth().createCustomToken(offerBuyer.uid);
+  await O.page.evaluate(async (t) => { await window.signInWithCustomToken(window.__tbAuthForTest || (await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js")).getAuth(), t); }, tokO);
+  await O.page.waitForFunction(() => { const b = document.getElementById("payBtn"); return b && /^Pay \$/.test(b.textContent) && !b.disabled; }, null, {timeout: 20000}).catch(() => {});
+  const po = S.calls.filter((c) => c.op === "pi.create").slice(piO).slice(-1)[0];
+  const oview = await O.page.evaluate(() => ({item: (document.getElementById("checkoutItemPrice") || {}).textContent, pay: (document.getElementById("payBtn") || {}).textContent,
+    handoff: window.__tbLastHandoff || null, open: document.getElementById("checkoutBackdrop").classList.contains("open")}));
+  check("after sign-in: checkout opens by itself at the offer price ($51), not the $60 ask", oview.open && /\$51\.00/.test(oview.item || ""), oview);
+  check("offer checkout on Android Facebook: no Chrome handoff, no intent:// navigation", !oview.handoff && !O.nav.some((u) => /^intent:/.test(u)), {h: oview.handoff, nav: O.nav.filter((u) => /intent/.test(u))});
+  check("server: one PI for the offer, $51 + $12 flat shipping, offerId on it, signed-in buyer", po && po.p.amount === 6300 && po.p.metadata.offerId === "offE2E" &&
+    po.p.metadata.buyerId === offerBuyer.uid && !po.p.metadata.guest, po && {a: po.p.amount, m: po.p.metadata.offerId});
+  const cO = await O.page.evaluate(() => window.__stripeStub.confirms.length);
+  await O.page.click("#payBtn");
+  await O.page.waitForFunction((n) => window.__stripeStub.confirms.length > n, cO, {timeout: 15000}).catch(() => {});
+  await O.page.waitForTimeout(1500);
+  const offAfter = (await db.doc("offers/offE2E").get()).data();
+  const oo = po ? (await db.doc("orders/" + po.id).get()).data() : null;
+  check("paid: order at the offer price and the offer marked used", oo && oo.buyerId === offerBuyer.uid && offAfter.fulfilledOrderId === po.id, {order: !!oo, f: offAfter.fulfilledOrderId});
+  await shot(O.page, "O-offer-android-fb-390");
+
+  const allErr = [Z, Zt, A, B, C, D, E, F, I, IG, W, O].flatMap((x) => x.errors).filter((m) => !/ResizeObserver|Failed to fetch|NetworkError|net::/.test(m));
   check("no page errors", allErr.length === 0, allErr.slice(0, 5));
   await browser.close();
   const failed = results.filter((r) => !r.ok);
