@@ -17,6 +17,7 @@ const FILES = [
   'CNAME', '.nojekyll', '404.html', 'index.html', 'about.html', 'acceptable-use.html', 'bingo.html',
   'bulk-upload.html', 'dmca.html', 'evans-scholars.html', 'offline.html', 'privacy.html', 'refunds.html',
   'round.html', 'support.html', 'terms.html', 'unsubscribe.html', 'robots.txt', 'sitemap.xml',
+  'faq.html', 'help.html', 'returns.html', 'contact.html', // redirect stubs (2026-12-18)
   'manifest.webmanifest', 'sw.js', 'firebase-messaging-sw.js', 'bingo-courses.js', 'bingo-select.mjs',
   'fb-pixel.js', 'tt-pixel.js', 'apple-app-site-association', 'apple-touch-icon.png', 'email-logo.png',
   'favicon.svg', 'icon.svg', 'icon-maskable.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',

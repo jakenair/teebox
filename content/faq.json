@@ -1,0 +1,164 @@
+{
+  "_readme": "THE source of truth for the Support / FAQ page (support.html). Edit here, then run: node scripts/sync-faq.mjs. CI fails the publish if support.html is out of date (node scripts/sync-faq.mjs --check). Answers are HTML. Rules: describe only what the code actually does; link to Terms / Refunds / Shipping / Acceptable Use instead of restating them. Last verified against the code: 2026-12-18.",
+  "contact": {
+    "title": "Contact us",
+    "html": "<p>Email <a href=\"mailto:support@teeboxmarket.com\">support@teeboxmarket.com</a></p><p style=\"margin-top: 6px;\">We respond within 24 hours, Monday–Friday. We don't offer phone support.</p>"
+  },
+  "sections": [
+    {
+      "id": "delete-account",
+      "title": "How do I delete my account?",
+      "html": "<div class=\"delete-callout\"><strong>Quick path inside the app:</strong><ol style=\"margin-top: 8px;\"><li>Sign in to TeeBox.</li><li>Tap <strong>Account</strong> in the top nav (iPad/desktop) or the bottom nav (mobile).</li><li>Tap the red <strong>Delete Account</strong> button. It appears at the top of your profile, directly below your name.</li><li>Confirm in the dialog. Your account, listings, messages, and reviews are permanently removed.</li></ol></div><p>If you'd rather request deletion by email, send a note from the address tied to your account to <a href=\"mailto:support@teeboxmarket.com\">support@teeboxmarket.com</a> with the subject <em>\"Delete my account\"</em>. We'll process it within 48 hours.</p><p style=\"margin-top: 8px; color: var(--gray-500); font-size: 13px;\">Account deletion is permanent and cannot be undone. Active listings are removed immediately. Past order records are retained only as required for tax/regulatory compliance, with no personal identifiers.</p>"
+    },
+    {
+      "id": "buying",
+      "title": "Buying",
+      "items": [
+        {
+          "id": "how-to-buy",
+          "q": "How do I buy something?",
+          "a": "<ol><li>Browse the marketplace or search for what you want.</li><li>Tap a listing to see details, photos, and the seller's profile.</li><li>Tap <strong>Buy Now</strong> at the listed price, or <strong>Make Offer</strong> to negotiate (offers need a TeeBox account).</li><li>Pay securely through Stripe: Apple Pay, Google Pay, or any major card.</li></ol><p>Shipping is shown before you pay: a flat rate for most categories, and the carrier's rate to your address for clubs and bags. See <a href=\"/shipping/\">How shipping works</a>.</p>"
+        },
+        {
+          "id": "guest-checkout",
+          "q": "Can I buy without an account?",
+          "a": "<p>Yes. Guest checkout asks for your email, your shipping address and your payment, and for you to confirm you're 18 or older. Every order email (confirmation, shipped with tracking, delivered) goes to the email you entered.</p><p>Your confirmation email has a link that saves the order to a free TeeBox account, no password needed. The link works for 30 days. You need the order on an account to follow it on the order page, message the seller, or report a problem, so use that link if anything goes wrong. Paying an accepted offer also needs an account.</p>"
+        },
+        {
+          "id": "offers",
+          "q": "How does Make Offer work?",
+          "a": "<ul><li>Sign in, open a listing and tap <strong>Make Offer</strong>. The seller is notified.</li><li>The seller can <strong>accept</strong>, <strong>decline</strong>, or <strong>counter</strong> with a different price.</li><li>An offer the seller hasn't answered expires after 48 hours.</li><li>If the seller accepts, you can check out at your offer price. If the seller counters, you can check out at the counter price.</li><li>An accepted offer does <strong>not</strong> hold the item. Until you pay, someone else can still buy it at the listed price, so check out soon.</li><li>Offers are for one item, and they're paid through the normal TeeBox checkout.</li></ul>"
+        },
+        {
+          "id": "payment-safe",
+          "q": "Is my payment safe?",
+          "a": "<p>All payments run through <a href=\"https://stripe.com\" target=\"_blank\" rel=\"noopener\">Stripe</a>. Your card details never touch our servers. If something goes wrong with an order, see <a href=\"#problems\">Problems with an order</a> below.</p>"
+        },
+        {
+          "id": "sold-elsewhere",
+          "q": "Some sellers also sell on eBay. What if the item sells there first?",
+          "a": "<p>A few partner shops list the same items on TeeBox and on eBay. We check those items against eBay on a schedule: every 3 hours for items priced $75 or more, items someone is watching, and items in someone's checkout, and every 12 hours for everything else. When eBay shows an item as sold or ended, we take it off TeeBox. Removal isn't instant, so a sold item can stay visible on TeeBox for a few hours, up to about 12.</p><p>We also check eBay again live when you check out. If the item has already sold there, checkout stops before you pay and tells you it just sold.</p>"
+        }
+      ]
+    },
+    {
+      "id": "problems",
+      "title": "Problems with an order",
+      "items": [
+        {
+          "id": "not-as-described",
+          "q": "My item never arrived or isn't as described. What do I do?",
+          "a": "<p>Open the order and tap <strong>Report a problem</strong> within 7 days of delivery. The seller and TeeBox are notified by email right away, and we work it out with you and the seller. Depending on the facts, the outcome is a full or partial refund, a return followed by a refund, or no refund where the item matches the listing. Change-of-mind returns aren't covered. Refunds go back to your original payment method.</p><p>The <a href=\"/refunds\">Refund and Returns Policy</a> has the full rules: what a dispute covers, how to open one, and refund timing.</p>"
+        },
+        {
+          "id": "authenticity",
+          "q": "What if I think an item is counterfeit?",
+          "a": "<p>TeeBox is a marketplace, not the seller. We don't inspect or authenticate items, and we don't guarantee authenticity (see <a href=\"/terms#disclaimers\">Terms of Service, section 10</a>). Selling counterfeits is banned under our <a href=\"/acceptable-use\">Acceptable Use Policy</a>, and a seller caught doing it is removed permanently.</p><p>If you think what you received is fake:</p><ol><li>Open the order within 7 days of delivery, tap <strong>Report a problem</strong>, and pick <strong>Counterfeit / fake item</strong>.</li><li>Describe what's wrong and include photos (serial numbers, stampings, logos, anything that doesn't match).</li><li>The seller and TeeBox are notified by email right away. We review the case with you and the seller, and may ask either of you for more photos or proof.</li><li>If it's decided in your favor, the refund goes back to your original payment method. If the item has to be returned first, we confirm the return address with you before you ship it.</li></ol><p>Your rights with your card issuer aren't affected by any of this.</p>"
+        },
+        {
+          "id": "lost-damaged",
+          "q": "My package was lost or damaged in shipping.",
+          "a": "<p>Items over $100 sent on the TeeBox prepaid label are insured at the item price. The buyer pays for that protection at checkout (1.25% of the item price). Open the order and tap <strong>Report a problem</strong> so we can look into a claim with the insurer. Packages the seller shipped on their own label aren't covered by TeeBox protection. See <a href=\"/shipping/#protection\">Shipping protection</a>.</p>"
+        },
+        {
+          "id": "not-shipped",
+          "q": "The seller hasn't shipped my order.",
+          "a": "<p>Sellers have 3 business days to ship, and we remind them on days 2 and 3. If your order still hasn't shipped after that, email <a href=\"mailto:support@teeboxmarket.com\">support@teeboxmarket.com</a> with your order and we'll follow up with the seller. A seller who never ships is covered by the <a href=\"/refunds\">Refund and Returns Policy</a>.</p>"
+        }
+      ]
+    },
+    {
+      "id": "selling",
+      "title": "Selling",
+      "items": [
+        {
+          "id": "who-can-sell",
+          "q": "Who can sell?",
+          "a": "<p>Sellers must be 18 or older. Under 18? Ask a parent to list it on their account. You can still play Logo Bingo and browse at 13 and up.</p>"
+        },
+        {
+          "id": "how-to-sell",
+          "q": "How do I sell on TeeBox?",
+          "a": "<ol><li>Sign in and tap the gold <strong>+ Sell</strong> button.</li><li>Add a photo. Tap <strong>Caddie</strong> to draft the title and description and suggest a price, or type your own.</li><li>Set your price and condition (see the <a href=\"#condition\">condition guide</a>), confirm you're 18 or older, and agree to the Seller Terms (one-time).</li><li>Set up payouts with Stripe, about 3 minutes. Your listing can show before that, but buyers can't purchase it until payout setup is done.</li></ol>"
+        },
+        {
+          "id": "seller-fee",
+          "q": "What's the seller fee?",
+          "a": "<p>A flat <strong>8.5%</strong> of the item price on completed sales. No listing fees. No subscription needed. You pay only when something sells, and your buyer pays for shipping, so the prepaid label costs you nothing. See <a href=\"/terms#fees\">Terms of Service, section 5</a>.</p>"
+        },
+        {
+          "id": "get-paid",
+          "q": "How do I get paid?",
+          "a": "<p>Payouts go straight to your bank through Stripe Connect on Stripe's standard schedule, typically within 2 business days of the sale. If a buyer dispute is decided against you, the payout for that order can be reversed.</p>"
+        },
+        {
+          "id": "ship-window",
+          "q": "How long do I have to ship?",
+          "a": "<p>3 business days after the sale; weekends and postal holidays don't count. The exact date is on your Sold tab and in the sold email, and we remind you on days 2 and 3. Details: <a href=\"/shipping/\">How shipping works</a> and <a href=\"#shipping\">Shipping your item</a> below.</p>"
+        }
+      ]
+    },
+    {
+      "id": "condition",
+      "title": "Condition guide",
+      "html": "<p>Pick the grade that matches the item honestly, and describe every defect in the listing: sky marks, dents, chips, regrips, refinished heads, replaced or bent shafts. The grade is the baseline a dispute is judged against (see the <a href=\"/acceptable-use\">Acceptable Use Policy</a>).</p><table class=\"cond-table\"><thead><tr><th>Grade</th><th>What it means</th></tr></thead><tbody><tr><th scope=\"row\">New with Tags<br><span class=\"cond-alias\">shown as \"New\" in filters</span></th><td>Never hit or worn. Clubs may still have the head sticker or plastic; the grip is unused. Apparel still has its tags.</td></tr><tr><th scope=\"row\">Like New</th><td>A few rounds at most. Faint marks on the face or sole only, sharp grooves, a grip that feels new, and a clean shaft and paint.</td></tr><tr><th scope=\"row\">Very Good</th><td>Light use. Minor face and sole wear and a few small scratches or tiny chips, but no crown or topline damage. Grooves and grip are in good shape.</td></tr><tr><th scope=\"row\">Good</th><td>Regular use. Clear ball marks on the face, sole wear, and scuffs or small chips on the crown, topline or paint fill. Grooves are worn but playable, and the grip may need replacing soon. No cracks or shaft damage.</td></tr><tr><th scope=\"row\">Fair</th><td>Heavy use. Big chips, paint loss, sky marks or dents, worn grooves, and a grip that needs replacing. The club still plays: no cracked head and no bent or broken shaft.</td></tr></tbody></table><p style=\"margin-top: 8px; color: var(--gray-500); font-size: 13px;\">Apparel, shoes and bags: anything below New should name any wear, fading, pilling, stains or repairs in the description.</p>"
+    },
+    {
+      "id": "account",
+      "title": "Account &amp; privacy",
+      "items": [
+        {
+          "id": "display-name",
+          "q": "How do I change my display name or avatar?",
+          "a": "<p>Tap <strong>Account</strong> in the top nav (iPad/desktop) or the bottom nav (mobile), then tap <strong>Edit Profile</strong> and update your details.</p>"
+        },
+        {
+          "id": "sign-out",
+          "q": "How do I sign out?",
+          "a": "<p>Profile screen → <strong>Sign Out</strong>.</p>"
+        },
+        {
+          "id": "data",
+          "q": "What data does TeeBox collect?",
+          "a": "<p>See our full <a href=\"/privacy.html\">Privacy Policy</a>. Short version: account info you provide, listing data you publish, and message history with other members. We don't sell your personal data. On the website we use the Meta Pixel for advertising measurement (you can opt out &mdash; see <a href=\"/privacy.html#do-not-share\">Do Not Sell or Share</a>); the iOS app contains no ad trackers.</p>"
+        }
+      ]
+    },
+    {
+      "id": "bingo",
+      "title": "Logo Bingo",
+      "items": [
+        {
+          "id": "what-is-bingo",
+          "q": "What is Logo Bingo?",
+          "a": "<p>A daily golf-course identification game. Same 9 course logos worldwide each day, refreshing at midnight US Eastern. You get one guess per logo. Guess correctly for points (faster = more), or the answer is revealed.</p>"
+        },
+        {
+          "id": "bingo-score",
+          "q": "How is my score calculated?",
+          "a": "<p>100 points for a correct guess, plus a speed bonus: +200 if you answer in under 5 seconds, +100 under 10s, +50 under 20s, +20 under 30s. Wrong or revealed tiles score 0.</p>"
+        },
+        {
+          "id": "bingo-share",
+          "q": "Can I share my results?",
+          "a": "<p>Yes. After the game ends, tap <strong>Share</strong> for an emoji-grid summary you can send to friends. Streaks are tracked locally on your device.</p>"
+        }
+      ]
+    },
+    {
+      "id": "shipping",
+      "title": "Shipping your item",
+      "html": "<p>After a sale, you have 3 business days to ship the package. Your buyer already paid for shipping at checkout, so the label costs you nothing: open your sold order and tap <strong>Print label</strong> — the prepaid label comes back with the buyer's address filled in and tracking included automatically.</p><h3>Shipping on your own instead</h3><p>You can also use any carrier (USPS, UPS, FedEx) and buy postage yourself. Note: the buyer's shipping payment funds the TeeBox prepaid label &mdash; if you ship on your own instead, it is not passed through to you. Always purchase tracking. It's required so the buyer's delivery window can start when the carrier confirms delivery.</p><h3>Required: enter the tracking number in your order</h3><p>Open your sold order in <strong>My Sales</strong>, tap <strong>Mark shipped</strong>, paste the tracking number, and pick the carrier. The buyer is notified automatically and can follow the package.</p><h3>Packing tips</h3><ul><li>Wrap club heads in bubble wrap, secure shafts with cardboard or PVC pipe</li><li>Use a triangular box for single clubs (Pirate's Cove sells them cheap)</li><li>Use the TeeBox prepaid label: items over $100 are insured at the item price. TeeBox protection doesn't cover packages sent on your own label, so if you use one, buy insurance for the full sale price</li><li>Photograph the packaged item before sealing; disputes go faster with proof</li></ul>"
+    },
+    {
+      "id": "policies",
+      "title": "Our policies",
+      "html": "<ul><li><a href=\"/terms\">Terms of Service</a>: fees, payouts, eligibility, arbitration.</li><li><a href=\"/refunds\">Refund and Returns Policy</a>: disputes, refunds, card-network rights.</li><li><a href=\"/shipping/\">How shipping works</a>: costs, boxes, ship-by dates, tracking, protection.</li><li><a href=\"/acceptable-use\">Acceptable Use Policy</a>: listing rules, prohibited items and conduct.</li><li><a href=\"/privacy.html\">Privacy Policy</a> and <a href=\"/dmca.html\">DMCA notices</a>.</li></ul>"
+    },
+    {
+      "id": "more-help",
+      "title": "Still need help?",
+      "html": "<p>Email <a href=\"mailto:support@teeboxmarket.com\">support@teeboxmarket.com</a> with as much detail as you can. Screenshots help. We respond within 24 hours.</p>"
+    }
+  ]
+}

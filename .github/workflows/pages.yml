@@ -39,7 +39,7 @@ jobs:
         with:
           node-version: "22"
       - name: Checks
-        run: node scripts/check-revision-sync.mjs && node scripts/check-css-parses.mjs
+        run: node scripts/check-revision-sync.mjs && node scripts/check-css-parses.mjs && node scripts/sync-faq.mjs --check
       - name: Build the public copy
         run: node scripts/build-public.mjs
       # Read-only Firestore token for seo-pages-reader (role seoPagesReader:
