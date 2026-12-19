@@ -65,6 +65,58 @@
         setTimeout(() => askToSignIn(0), 400);
       }
     }
+    // 2026-12-19: ?offer=<id> is the "Open offer" button in the offer-accepted
+    // email. Nothing read it, so a buyer landed on the homepage with no way to
+    // pay (Poe Golf, Dec 16). Now: sign in if needed (offers need an account),
+    // read the offer, then open checkout at the agreed price. The server
+    // re-checks the buyer, listing, status and amount (createPaymentIntent).
+    const offerId = sp.get('offer');
+    if (offerId && /^[A-Za-z0-9_-]{1,128}$/.test(offerId)) {
+      try { const u = new URL(window.location.href); u.searchParams.delete('offer'); window.history.replaceState({}, '', u.pathname + u.search + u.hash); } catch (_) {}
+      const toast = (m) => { try { window.showToast && window.showToast(m); } catch (_) {} };
+      const myOffers = () => { try { window.openMyOffers && window.openMyOffers(); } catch (_) {} };
+      const payOffer = async () => {
+        window.tbEvent && window.tbEvent('offer_link_opened', 'offer_email');
+        let o = null;
+        try {
+          const fs = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js');
+          const snap = await fs.getDoc(fs.doc(fs.getFirestore(), 'offers', offerId));
+          o = snap.exists() ? snap.data() : null;
+        } catch (_) { o = null; }
+        // Not found, or not this account's offer (the rules refuse the read).
+        if (!o) { toast("We couldn't find that offer on this account. Here are your offers."); myOffers(); return; }
+        if (o.fulfilledOrderId) { toast('This offer is already paid. Thanks!'); return; }
+        const amount = o.status === 'accepted' ? Number(o.amount) : o.status === 'countered' ? Number(o.counterAmount) : NaN;
+        if (!(amount > 0)) {
+          toast(o.status === 'pending' ? 'The seller hasn’t answered this offer yet.' : 'This offer can’t be paid anymore.');
+          myOffers();
+          return;
+        }
+        // openCheckout needs the listing in the feed; load it if it isn't there yet.
+        const list = window.PRODUCTS || (window.PRODUCTS = []);
+        if (!list.some((x) => String(x.id) === String(o.listingId)) && typeof window.__fetchListingForDetail === 'function') {
+          try { const fresh = await window.__fetchListingForDetail(o.listingId); if (fresh) list.push(fresh); } catch (_) {}
+        }
+        if (typeof window.openCheckout !== 'function') { myOffers(); return; }
+        window.openCheckout(o.listingId, 1, { offerId, offerAmount: amount });
+      };
+      // Wait for the saved session (up to 10 s); signed out → the sign-in sheet
+      // with the reason, and the offer opens right after sign-in.
+      const start = (n) => {
+        if (!window.__authResolved && n < 40) { setTimeout(() => start(n + 1), 250); return; }
+        if (window.CURRENT_USER) { payOffer(); return; }
+        try { window.hideWelcome && window.hideWelcome(); } catch (_) {}
+        window.__pendingAuthIntent = payOffer;
+        try {
+          if (typeof window.openAuthSheet === 'function') {
+            window.openAuthSheet('login', 'to pay your accepted offer');
+            const t = document.getElementById('authSheetTitle'); if (t) t.textContent = 'Log in to pay your accepted offer';
+          } else if (typeof window.requireAuth === 'function') { window.requireAuth('to pay your accepted offer', payOffer); }
+        } catch (_) {}
+      };
+      if (document.readyState === 'complete') setTimeout(() => start(0), 400);
+      else window.addEventListener('load', () => setTimeout(() => start(0), 400), { once: true });
+    }
     // ?prefs=email deep-link from the unsubscribe-success page footer.
     // Requires sign-in (guests can't have email prefs), so stash on the
     // auth screen and replay after sign-in if CURRENT_USER is null.
