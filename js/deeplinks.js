@@ -85,9 +85,21 @@
         } catch (_) { o = null; }
         // Not found, or not this account's offer (the rules refuse the read).
         if (!o) { toast("We couldn't find that offer on this account. Here are your offers."); myOffers(); return; }
-        // The seller's "new offer" email uses the same link: sellers answer offers
-        // in My Offers (the same place their offer pushes open), never checkout.
-        if (window.CURRENT_USER && o.sellerId === window.CURRENT_USER.uid) { myOffers(); return; }
+        // The seller's "new offer" email uses the same link. Sellers answer offers in
+        // My Shop → Offers (My Offers lists only offers you SENT), never checkout.
+        if (window.CURRENT_USER && o.sellerId === window.CURRENT_USER.uid) {
+          const A = window.__actions || {};
+          if (typeof A['open-shop-dashboard'] !== 'function' || typeof A['switch-dash-tab'] !== 'function') { myOffers(); return; }
+          try { A['open-shop-dashboard'](); } catch (_) {}
+          const toTab = (n) => {
+            const tab = document.querySelector('.dash-tab[data-tab="offers"]');
+            const pane = document.getElementById('dashTabOffers');
+            if (tab && pane && tab.offsetParent !== null) { try { A['switch-dash-tab'](tab); } catch (_) {} return; }
+            if (n < 20) setTimeout(() => toTab(n + 1), 250);
+          };
+          setTimeout(() => toTab(0), 300);
+          return;
+        }
         if (o.fulfilledOrderId) { toast('This offer is already paid. Thanks!'); return; }
         const amount = o.status === 'accepted' ? Number(o.amount) : o.status === 'countered' ? Number(o.counterAmount) : NaN;
         if (!(amount > 0)) {
