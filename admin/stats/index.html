@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Page not found | TeeBox</title>
 <meta name="robots" content="noindex, nofollow">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com https://connect.facebook.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://firebasestorage.googleapis.com https://*.firebasestorage.app https://www.facebook.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://us-central1-teebox-market.cloudfunctions.net https://*.run.app https://www.facebook.com; frame-src https://teebox-market.firebaseapp.com https://apis.google.com; object-src 'none'; base-uri 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com https://connect.facebook.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://firebasestorage.googleapis.com https://*.firebasestorage.app https://www.facebook.com https://*.cdninstagram.com https://*.fbcdn.net; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://us-central1-teebox-market.cloudfunctions.net https://*.run.app https://www.facebook.com; frame-src https://teebox-market.firebaseapp.com https://apis.google.com; object-src 'none'; base-uri 'self'">
 <style>html { background: #0b1a0e; }</style>
 </head>
 <body>
@@ -59,7 +59,9 @@ onAuthStateChanged(auth, async (u) => {
       await reauthenticateWithPopup(auth.currentUser, new GoogleAuthProvider(), browserPopupRedirectResolver);
       signedInAt = Date.parse((await auth.currentUser.getIdTokenResult(true)).authTime) || 0;
     } };
-    screens.start(call, api, recent);
+    // Social tab (2026-12-19): socialDashboard / socialSyncNow, both check the caller.
+    const fn = async (name, data) => (await httpsCallable(fns, name, { timeout: 120000 })(data)).data;
+    screens.start(call, api, recent, fn);
   } catch (_e) { notFound(); }
 });
 setTimeout(() => { if (first) notFound(); }, 8000);

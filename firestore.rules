@@ -1659,6 +1659,15 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Admin → Social (2026-12-19). Written only by socialSyncDaily / socialSyncNow
+    // (Admin SDK); the page reads through socialDashboard. Admins may read
+    // directly; nobody writes from a client. socialSync holds run state + the
+    // sync-now lock.
+    match /socialSnapshots/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /socialPosts/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /socialAds/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /socialSync/{id} { allow read: if isAdmin(); allow write: if false; }
+
     // ─────────────────────────────────────────────
     // DEFAULT DENY
     // ─────────────────────────────────────────────

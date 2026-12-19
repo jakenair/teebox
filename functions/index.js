@@ -9226,3 +9226,7 @@ exports.listingVaultSweep = onSchedule(
     if (r.checked) logger.info("listingVaultSweep", r);
   },
 );
+
+// 2026-12-19: read-only Meta analytics (Instagram, Facebook Page, Ads) → socialSnapshots/socialPosts/socialAds. Admin "sync now" callable.
+{ const {socialSyncDaily, socialSyncNow} = require("./socialSync"); Object.assign(exports, {socialSyncDaily, socialSyncNow}); }
+{ const {socialDashboard} = require("./socialDashboard"); Object.assign(exports, {socialDashboard}); }

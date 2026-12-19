@@ -2,6 +2,7 @@
 // every number comes from a function that checks the caller: statsDashboard
 // (Live stats, Daily metrics) or adminTools (the rest, in tools.js).
 import { screens } from '/admin/stats/tools.js?v=r497';
+import { social } from '/admin/stats/social.js?v=r497';
 
 const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.flat().forEach((k) => k != null && n.append(k)); return n; };
 const num = (v) => v == null ? '–' : Number(v).toLocaleString('en-US');
@@ -68,9 +69,9 @@ function daily(days) {
   ];
 }
 
-const TABS = [['stats', 'Live stats'], ['daily', 'Daily metrics'], ['inventory', 'Inventory'], ['popular', 'Popular'], ['users', 'Users'], ['activity', 'Activity']];
+const TABS = [['stats', 'Live stats'], ['daily', 'Daily metrics'], ['inventory', 'Inventory'], ['popular', 'Popular'], ['users', 'Users'], ['activity', 'Activity'], ['social', 'Social']];
 
-export function start(call, api, recent) {
+export function start(call, api, recent, fn) {
   document.title = 'Admin · TeeBox';
   for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r497']) document.head.append(el('link', { rel: 'stylesheet', href }));
   document.documentElement.style.background = '#faf8f3';
@@ -88,6 +89,7 @@ export function start(call, api, recent) {
     history.pushState(null, '', to); show();
   }
   const more = screens({ el, num, usd, api, go, recent });
+  const soc = social({ el, num, usd, fn: fn || (async () => { throw Object.assign(new Error('no fn'), { code: 'functions/not-found' }); }) });
   function show() {
     const w = where(); view = w.view; scrollTo(0, 0);
     document.querySelectorAll('dialog').forEach((d) => d.remove());
@@ -95,7 +97,7 @@ export function start(call, api, recent) {
     body.replaceChildren();
     if (view === 'stats' || view === 'daily') { bar.style.display = ''; load(); return; }
     clearTimeout(timer); seq++; bar.style.display = 'none';
-    if (w.id) more.user(body, w.id); else more[view](body);
+    if (view === 'social') soc.render(body); else if (w.id) more.user(body, w.id); else more[view](body);
   }
   addEventListener('popstate', show);
   document.body.replaceChildren(
