@@ -85,6 +85,9 @@
         } catch (_) { o = null; }
         // Not found, or not this account's offer (the rules refuse the read).
         if (!o) { toast("We couldn't find that offer on this account. Here are your offers."); myOffers(); return; }
+        // The seller's "new offer" email uses the same link: sellers answer offers
+        // in My Offers (the same place their offer pushes open), never checkout.
+        if (window.CURRENT_USER && o.sellerId === window.CURRENT_USER.uid) { myOffers(); return; }
         if (o.fulfilledOrderId) { toast('This offer is already paid. Thanks!'); return; }
         const amount = o.status === 'accepted' ? Number(o.amount) : o.status === 'countered' ? Number(o.counterAmount) : NaN;
         if (!(amount > 0)) {
