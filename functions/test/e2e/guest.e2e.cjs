@@ -51,11 +51,16 @@ class FakeResend { constructor() { this.emails = {send: async (msg) => { MAIL.pu
 stub("resend", {Resend: FakeResend});
 
 const realFetch = global.fetch;
+const WALLET_RATES = {"60448": ["8.39", "10.25"], "98104": ["7.92", "9.12"], "33101": ["9.10", "11.45"]};
 global.fetch = async (u, o) => {
   const url = new URL(typeof u === "string" ? u : u.url);
   if (["127.0.0.1", "localhost"].includes(url.hostname)) return realFetch(u, o);
   if (url.hostname === "api.goshippo.com" && url.pathname === "/shipments/") {
-    return new Response(JSON.stringify({rates: [{object_id: "r1", amount: "14.20", provider: "USPS",
+    // 2026-12-19: these ZIPs price LOWER without a street (what a wallet sheet
+    // gives us, and the ZIP estimate) than with one, like Mokena IL did live.
+    let to = {}; try { to = (JSON.parse((o && o.body) || "{}").address_to) || {}; } catch (_e) {}
+    const wr = WALLET_RATES[to.zip];
+    return new Response(JSON.stringify({rates: [{object_id: "r1", amount: wr ? (to.street1 ? wr[1] : wr[0]) : "14.20", provider: "USPS",
       servicelevel: {name: "Ground Advantage", token: "usps_ground_advantage"}}]}), {status: 200, headers: {"Content-Type": "application/json"}});
   }
   throw new Error("harness: blocked " + url.hostname);
@@ -300,6 +305,47 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   };
   const shot = (page, n) => page.screenshot({path: path.join(OUT, n + ".png")});
 
+  // ── 2026-12-19 wallet sheet: the price in the sheet is the price charged ──
+  {
+    const W = [["60448", "Mokena", "IL"], ["98104", "Seattle", "WA"], ["33101", "Miami", "FL"]];
+    let n = 0;
+    for (const [zip, city, state] of W) {
+      const id = "gW" + zip;
+      await mkListing(id, {sellerId: seller.uid, title: "QA Ping Putter " + zip, brand: "Ping", cat: "clubs", ask: 80});
+      const ip = {"x-test-ip": "198.51.100." + (120 + n++)};
+      const [lo, hi] = WALLET_RATES[zip].map((x) => Math.round(Number(x) * 100));
+      const full = {name: "Wallet Buyer", address: {line1: "12 Elm St", city, state, postal_code: zip, country: "US"}};
+      const card = await cpi({guest: true, quoteOnly: true, listingId: id, shippingAware: true, shipTo: full}, ip);
+      check(`wallet ${zip}: control — the full street address prices higher (${hi} vs ${lo})`, card.status === 200 && card.body.shippingCents === hi, card.body);
+      const sheet = await cpi({guest: true, quoteOnly: true, walletQuote: true, listingId: id, shippingAware: true,
+        shipTo: {address: {city, state, postal_code: zip, country: "US"}}}, ip);
+      check(`wallet ${zip}: sheet re-priced for ${city} ${state} and the quote saved`, sheet.status === 200 && sheet.body.shippingCents === lo &&
+        sheet.body.amountCents === 8000 + lo && /^wq_[a-f0-9]{24}$/.test(sheet.body.walletQuoteId || ""), sheet.body);
+      const pay = await cpi({guest: true, listingId: id, email: `w${zip}@example.test`, age18: true, shippingAware: true, shipTo: full,
+        walletQuoteId: sheet.body.walletQuoteId, ageConfirmVersion: "co-2026-12-19"}, ip);
+      check(`wallet ${zip}: Pay charges exactly the sheet's total — no "Nothing was charged" stop`, pay.status === 200 &&
+        pay.body.amountCents === 8000 + lo && pay.body.shippingCents === lo, pay.body);
+      if (zip === "60448") {
+        await realFetch(`http://127.0.0.1:${PORT}/__stub/confirm`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pi: pay.body.paymentIntentId})});
+        const ow = (await db.doc("orders/" + pay.body.paymentIntentId).get()).data();
+        check("wallet order: shipping split is the sheet's quote", ow && ow.shippingCarrierCents === lo && ow.shippingParcelKey === "clubs:single", ow && {c: ow.shippingCarrierCents});
+        const ac = ow && ow.buyerAgeConfirm;
+        check("order logs the 18+/Terms confirmation: wording version, text, Pay-tap time", ac && ac.version === "co-2026-12-19" &&
+          /18 or older and agree to the Terms/.test(ac.text) && ac.how === "pay_tap" && ac.at && Math.abs(ac.at.toMillis() - Date.now()) < 120000, ac);
+      }
+    }
+    // A saved quote only counts for the place it priced: a different ZIP at Pay → full-address quote.
+    await mkListing("gWx", {sellerId: seller.uid, title: "QA Ping Putter X", brand: "Ping", cat: "clubs", ask: 80});
+    const ipx = {"x-test-ip": "198.51.100.130"};
+    const sx = await cpi({guest: true, quoteOnly: true, walletQuote: true, listingId: "gWx", shippingAware: true, shipTo: {address: {city: "Mokena", state: "IL", postal_code: "60448", country: "US"}}}, ipx);
+    const px = await cpi({guest: true, listingId: "gWx", email: "wx@example.test", age18: true, shippingAware: true, walletQuoteId: sx.body.walletQuoteId,
+      shipTo: {name: "Wallet Buyer", address: {line1: "1 Pike St", city: "Seattle", state: "WA", postal_code: "98104", country: "US"}}}, ipx);
+    check("wallet: quote for another ZIP is ignored, priced from the real address", px.status === 200 && px.body.shippingCents === 912, px.body);
+    await mkListing("gWy", {sellerId: seller.uid, title: "QA Ping Putter Y", brand: "Ping", cat: "clubs", ask: 80});
+    const bad = await cpi({guest: true, quoteOnly: true, walletQuote: true, listingId: "gWy", shippingAware: true, shipTo: {address: {city: "Toronto", state: "ON", postal_code: "M5V", country: "CA"}}}, ipx);
+    check("wallet: non-US destination refused in the sheet", bad.status === 400, bad.body);
+  }
+
   // 0. Staged rollout: flag off → no guest path; ?guestco=1 → on for that session
   await db.doc("config/features").set({guestCheckout: false});
   const Z = await newCtx(M);
@@ -334,20 +380,23 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   const deferred = await A.page.evaluate(() => { const e = window.__stripeStub.elements.slice(-1)[0]; return e && e.opts; });
   check("guest: deferred Elements (mode payment, card+link, $50 = 40 + 10 apparel ship)", deferred && deferred.mode === "payment" && !deferred.clientSecret && JSON.stringify(deferred.paymentMethodTypes) === '["card","link"]' && deferred.amount === 5000, deferred && {mode: deferred.mode, amount: deferred.amount});
   const payOpts = await A.page.evaluate(() => { const e = window.__stripeStub.elements.filter((x) => x.opts.mode).pop(); const p = e && e.created.find((c) => c.type === "payment"); return p && p.o; });
-  check("guest: Link save box is off, wallets stay on", payOpts && payOpts.wallets.link === "never" && payOpts.wallets.applePay === "auto" && payOpts.wallets.googlePay === "auto", payOpts);
+  // 2026-12-19: guest wallets moved to the Express Checkout button at the top; the card form is card-only.
+  check("guest: Link save box is off, card form is card-only (wallets in the express button)", payOpts && payOpts.wallets.link === "never" && payOpts.wallets.applePay === "never" && payOpts.wallets.googlePay === "never", payOpts);
   await A.page.waitForTimeout(500);
   check("guest: Pay waits for email", /Enter your email/.test(await A.page.textContent("#payBtn")));
   await shot(A.page, "F-guest-sheet-390-empty");
   await A.page.fill("#stubEmail", "new.guest@example.test");
   await A.page.waitForTimeout(150);
-  check("guest: then waits for 18+", /18\+/.test(await A.page.textContent("#payBtn")));
-  await A.page.check("#checkoutAge18Checkbox");
-  await A.page.waitForTimeout(150);
+  // 2026-12-19: no 18+ box — the “By paying, you confirm you're 18 or older and agree to the Terms” line beside Pay.
+  check("guest: no 18+ box; the By-paying line with a Terms link sits above Pay", await A.page.evaluate(() => {
+    const row = document.getElementById("checkoutAgeRow"); const r = row.getBoundingClientRect(); const b = document.getElementById("payBtn").getBoundingClientRect();
+    const a = row.querySelector('a[href="/terms.html"]');
+    return !document.getElementById("checkoutAge18Checkbox") && /By paying, you confirm you’re 18 or older and agree to the Terms/.test(row.textContent) && !!a && r.bottom <= b.top + 1 && b.top - r.bottom < 30; }));
   const payLabel = await A.page.textContent("#payBtn");
   check("guest: Pay enabled with server total", payLabel.trim() === "Pay $50.00" && !(await A.page.isDisabled("#payBtn")), payLabel);
   await shot(A.page, "F-guest-sheet-390-ready");
   await A.page.click("#payBtn");
-  await A.page.waitForFunction(() => document.getElementById("orderConfirmBackdrop") && document.getElementById("orderConfirmBackdrop").classList.contains("open"), null, {timeout: 15000});
+  await A.page.waitForFunction(() => document.getElementById("coDoneBackdrop") && document.getElementById("coDoneBackdrop").classList.contains("open"), null, {timeout: 15000});
   await A.page.waitForTimeout(900);
   await shot(A.page, "F-guest-success-390");
   const gp = S.calls.filter((c) => c.op === "pi.create").slice(-1)[0];
@@ -364,8 +413,8 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   const gSeller = order.sellerId;
   check("seller: sold count goes up at a guest payment", (await db.doc("profiles/" + gSeller).get()).data().salesCount === (await db.collection("orders").where("sellerId", "==", gSeller).where("status", "==", "paid").get()).size);
   check("listing: sold after guest payment", (await db.doc("listings/gPolo").get()).data().status === "sold");
-  const successNote = await A.page.textContent("#orderConfirmBody");
-  check("success sheet: tells guest to use the email link, no View Order button", /new\.guest@example\.test/.test(successNote) && !(await A.page.$('#orderConfirmBody [data-action="view-my-orders"]')), successNote.slice(0, 200));
+  const successNote = await A.page.textContent("#coDoneBackdrop");
+  check("success sheet: receipt emailed to the guest, what happens next, no View Order button", /new\.guest@example\.test/.test(successNote) && /What happens next/.test(successNote) && !(await A.page.$('#coDoneBackdrop [data-action="view-my-orders"]')), successNote.replace(/\s+/g, " ").slice(0, 200));
 
   // 2. Emails reach the guest (confirmation with claim link, shipped, delivered, dispute)
   MAIL.length = 0;
@@ -456,23 +505,23 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("signed-in, email not verified: payment form loads at once (one PI, real uid)", sp && sp.p.automatic_payment_methods && sp.p.metadata.buyerId === signedBuyer.uid && !sp.p.metadata.guest, sp && sp.p.metadata);
   check("meta: signed-in checkout passes the test code", sp && sp.p.metadata.capiTestCode === "TEST12345", sp && sp.p.metadata.capiTestCode);
   await D.page.waitForTimeout(1200); // the sheet slides in
-  const boxAt = await D.page.evaluate(() => { const c = document.getElementById("checkoutAge18Checkbox"), r = c.getBoundingClientRect(), b = document.getElementById("payBtn").getBoundingClientRect();
-    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return {shown: r.width > 0 && top === c, above: r.bottom <= b.top, gap: Math.round(b.top - r.bottom), inView: r.top >= 0 && r.bottom <= innerHeight,
+  const boxAt = await D.page.evaluate(() => { const c = document.querySelector("#checkoutAgeRow .co-consent"), r = c.getBoundingClientRect(), b = document.getElementById("payBtn").getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return {shown: r.width > 0 && !!top && c.contains(top), above: r.bottom <= b.top, gap: Math.round(b.top - r.bottom), inView: r.top >= 0 && r.bottom <= innerHeight,
       banner: (() => { const v = document.getElementById("verifyEmailBanner"); return v ? getComputedStyle(v).display : "none"; })()}; });
-  check("18+ box: on screen, uncovered, right above Pay; verify banner not over checkout", boxAt.shown && boxAt.above && boxAt.gap < 40 && boxAt.inView && boxAt.banner === "none", boxAt);
+  check("By-paying line: on screen, uncovered, right above Pay; verify banner not over checkout", boxAt.shown && boxAt.above && boxAt.gap < 40 && boxAt.inView && boxAt.banner === "none", boxAt);
+  check("signed-in PI carries the wording version for the order", sp && sp.p.metadata.ageConfirmVersion === "co-2026-12-19", sp && sp.p.metadata.ageConfirmVersion);
   await shot(D.page, "A3-age-inline-390");
   const c0 = await D.page.evaluate(() => window.__stripeStub.confirms.length);
-  await D.page.click("#payBtn"); await D.page.waitForTimeout(500);
-  check("Pay without the tick: says so, nothing charged", (await D.page.textContent("#checkoutAgeError")) === "Tick this box to pay." && (await D.page.evaluate(() => window.__stripeStub.confirms.length)) === c0);
-  await D.page.check("#checkoutAge18Checkbox");
   await D.page.click("#payBtn");
   await D.page.waitForFunction((n) => window.__stripeStub.confirms.length > n, c0, {timeout: 15000});
   const sd = (await db.doc("users/" + signedBuyer.uid).get()).data();
-  check("tick recorded by the server before payment", !!(sd && sd.buyerAge18At));
+  check("one tap on Pay: 18+ recorded by the server before payment, no box", !!(sd && sd.buyerAge18At));
   await D.page.waitForTimeout(1500);
   {
     const oq = await db.collection("orders").where("buyerId", "==", signedBuyer.uid).get();
     check("unverified buyer's order exists", oq.size === 1);
+    const ac = oq.size && oq.docs[0].data().buyerAgeConfirm;
+    check("signed-in order logs the 18+/Terms wording + time", ac && ac.version === "co-2026-12-19" && ac.how === "payment_succeeded" && !!ac.at, ac);
     const od = oq.docs[0]; const m0 = MAIL.length;
     await fns.onOrderCreatedEmail.run({params: {orderId: od.id}, data: {data: () => od.data()}});
     const mine = MAIL.slice(m0).find((m) => [].concat(m.to).includes("signed.buyer@example.test"));
@@ -482,8 +531,8 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   const nPi = S.calls.filter((c) => c.op === "pi.create").length;
   await D.page.evaluate(() => window.openCheckout("gSigned2", 1));
   await D.page.waitForFunction(() => { const b = document.getElementById("payBtn"); return b && /Pay/.test(b.textContent) && !b.disabled; }, null, {timeout: 15000});
-  check("signed-in: second purchase skips the box", S.calls.filter((c) => c.op === "pi.create").length === nPi + 1 &&
-    await D.page.evaluate(() => document.getElementById("checkoutAgeRow").style.display === "none"));
+  check("signed-in: second purchase still shows the By-paying line (it covers the Terms)", S.calls.filter((c) => c.op === "pi.create").length === nPi + 1 &&
+    await D.page.evaluate(() => document.getElementById("checkoutAgeRow").style.display !== "none"));
 
   // 6. iOS app (is-native): no guest path, sign-up sheet as today
   const E = await newCtx(M);

@@ -585,6 +585,29 @@ exports.createPaymentIntent = onRequest(
           }
           const itemCentsQ = Math.round(Number(lp.ask) * 100) * qty;
           if (!Number.isFinite(itemCentsQ) || itemCentsQ <= 0) return res.status(500).json({error: "Listing has invalid price"});
+          // 2026-12-19 wallet sheet: price the destination the sheet gives us
+          // (city/state/ZIP, no street) and save it; Pay charges that quote.
+          if (guestBody.walletQuote === true) {
+            const WQ = require("./lib/walletQuote");
+            const SIw = require("./shippoIntegration")._internal;
+            const flatW = await SIw.flatQuoteForListing(db, lp, itemCentsQ);
+            let wq = null;
+            if (!flatW) {
+              const dest = WQ.destination(guestBody.shipTo);
+              if (!dest) return res.status(400).json({error: "We ship to US addresses with a 5-digit ZIP."});
+              try {
+                wq = await WQ.quote(db, {listingId, itemCents: itemCentsQ, dest, nowMs: Date.now(),
+                  price: (addr) => SIw.quoteForListing(db, lp, addr, itemCentsQ)});
+              } catch (e) {
+                return res.status(e && e.code === "unavailable" ? 503 : 412).json({error: (e && e.message) || "Couldn't get a shipping rate right now."});
+              }
+            }
+            const wqQ = flatW || wq.q;
+            return res.json({quoteOnly: true, walletQuoteId: wq ? wq.id : null, itemCents: itemCentsQ,
+              shippingCents: wqQ.shippingCents, carrierCents: wqQ.carrierCents, protectionCents: wqQ.protectionCents,
+              shippingPending: false, shippingMethod: wqQ.method, amountCents: itemCentsQ + wqQ.shippingCents,
+              onBehalfOf: sd.stripeAccountId});
+          }
           const ship = await guestShippingQuote(db, lp, guestBody.shipTo, itemCentsQ);
           return res.json({quoteOnly: true, itemCents: itemCentsQ, shippingCents: ship.shippingCents,
             carrierCents: ship.q ? ship.q.carrierCents : 0, protectionCents: ship.q ? ship.q.protectionCents : 0,
@@ -922,7 +945,12 @@ exports.createPaymentIntent = onRequest(
         // PaymentIntent is only created when they tap Pay, after the address
         // is complete. A live-rate item without a quotable address is refused
         // before any charge exists (and the hold is rolled back).
-        try {
+        // Wallet pay: charge the quote the sheet showed (lib/walletQuote).
+        const wq = guestBody.walletQuoteId ? await require("./lib/walletQuote").use(db, {id: guestBody.walletQuoteId,
+          listingId, itemCents: reservation.priceCents, shipTo: guestBody.shipTo, nowMs: Date.now()}).catch(() => null) : null;
+        if (wq) {
+          guestShip = {shippingCents: wq.shippingCents, method: wq.method, pending: false, carrier: wq.carrier || "", q: wq};
+        } else try {
           guestShip = await guestShippingQuote(db, shipListing, guestBody.shipTo, reservation.priceCents);
         } catch (qErr) {
           await rollbackReservation();
@@ -1040,6 +1068,11 @@ exports.createPaymentIntent = onRequest(
               ...(validatedOfferId ? {offerId: validatedOfferId} : {}),
               // r421 guest checkout: the webhook stores buyerEmail on the
               // order (guest emails + claim link). Never sent to Meta.
+              // 2026-12-19: 18+/Terms confirmed by paying; which wording was shown.
+              ...(require("./lib/walletQuote").ageVersion(guestBody.ageConfirmVersion) ? {
+                ageConfirmVersion: guestBody.ageConfirmVersion,
+                ...(isGuest ? {ageConfirmAt: new Date().toISOString()} : {}),
+              } : {}),
               ...(isGuest ? {guest: "1", buyerEmail: guestEmail, age18: "1",
                 ...(guestShip && guestShip.carrier ? {shippingCarrier: guestShip.carrier} : {}),
               } : {}),
@@ -1914,6 +1947,8 @@ async function recordPaidOrder(pi, stripeClient) {
     offerId,
     guest,
     buyerEmail: guestBuyerEmail,
+    ageConfirmVersion,
+    ageConfirmAt,
   } = pi.metadata || {};
   // r421 guest checkout: buyer has no account yet; buyerId is guest_<hash>.
   const isGuestOrder = guest === "1" &&
@@ -2052,6 +2087,15 @@ async function recordPaidOrder(pi, stripeClient) {
         buyerEmail: String(guestBuyerEmail || pi.receipt_email || "").toLowerCase() || null,
         buyerAge18: true,
       } : {}),
+      // 2026-12-19: "By paying, you confirm you're 18 or older and agree to
+      // the Terms" — the wording shown and when. Guests: the Pay tap (PI
+      // created then). Signed-in: the PI exists earlier, so the payment time.
+      ...(require("./lib/walletQuote").ageVersion(ageConfirmVersion) ? {buyerAgeConfirm: {
+        version: ageConfirmVersion, text: require("./lib/walletQuote").AGE_TEXT[ageConfirmVersion],
+        at: ageConfirmAt && !isNaN(Date.parse(ageConfirmAt)) ? admin.firestore.Timestamp.fromDate(new Date(ageConfirmAt)) :
+          admin.firestore.FieldValue.serverTimestamp(),
+        how: ageConfirmAt ? "pay_tap" : "payment_succeeded",
+      }} : {}),
       // Meta CAPI (2026-10-29): Stripe mode of the PaymentIntent. The live
       // webhook secret already rejects test-mode events, but the Purchase
       // trigger refuses anything not explicitly live as a second lock.

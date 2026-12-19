@@ -296,6 +296,32 @@ window.__phDeferLoad = function(load) {
   // the moment the page parses. Web + production host only; skipped for
   // Do Not Sell or Share / GPC and in the native shell. (The utm/campaign
   // attribution half of feat/meta-ads f549d31 is still held.)
+  //
+  // 2026-12-19 Chrome handoff (js/checkout-guest.js): an Android Facebook /
+  // Instagram buyer who taps Buy Now lands here in Chrome with the in-app
+  // tab's opt-out choice and Meta browser ids in the URL (tb_dnsps, tb_fbc,
+  // tb_fbp). Restore them before anything reads cookies, so the pixel, the
+  // server copy and the Purchase all match the original ad click. Only
+  // well-formed values; the opt-out is restored first and wins.
+  try {
+    var hsp = new URLSearchParams(window.location.search);
+    if (hsp.get('tb_ho') && /^(www\.)?teeboxmarket\.com$/.test(location.hostname)) {
+      if (hsp.get('tb_dnsps') === '1') {
+        try { localStorage.setItem('tb_dnsps', '1'); } catch (_) {}
+        document.cookie = 'tb_dnsps=1; max-age=31536000; path=/; domain=.teeboxmarket.com; SameSite=Lax; Secure';
+      } else {
+        var hfbc = hsp.get('tb_fbc') || '', hfbp = hsp.get('tb_fbp') || '';
+        if (/^fb\.1\.\d{10,14}\.[A-Za-z0-9_-]{8,500}$/.test(hfbc)) {
+          document.cookie = '_fbc=' + hfbc + '; max-age=7776000; path=/; domain=.teeboxmarket.com; SameSite=Lax; Secure';
+        }
+        if (/^fb\.1\.\d{10,14}\.\d{5,25}$/.test(hfbp) && !/(?:^|; )_fbp=/.test(document.cookie)) {
+          document.cookie = '_fbp=' + hfbp + '; max-age=7776000; path=/; domain=.teeboxmarket.com; SameSite=Lax; Secure';
+        }
+      }
+      var hph = hsp.get('tb_ph') || '';
+      if (/^[A-Za-z0-9_.:-]{8,120}$/.test(hph)) window.__tbPhBoot = hph;
+    }
+  } catch (_) {}
   try {
     var optedOut = navigator.globalPrivacyControl === true ||
       (function () { try { return localStorage.getItem('tb_dnsps') === '1'; } catch (_) { return false; } })() ||
@@ -339,6 +365,9 @@ window.__phDeferLoad = function(load) {
       // watching the replays. If we want them back, turn them on AFTER load
       // at idle and sample (e.g. 10% of sessions), never on every view.
       disable_session_recording: true,
+      // 2026-12-19: a Chrome tab opened by the Android in-app handoff keeps the
+      // in-app tab's anonymous id, so the funnel reads as one shopper.
+      ...(window.__tbPhBoot ? { bootstrap: { distinctID: window.__tbPhBoot } } : {}),
     });
     // Attach the standard property bag ONCE — every subsequent
     // posthog.capture() inherits these without per-call duplication.
@@ -1496,7 +1525,7 @@ window.tbEvent = function (name, surface) {
   .ship-est button { min-height: 40px; padding: 0 16px; border: 1.5px solid var(--green-700); border-radius: 50px; background: var(--white); color: var(--green-700); font: inherit; font-weight: 600; cursor: pointer; }
   .ship-est button:disabled { opacity: .5; cursor: default; }
   .ship-est-note { font-size: 12.5px; color: var(--gray-600); }
-  .co-top { order: -2; background: var(--green-50); border: 1px solid var(--green-200); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 14px; }
+  .co-top { background: var(--green-50); border: 1px solid var(--green-200); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 14px; }
   .co-top[hidden], .co-top-zip[hidden], .co-top-iab[hidden] { display: none; }
   .co-top-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .co-top-label { font-size: 13px; font-weight: 700; color: var(--gray-900); }
@@ -3311,13 +3340,111 @@ window.tbEvent = function (name, surface) {
   #checkoutBackdrop .modal-footer { flex: 0 0 auto; padding-top: 1rem; border-top: 1px solid var(--gray-200); background: var(--white); }
   /* r488: guests pay by card or wallet; Link is off in their form */
   body.guest-checkout .co-badge-link { display: none; }
-  /* r444: on a short phone screen the guest's email box is the first thing in
-     checkout (it sat below the fold while Pay said "Enter your email"). */
-  @media (max-width: 600px) and (max-height: 900px) {
-    body.guest-checkout #checkoutBackdrop .modal-body { display: flex; flex-direction: column; }
-    body.guest-checkout #checkoutBackdrop .modal-body > * { flex-shrink: 0; }
-    body.guest-checkout #checkoutBackdrop #guestCoRows { order: -1; }
+  /* 2026-12-19 checkout redesign (also the guest "Order placed" sheet):
+     off-white, dark green, gold only as a hairline; Playfair for the title and
+     total; one column; 44px+ targets; space reserved for every Stripe field so
+     nothing jumps while it loads. Replaces r444's "email first" reorder: the
+     summary is short now, and express pay + email sit right under it. */
+  .co-v2.modal { background: var(--cream); }
+  .co-v2 .modal-header { background: var(--cream); padding: 14px 16px 12px 20px; border-bottom: 1px solid var(--gray-200); box-shadow: inset 0 -2px 0 -1px var(--gold-400); }
+  .co-v2 .modal-title { color: var(--green-900); font-size: 1.3rem; }
+  .co-v2 .modal-close { color: var(--green-800); }
+  .co-v2 .modal-body { padding: 16px 20px 8px; }
+  .co-item { display: flex; gap: 14px; align-items: center; background: var(--white); border: 1px solid var(--gray-200); border-radius: 14px; padding: 10px; }
+  .co-item-img { width: 64px; height: 64px; flex: 0 0 64px; border-radius: 10px; overflow: hidden; margin: 0; }
+  .co-item-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .co-item-info { min-width: 0; }
+  .co-item-title { font-family: var(--font-display); font-size: 1.05rem; font-weight: 700; line-height: 1.3; color: var(--green-900); margin: 0 0 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .co-item-meta, .co-item-seller { font-size: 13px; color: var(--gray-600); margin: 0; line-height: 1.4; }
+  .co-ships { font-size: 13px; font-weight: 600; color: var(--green-700); margin: 10px 2px 12px; }
+  .co-ships .ship-how { font-weight: 400; color: var(--gray-600); }
+  .co-sum { background: var(--white); border: 1px solid var(--gray-200); border-radius: 14px; padding: 10px 14px 12px; margin-bottom: 18px; }
+  .co-sum-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; color: var(--gray-700); padding: 3px 0; font-variant-numeric: tabular-nums; }
+  .co-sum-row[hidden] { display: none; }
+  .co-sum-total { border-top: 1px solid var(--gray-200); margin-top: 6px; padding-top: 10px; color: var(--green-900); font-weight: 600; }
+  .co-sum-total > span:last-child { font-family: var(--font-display); font-size: 1.6rem; font-weight: 700; color: var(--green-900); }
+  .co-v2 .co-top { background: none; border: 0; padding: 0; margin: 4px 0 0; }
+  .co-v2 .co-top-row { display: none; }
+  .co-v2 .co-top-zip { margin: 8px 0 0; }
+  .co-v2 .co-top-zip label { font-size: 13px; color: var(--gray-600); }
+  .co-v2 .co-top-msg:empty { display: none; }
+  .co-express[hidden] { display: none; }
+  .co-express-slot { position: relative; min-height: 48px; }
+  .co-skel { border-radius: 10px; background: linear-gradient(90deg, var(--gray-100) 25%, var(--gray-200) 37%, var(--gray-100) 63%); background-size: 400% 100%; animation: paySkelShimmer 1.4s ease infinite; }
+  .co-skel-48 { height: 48px; position: absolute; inset: 0; }
+  .co-skel[hidden] { display: none; }
+  .co-or { display: flex; align-items: center; gap: 12px; color: var(--gray-500); font-size: 12.5px; margin: 16px 0 8px; }
+  .co-or::before, .co-or::after { content: ''; flex: 1; height: 1px; background: var(--gray-200); }
+  .co-field { margin-bottom: 18px; }
+  .co-v2 .co-label, .co-v2 .guest-co-label { font-size: 13px; font-weight: 600; color: var(--green-900); margin-bottom: 8px; text-transform: none; letter-spacing: 0; }
+  .co-v2 .guest-co-rows { margin-bottom: 18px; }
+  .co-v2 .guest-co-label { display: none; } /* Stripe's email field carries its own label */
+  .co-field-error { color: var(--red-500); font-size: 13px; line-height: 1.4; margin-top: 6px; }
+  .co-field-error:empty { display: none; }
+  /* Reserve each Stripe field's height while it loads (measured, 390px wide). */
+  body.co-loading .co-slot-email { min-height: 44px; }
+  body.co-loading .co-slot-addr { min-height: 128px; }
+  #checkoutBackdrop .modal-footer.co-foot, .co-v2 .modal-footer.co-foot { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 20px calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--cream); border-top: 1px solid var(--gray-200); }
+  .co-consent { font-size: 12.5px; line-height: 1.4; color: var(--gray-700); text-align: center; margin: 0 0 2px; }
+  .co-consent a { color: var(--green-700); text-decoration: underline; }
+  .co-v2 .co-pay { width: 100%; flex: 0 0 auto; min-height: 52px; font-size: 17px; border-radius: 12px; background: var(--green-800); }
+  .co-v2 .co-pay:hover:not(:disabled) { background: var(--green-700); }
+  .co-v2 .co-pay:disabled { background: var(--gray-200); color: var(--gray-600); }
+  .co-trust { display: flex; justify-content: center; align-items: center; gap: 6px; text-align: center; font-size: 12px; color: var(--gray-600); margin: 2px 0 0; }
+  .co-trust [data-ico] { width: 13px; height: 13px; display: inline-flex; color: var(--gray-500); }
+  .co-trust a { color: var(--green-700); text-decoration: underline; }
+  .co-protect > summary { list-style: none; cursor: pointer; min-height: 28px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--gray-600); }
+  .co-protect > summary::-webkit-details-marker { display: none; }
+  .co-protect > summary::after { content: '▾'; margin-left: 4px; font-size: 10px; }
+  .co-protect[open] > summary::after { content: '▴'; }
+  .co-protect-body { font-size: 12.5px; color: var(--gray-700); line-height: 1.5; max-height: 30vh; overflow: auto; padding: 0 2px 6px; }
+  .co-protect-body p { margin: 0 0 6px; }
+  .co-protect-body a { color: var(--green-700); }
+  /* Phones: checkout is a full-screen sheet sized to the VISIBLE area (dvh).
+     The shared 92vh bottom-sheet rule measures past in-app browser toolbars
+     (Facebook/Instagram on Android), which can hide the pinned Pay button. */
+  @media (max-width: 600px) {
+    #checkoutBackdrop { padding: 0 !important; align-items: stretch !important; }
+    #checkoutBackdrop .modal.co-v2 { width: 100% !important; max-width: 100% !important; height: 100vh !important; height: 100dvh !important; max-height: 100dvh !important; border-radius: 0 !important; overflow: hidden !important; }
+    .co-v2 .modal-header { padding: max(10px, env(safe-area-inset-top, 0px)) 10px 10px 16px; }
+    .co-v2 .modal-body { padding: 12px 16px 8px; }
+    #checkoutBackdrop .modal-footer.co-foot { padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); gap: 4px; }
   }
+  /* Short phone screens: tighten so the total and the wallet button sit above the fold. */
+  @media (max-width: 600px) and (max-height: 760px) {
+    .co-item { padding: 8px; gap: 12px; }
+    .co-item-img { width: 52px; height: 52px; flex-basis: 52px; }
+    .co-item-title { -webkit-line-clamp: 1; font-size: 1rem; }
+    .co-ships { margin: 8px 2px 10px; font-size: 12.5px; }
+    .co-sum { padding: 8px 12px 10px; margin-bottom: 14px; }
+    .co-sum-total { padding-top: 8px; }
+    .co-sum-total > span:last-child { font-size: 1.4rem; }
+    .co-v2 .co-pay { min-height: 48px; }
+    .co-protect > summary { min-height: 24px; }
+  }
+  /* Narrow phones (360-400px): keep one-line rows. */
+  @media (max-width: 400px) {
+    .co-v2 .modal-title { font-size: 1.15rem; }
+    .co-ships { font-size: 12px; }
+    .co-trust { font-size: 11.5px; gap: 4px; white-space: nowrap; }
+    .co-trust [data-ico] { width: 11px; height: 11px; }
+  }
+  /* Phones: the ZIP box takes the row so "ZIP for exact shipping" isn't cut off; the label stays for screen readers. */
+  @media (max-width: 600px) {
+    .co-v2 .co-top-zip label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .co-v2 .co-top-zip { display: flex; gap: 8px; }
+    .co-v2 .co-top-zip input { flex: 1 1 auto; width: auto; min-width: 0; }
+  }
+  .co-done .modal-body { padding: 24px 20px calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .co-done-check { width: 52px; height: 52px; border-radius: 50%; background: var(--green-50); color: var(--green-700); display: flex; align-items: center; justify-content: center; margin: 0 auto 10px; box-shadow: 0 0 0 1px var(--gold-300); }
+  .co-done-title { font-family: var(--font-display); font-size: 1.5rem; color: var(--green-900); text-align: center; margin: 0 0 4px; }
+  .co-done-sub { text-align: center; font-size: 14px; color: var(--gray-600); margin: 0 0 16px; }
+  .co-done .co-sum { margin: 12px 0 16px; }
+  .co-next-title { font-size: 14px; font-weight: 700; color: var(--green-900); margin: 0 0 6px; }
+  .co-next { margin: 0 0 14px; padding-left: 20px; font-size: 14px; color: var(--gray-700); line-height: 1.6; }
+  .co-done-mail { font-size: 13.5px; color: var(--gray-700); background: var(--white); border: 1px solid var(--gray-200); border-radius: 12px; padding: 10px 12px; margin: 0 0 16px; line-height: 1.5; }
+  .co-done-mail:empty { display: none; }
+  #coDoneBackdrop { z-index: 320; }
 
   /* PRODUCT DETAIL MODAL */
   /* Safe-area padding (#3): on notched iPhones with viewport-fit=cover the
@@ -9639,160 +9766,150 @@ window.tbEvent = function (name, surface) {
   </div>
 </section>
 
-<!-- STRIPE CHECKOUT MODAL — Payment Element (Apple Pay / Google Pay / Link / Card) -->
+<!-- STRIPE CHECKOUT MODAL — 2026-12-19 redesign, one column: what you're buying,
+     one clear total, express pay (guests, js/checkout-guest.js), email, card,
+     ship-to. Pinned footer: the 18+ tick, Pay, one trust line, buyer protection
+     (collapsed). Every id the signed-in path, js/ship-info.js and
+     js/checkout-guest.js use is kept. -->
 <div class="modal-backdrop" id="checkoutBackdrop" data-close-on-backdrop="close-checkout-direct">
-  <div class="modal" role="dialog" aria-modal="true" aria-label="Checkout" style="max-width:480px">
+  <div class="modal co-v2" role="dialog" aria-modal="true" aria-labelledby="coTitle" style="max-width:480px">
     <div class="modal-header">
-      <span class="modal-title">Complete Purchase</span>
+      <span class="modal-title" id="coTitle">Checkout</span>
       <button class="modal-close" data-action="close-checkout-direct" aria-label="Close" data-ico="close"></button>
     </div>
     <div class="modal-body">
-      <!-- Total before any typing + the in-app-browser way out (js/ship-info.js, js/checkout-guest.js) -->
-      <div class="co-top" id="coTop" hidden>
-        <div class="co-top-row">
-          <div><div class="co-top-label" id="coTopLabel">Total</div><div class="co-top-sub" id="coTopSub"></div></div>
-          <div class="co-top-total" id="coTopTotal"></div>
-        </div>
-        <form class="ship-est co-top-zip" id="coTopZip" hidden>
-          <label for="coTopZipInput">Your ZIP</label>
-          <input id="coTopZipInput" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="ZIP code" />
-          <button type="submit">Update</button>
-        </form>
-        <div class="co-top-msg" id="coTopMsg" role="status" aria-live="polite"></div>
-        <div class="co-top-iab" id="guestIabHint" hidden>
-          <button type="button" class="co-top-link" data-action="iab-open-browser"><span id="guestIabBtnLabel">Open in Safari for Apple Pay</span></button>
-          <p class="guest-iab-sub" id="guestIabHint2" hidden>If nothing opened: tap the three dots at the top right, then Open in browser. The link is copied.</p>
+      <!-- What you're buying -->
+      <div class="co-item">
+        <div class="modal-emoji placeholder-art co-item-img" id="checkoutEmoji"></div>
+        <div class="co-item-info">
+          <h3 id="checkoutName" class="co-item-title">Item</h3>
+          <p id="checkoutMeta" class="co-item-meta"></p>
+          <p id="checkoutSeller" class="co-item-seller"></p>
         </div>
       </div>
-      <div class="modal-product">
-        <div class="modal-emoji placeholder-art" id="checkoutEmoji" style="border-radius:8px"></div>
-        <div class="modal-info">
-          <h3 id="checkoutName">Item</h3>
-          <p id="checkoutMeta"></p>
-          <p id="checkoutSeller" style="margin:4px 0 0;font-size:12.5px;color:var(--gray-600);"></p>
+      <p class="co-ships">Ships in 3 business days · tracked · <a class="ship-how" href="/shipping/" target="_blank" rel="noopener">How shipping works</a></p>
+
+      <!-- One clear total. Server numbers only (Structure 2): live-rate items
+           (clubs, bags) show an estimate until the address is in. -->
+      <div class="co-sum" aria-live="polite">
+        <div class="co-sum-row"><span id="checkoutItemLabel">Item</span><span id="checkoutItemPrice">$0.00</span></div>
+        <div class="co-sum-row"><span id="checkoutShipLabel">Shipping</span><span id="checkoutShipPrice">—</span></div>
+        <div class="co-sum-row" id="checkoutProtRow" style="display:none;"><span>Protection</span><span id="checkoutProtPrice"></span></div>
+        <div class="co-sum-row co-sum-total"><span>Total</span><span id="checkoutTotal">$0.00</span></div>
+        <!-- ZIP estimate + the in-app-browser way out (js/ship-info.js, js/checkout-guest.js) -->
+        <div class="co-top" id="coTop" hidden>
+          <div class="co-top-row">
+            <div><div class="co-top-label" id="coTopLabel">Total</div><div class="co-top-sub" id="coTopSub"></div></div>
+            <div class="co-top-total" id="coTopTotal"></div>
+          </div>
+          <form class="ship-est co-top-zip" id="coTopZip" hidden>
+            <label for="coTopZipInput">Shipping to ZIP</label>
+            <input id="coTopZipInput" name="postal-code" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="shipping postal-code" maxlength="5" placeholder="ZIP for exact shipping" />
+            <button type="submit">Update</button>
+          </form>
+          <div class="co-top-msg" id="coTopMsg" role="status" aria-live="polite"></div>
+          <div class="co-top-iab" id="guestIabHint" hidden>
+            <button type="button" class="co-top-link" data-action="iab-open-browser"><span id="guestIabBtnLabel">Open in Safari for Apple Pay</span></button>
+            <p class="guest-iab-sub" id="guestIabHint2" hidden>If nothing opened: tap the three dots at the top right, then Open in browser. The link is copied.</p>
+          </div>
         </div>
       </div>
 
-      <!-- Order summary: itemized so buyer sees exactly what's charged -->
-      <div style="background:var(--gray-100);border-radius:var(--radius-md);padding:14px 16px;margin-bottom:1rem;">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:13.5px;color:var(--gray-700);margin-bottom:6px;">
-          <span id="checkoutItemLabel">Item</span>
-          <span id="checkoutItemPrice">$0.00</span>
+      <!-- Express pay: Apple Pay / Google Pay (guests). Shown only when this
+           browser can use one; the 48px is reserved before Stripe draws it. -->
+      <div class="co-express" id="coExpress" hidden>
+        <div class="co-express-slot">
+          <div id="express-element"></div>
+          <div class="co-skel co-skel-48" id="coExpressSkel" aria-hidden="true"></div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;color:var(--gray-500);margin-bottom:6px;">
-          <span>Buyer fees</span>
-          <span>None</span>
-        </div>
-        <!-- Structure 2: buyer pays shipping. Flat tiers fill in when the
-             PaymentIntent is created; live-rate categories (clubs, bags)
-             show "—" until the address is complete and
-             updateCheckoutShipping returns the carrier rate. -->
-        <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;color:var(--gray-500);margin-bottom:10px;">
-          <span id="checkoutShipLabel">Shipping</span>
-          <span id="checkoutShipPrice">—</span>
-        </div>
-        <!-- Items over $100 ship protected: its own row (2026-11-23). -->
-        <div id="checkoutProtRow" style="display:none;justify-content:space-between;align-items:baseline;font-size:12.5px;color:var(--gray-500);margin-bottom:10px;">
-          <span>Protection</span>
-          <span id="checkoutProtPrice"></span>
-        </div>
-        <hr style="border:none;border-top:1px solid var(--gray-200);margin:8px 0 10px;" />
-        <div style="display:flex;justify-content:space-between;align-items:baseline;">
-          <span style="font-size:13px;font-weight:600;color:var(--gray-700);text-transform:uppercase;letter-spacing:0.4px;">Total</span>
-          <span style="font-family:var(--font-display);font-size:1.7rem;font-weight:800;color:var(--gray-900);" id="checkoutTotal">$0.00</span>
-        </div>
-      </div>
-      <p style="font-size:12.5px;margin:-6px 0 14px;"><a class="ship-how" href="/shipping/" target="_blank" rel="noopener">How shipping works</a></p>
-
-      <!-- Delivery expectation: 3 business days, tracked. Says nothing about
-           insurance: protection is its own line when an item has it. -->
-      <div style="font-size:12px;color:var(--gray-600);line-height:1.45;margin-bottom:14px;">
-        Ships within 3 business days · tracked
+        <div class="co-field-error" id="coExpressError" role="alert"></div>
+        <div class="co-or"><span>or pay with card</span></div>
       </div>
 
-      <!-- Dispute-window callout (r185 de-brand) -->
-      <div style="background:var(--green-50);border:1px solid var(--green-200);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:flex-start;">
-        <span data-ico="shield" style="color:var(--green-700);flex-shrink:0;margin-top:1px;"></span>
-        <div style="font-size:12.5px;color:var(--green-700);line-height:1.45;">
-          <strong style="display:block;font-size:13px;margin-bottom:2px;color:var(--green-700);">7-Day Dispute Window</strong>
-          If your item never ships, never arrives, or arrives not as described, open a dispute within 7 days of delivery. TeeBox reviews every case and works with the seller; refunds are issued through Stripe at TeeBox's discretion. <a href="/refunds.html" target="_blank" rel="noopener" style="color:var(--green-700);text-decoration:underline;font-weight:600;">How disputes work</a>
-        </div>
-      </div>
-
-      <!-- Stripe Address Element — captures shipping address.
-           Required: privacy.html promises we collect shipping addresses,
-           and the backend reads pi.shipping in handlePaymentSucceeded. -->
       <!-- r421 guest checkout (web only): email (Stripe Link-aware) instead of
            a sign-up wall. Hidden for signed-in buyers and in the iOS app. -->
-      <div class="modal-input-row guest-co-rows" id="guestCoRows" hidden>
-        <div class="guest-co-label">Email</div>
-        <div id="guest-email-element"></div>
+      <div class="modal-input-row guest-co-rows co-field" id="guestCoRows" hidden>
+        <div class="guest-co-label co-label">Email</div>
+        <div class="co-slot co-slot-email"><div id="guest-email-element"></div></div>
         <p class="guest-co-note">For your receipt and tracking. No account needed.</p>
       </div>
 
-      <div class="modal-input-row" id="checkoutShipRow" style="margin-bottom:14px;">
-        <div style="font-size:12px;font-weight:700;color:var(--gray-700);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px;">Ship to</div>
-        <div id="address-element" style="min-height:48px;"></div>
-      </div>
-
-      <!-- Stripe Payment Element — auto-renders Apple Pay, Google Pay, Link, Card -->
-      <div class="modal-input-row" style="margin-bottom:10px;">
-        <!-- Loading skeleton until the Stripe Payment Element mounts (r138,
-             CRO P5). Shown/hidden by openCheckout. -->
+      <!-- Stripe Payment Element (card). Skeleton holds its space while it loads. -->
+      <div class="modal-input-row co-field">
+        <div class="co-label" id="coCardLabel">Card</div>
         <div id="payment-skeleton" class="pay-skeleton" aria-hidden="true">
           <div class="pay-skel-bar"></div>
           <div class="pay-skel-bar short"></div>
           <div class="pay-skel-note">Loading secure payment…</div>
         </div>
         <div id="payment-element" style="min-height:48px;"></div>
-        <div id="card-errors" role="alert" aria-live="polite" style="color:var(--red-500);font-size:13px;margin-top:8px;min-height:18px;"></div>
+        <div id="card-errors" class="co-field-error" role="alert" aria-live="polite"></div>
       </div>
 
-      <!-- PCI / "card details never stored" reassurance -->
-      <div style="font-size:11.5px;color:var(--gray-500);line-height:1.45;margin-bottom:6px;display:flex;gap:6px;align-items:flex-start;">
-        <span data-ico="lock" aria-hidden="true" style="color:var(--gray-500);flex-shrink:0;margin-top:1px;"></span>
-        <span>Your card details are never stored on our servers. Payments are processed directly by Stripe over an encrypted connection.</span>
+      <!-- Stripe Address Element (with address autocomplete). privacy.html
+           promises we collect shipping addresses; handlePaymentSucceeded reads
+           pi.shipping. -->
+      <div class="modal-input-row co-field" id="checkoutShipRow">
+        <div class="co-label">Ship to</div>
+        <div class="co-slot co-slot-addr"><div id="address-element" style="min-height:48px;"></div></div>
+        <div id="coAddrError" class="co-field-error" role="alert" aria-live="polite"></div>
       </div>
     </div>
-    <div class="modal-footer" style="flex-direction:column;align-items:stretch;gap:10px;">
-      <!-- r437: 18+ to buy, asked once per account (server: buyerAge18At).
-           In the pinned footer, right above Pay, so it can't be covered. -->
-      <div id="checkoutAgeRow" style="display:none;">
-        <label class="sell-terms-check" style="font-size:14px;font-weight:500;color:var(--gray-800);text-transform:none;letter-spacing:normal;margin:0;min-height:32px;align-items:center;">
-          <input type="checkbox" id="checkoutAge18Checkbox" style="width:20px;height:20px;margin:0;flex-shrink:0;accent-color:var(--green-700);" />
-          <span>I'm 18 or older.</span>
-        </label>
-        <div id="checkoutAgeError" role="alert" style="display:none;color:var(--red-500);font-size:13px;margin-top:4px;"></div>
+    <div class="modal-footer co-foot">
+      <!-- 2026-12-19: 18+ and Terms, confirmed by paying (no checkbox). The
+           order records this wording's version: functions/lib/walletQuote.js
+           AGE_TEXT "co-2026-12-19". Change the words → add a new version there. -->
+      <div id="checkoutAgeRow">
+        <p class="co-consent">By paying, you confirm you’re 18 or older and agree to the <a href="/terms.html" target="_blank" rel="noopener">Terms</a>.</p>
+        <div id="checkoutAgeError" class="co-field-error" role="alert" style="display:none;"></div>
       </div>
-      <div style="display:flex;gap:10px;width:100%;">
-        <button class="btn-full ghost" data-action="close-checkout-direct" style="flex:1;">Cancel</button>
-        <button class="btn-full green" id="payBtn" data-action="confirm-payment" style="flex:2;">Pay Now</button>
+      <button class="btn-full green co-pay" id="payBtn" data-action="confirm-payment">Pay Now</button>
+      <p class="co-trust"><span data-ico="lock" aria-hidden="true"></span><span>Secure payment by Stripe · <a href="/refunds" target="_blank" rel="noopener">Report a problem within 7 days</a></span></p>
+      <!-- Buyer protection, collapsed. The text is the FAQ's own answer
+           (content/faq.json "not-as-described"), stamped by
+           scripts/sync-faq.mjs, so checkout and the FAQ can't drift. -->
+      <details class="co-protect">
+        <summary>How buyer protection works</summary>
+        <div class="co-protect-body">
+<!-- tb-faq-snippet:not-as-described:start -->
+<p>Open the order and tap <strong>Report a problem</strong> within 7 days of delivery. The seller and TeeBox are notified by email right away, and we work it out with you and the seller. Depending on the facts, the outcome is a full or partial refund, a return followed by a refund, or no refund where the item matches the listing. Change-of-mind returns aren't covered. Refunds go back to your original payment method.</p><p>The <a href="/refunds">Refund and Returns Policy</a> has the full rules: what a dispute covers, how to open one, and refund timing.</p>
+<!-- tb-faq-snippet:not-as-described:end -->
+        </div>
+      </details>
+      <!-- r444 wallet badges: kept for tbWalletBadges(); the express button replaces them. -->
+      <span id="coBadgeApple" hidden></span><span id="coBadgeGoogle" hidden></span>
+    </div>
+  </div>
+</div>
+
+<!-- 2026-12-19: guest order placed. Filled by js/checkout-guest.js. -->
+<div class="modal-backdrop" id="coDoneBackdrop" data-close-on-backdrop="close-co-done">
+  <div class="modal co-v2 co-done" role="dialog" aria-modal="true" aria-labelledby="coDoneTitle" style="max-width:440px">
+    <div class="modal-body">
+      <div class="co-done-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+      <h2 class="co-done-title" id="coDoneTitle">Order placed</h2>
+      <p class="co-done-sub" id="coDoneSub">Your payment went through and the seller has been told.</p>
+      <div class="co-item">
+        <div class="modal-emoji co-item-img" id="coDoneImg"></div>
+        <div class="co-item-info">
+          <h3 class="co-item-title" id="coDoneName"></h3>
+          <p class="co-item-meta" id="coDoneMeta"></p>
+        </div>
       </div>
-      <!-- Secured-by-Stripe badge directly under Pay button -->
-      <div style="display:flex;align-items:center;justify-content:center;gap:6px;font-size:11.5px;color:var(--gray-500);font-weight:600;letter-spacing:0.3px;">
-        <span data-ico="lock" style="color:var(--gray-500);width:14px;height:14px;display:inline-flex;"></span>
-        <span>SECURED BY</span>
-        <!-- Stripe mark, inlined. Stripe publishes brand assets for exactly
-             this use (indicating Stripe-processed payments), so unlike a
-             third-party product logo this is sanctioned. Inlined rather than
-             a remote SVG to match the payment-mark row below and avoid
-             widening the CSP. Brand colour #635BFF per Stripe guidelines. -->
-        <svg viewBox="0 0 24 24" role="img" aria-label="Stripe" focusable="false"
-             style="width:13px;height:13px;flex-shrink:0;fill:#635BFF;display:inline-block;vertical-align:-1px;">
-          <path d="M13.976 9.15c-2.172-.806-3.356-1.426-3.356-2.409 0-.831.683-1.305 1.901-1.305 2.227 0 4.515.858 6.09 1.631l.89-5.494C18.252.975 15.697 0 12.165 0 9.667 0 7.589.654 6.104 1.872 4.56 3.147 3.757 4.992 3.757 7.218c0 4.039 2.467 5.76 6.476 7.219 2.585.92 3.445 1.574 3.445 2.583 0 .98-.84 1.545-2.354 1.545-1.875 0-4.965-.921-6.99-2.109l-.9 5.555C5.175 22.99 8.385 24 11.714 24c2.641 0 4.843-.624 6.328-1.813 1.664-1.305 2.525-3.236 2.525-5.732 0-4.128-2.524-5.851-6.594-7.305h.003z"/>
-        </svg>
-        <span style="color:#635BFF;">STRIPE</span>
+      <div class="co-sum">
+        <div class="co-sum-row"><span>Item</span><span id="coDoneItem"></span></div>
+        <div class="co-sum-row"><span>Shipping</span><span id="coDoneShip"></span></div>
+        <div class="co-sum-row" id="coDoneProtRow" hidden><span>Protection</span><span id="coDoneProt"></span></div>
+        <div class="co-sum-row co-sum-total"><span>Total paid</span><span id="coDoneTotal"></span></div>
       </div>
-      <!-- Trust row: payment method marks (text glyphs — keeps CSP simple, no remote SVG) -->
-      <div style="display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--gray-100);padding:10px 0 2px;">
-        <!-- r444: shown by tbWalletBadges() only when this device offers them. -->
-        <span id="coBadgeApple" hidden style="font-size:10px;font-weight:700;color:var(--gray-700);background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">Pay</span>
-        <span id="coBadgeGoogle" hidden style="font-size:10px;font-weight:700;color:var(--gray-700);background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">G Pay</span>
-        <span style="font-size:10px;font-weight:800;color:#1a1f71;background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.5px;">VISA</span>
-        <span style="font-size:10px;font-weight:800;color:#eb001b;background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">MC</span>
-        <span style="font-size:10px;font-weight:800;color:#006fcf;background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">AMEX</span>
-        <span class="co-badge-link" style="font-size:10px;font-weight:700;color:var(--gray-700);background:var(--white);border:1px solid var(--gray-200);border-radius:4px;padding:3px 7px;letter-spacing:0.3px;">Link</span>
-      </div>
+      <h3 class="co-next-title">What happens next</h3>
+      <ol class="co-next">
+        <li>The seller ships within 3 business days.</li>
+        <li>We email you the tracking number when it ships.</li>
+        <li>If anything's wrong, report a problem within 7 days of delivery.</li>
+      </ol>
+      <p class="co-done-mail" id="coDoneMail"></p>
+      <button type="button" class="btn-full green co-pay" data-action="close-co-done">Done</button>
     </div>
   </div>
 </div>
@@ -10133,9 +10250,11 @@ async function mountPaymentElement(product) {
         // line — without it the charge stays item-only (stale-client
         // honesty guard) and the platform absorbs the label.
         shippingAware: true,
-        // r437: ageGate 2 = the 18+ box sits above Pay on this same screen and
-        // is recorded (confirmBuyerAge18) before paying.
+        // r437: ageGate 2 = 18+ is confirmed on this same screen and recorded
+        // (confirmBuyerAge18) before paying. 2026-12-19: by paying (no box);
+        // the order keeps which wording was shown.
         ageGate: 2,
+        ageConfirmVersion: window.TB_AGE_CONFIRM_VERSION || 'co-2026-12-19',
         // Offer-priced checkout: when present the server prices the item
         // from the frozen offer (never listing.ask) and forces qty 1.
         ...(product.__offerId ? { offerId: String(product.__offerId) } : {}),
@@ -10722,6 +10841,13 @@ window.openCheckout = async function(productId, qty, opts) {
   if (p.status === 'sold')   { showToast('Sorry, this listing has already sold.'); return; }
   if (window.isListingPendingNow && window.isListingPendingNow(p)) { showToast('Another buyer is checking out. Try again in a few minutes.'); return; }
 
+  // 2026-12-19: an Android Facebook / Instagram guest pays in Chrome, where
+  // Google Pay works (it doesn't in the in-app browser). Only on the Buy Now
+  // tap itself. js/checkout-guest.js decides and hands off; when it does, this
+  // tab stops here, and it reopens this checkout itself if Chrome never opens.
+  if (__guestCo && opts && opts.__tapped && !opts.__noHandoff && !opts.__handoff && !opts.__retry &&
+      typeof window.tbTryChromeHandoff === 'function' && window.tbTryChromeHandoff(p, qty)) return;
+
   // Quantity comes from the detail modal stepper. Default 1; cap at remaining stock.
   // Offer-priced checkout is always single-unit and its price comes from
   // the agreed offer amount, not the sticker (the server re-validates both).
@@ -10849,7 +10975,10 @@ window.openCheckout = async function(productId, qty, opts) {
   // r278 item 2: carries an eventID so the future server leg dedupes against
   // it, the same way Purchase already does. Minted per checkout-open and
   // stashed on window so the server call can reuse the identical id.
-  window.__tbCheckoutEventId = 'ic_' + String(p.id) + '_' + Date.now().toString(36);
+  // 2026-12-19: a checkout carried over from the in-app browser (Chrome
+  // handoff, or its fallback) keeps the id minted at the Buy Now tap.
+  window.__tbCheckoutEventId = (opts && typeof opts.__icId === 'string' && /^ic_[A-Za-z0-9_]{6,80}$/.test(opts.__icId))
+    ? opts.__icId : 'ic_' + String(p.id) + '_' + Date.now().toString(36);
   window.fbTrack('InitiateCheckout', { content_ids: [String(p.id)], content_type: 'product', value: Math.round(totalDollars * 100) / 100, currency: 'USD', num_items: requestedQty },
     { eventID: window.__tbCheckoutEventId });
   }
@@ -10886,19 +11015,17 @@ window.openCheckout = async function(productId, qty, opts) {
   try { __ageKnown = localStorage.getItem('tb_age18_' + window.CURRENT_USER.uid) === '1'; } catch (_e) {}
   window.__ageNeeded = !__ageKnown;
   {
+    // 2026-12-19: the “By paying…” line shows on every checkout (it also
+    // covers the Terms); a first purchase records 18+ when Pay is tapped.
     const row = document.getElementById('checkoutAgeRow');
-    const cb = document.getElementById('checkoutAge18Checkbox');
-    if (cb) cb.checked = false;
     setAgeError('');
-    if (row) row.style.display = __ageKnown ? 'none' : '';
+    if (row) row.style.display = '';
   }
   if (!__ageKnown) {
     const forUid = window.CURRENT_USER.uid;
     window.tbBuyerAgeOnFile().then((ok) => {
       if (!ok || !window.CURRENT_USER || window.CURRENT_USER.uid !== forUid) return;
       window.__ageNeeded = false;
-      const row = document.getElementById('checkoutAgeRow');
-      if (row && !document.body.classList.contains('guest-checkout')) row.style.display = 'none';
     }).catch(() => {});
   }
   try {
@@ -10982,15 +11109,9 @@ window.confirmPayment = async function() {
   const btn = document.getElementById('payBtn');
   const originalLabel = btn.textContent;
   window.coEvent('pay_tapped', {});
-  // r437: the 18+ tick, right above this button.
+  // r437 / 2026-12-19: tapping Pay under “By paying, you confirm you’re 18 or
+  // older…” is the confirmation; a first purchase records it before paying.
   if (window.__ageNeeded) {
-    const cb = document.getElementById('checkoutAge18Checkbox');
-    if (!cb || !cb.checked) {
-      setAgeError('Tick this box to pay.');
-      window.coEvent('checkout_blocked', { step: 'pay', reason: 'age_18_not_ticked' });
-      if (cb) cb.focus();
-      return;
-    }
     btn.disabled = true;
     btn.textContent = 'One moment…';
     try {

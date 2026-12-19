@@ -6,20 +6,32 @@
  * CLOUD_FUNCTION_URL, setCheckoutError, friendlyStripeError, ...).
  *
  * GUEST CHECKOUT: a signed-out buyer on the website taps Buy Now and the
- * checkout sheet opens straight away: email, address, card/wallets, 18+.
- * Nothing is reserved while the sheet is open; the server creates the
- * PaymentIntent (and holds the listing) only when Pay is tapped — Stripe's
- * deferred-intent Payment Element. Never on the iOS app (body.is-native) —
+ * checkout sheet opens straight away. 2026-12-19 layout, top to bottom:
+ * express pay (Apple Pay / Google Pay, when this browser has one), email,
+ * card, ship-to; the 18+ tick and Pay pinned at the bottom. Nothing is
+ * reserved while the sheet is open; the server creates the PaymentIntent (and
+ * holds the listing) only when Pay — or the wallet's own Pay — is confirmed:
+ * Stripe's deferred-intent Elements. Never on the iOS app (body.is-native) —
  * the app keeps today's signed-in flow. Kill switch: GUEST_CHECKOUT_ON.
  *
  * IN-APP BROWSERS (Facebook / Instagram / Messenger / TikTok): Google blocks
  * its sign-in inside embedded browsers, so the Google button is hidden there,
  * and the sign-up sheet offers "Open in Safari/browser" with the exact
  * listing link + UTMs.
+ *
+ * CHROME HANDOFF (2026-12-19): on Android inside Facebook or Instagram, the
+ * Buy Now tap opens this checkout in Chrome instead (Google Pay works there,
+ * not in the in-app browser), carrying the listing, the ad's UTMs + fbclid,
+ * the Meta browser ids (_fbc/_fbp), the InitiateCheckout event id, the
+ * PostHog id and the opt-out choice. If Chrome doesn't open, the checkout
+ * opens here as before. Kill switch: HANDOFF_ON.
  */
 (function () {
   'use strict';
   const GUEST_CHECKOUT_ON = true;
+  const HANDOFF_ON = true;
+  const WALLET_QUOTE_MS = 9000; // Stripe allows 20 s to answer the sheet; give up well before
+  const EXPRESS_ON = true;
 
   // ── In-app browser detection ──────────────────────────────────────────
   // Real UA markers: Facebook "FBAN/FBIOS" (iOS) or "FBAV"/"FB_IAB" (Android),
@@ -34,10 +46,11 @@
     return null;
   }
   const isIOS = (ua) => /iPhone|iPad|iPod/i.test(String(ua || ''));
+  const isAndroid = (ua) => /Android/i.test(String(ua || ''));
   window.tbIabName = iabName;
   window.tbInAppBrowser = () => iabName(navigator.userAgent);
 
-  // Keep the landing UTMs for the "open in browser" link.
+  // Keep the landing UTMs for the "open in browser" link and the handoff.
   const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'ttclid'];
   try {
     const sp = new URLSearchParams(location.search);
@@ -45,6 +58,12 @@
     UTM_KEYS.forEach((k) => { const v = sp.get(k); if (v) got[k] = v.slice(0, 200); });
     if (Object.keys(got).length) sessionStorage.setItem('tb_landing_utm', JSON.stringify(got));
   } catch (_e) {}
+  function landingUtm() {
+    let utm = {};
+    try { utm = JSON.parse(sessionStorage.getItem('tb_landing_utm') || '{}') || {}; } catch (_e) {}
+    try { new URLSearchParams(location.search).forEach((v, k) => { if (UTM_KEYS.includes(k)) utm[k] = v; }); } catch (_e) {}
+    return utm;
+  }
 
   function currentDeepLink() {
     const u = new URL('https://teeboxmarket.com/');
@@ -53,9 +72,7 @@
     if (!id && window.checkoutProduct && window.checkoutProduct.id) id = String(window.checkoutProduct.id);
     if (!id) { try { id = new URLSearchParams(location.search).get('listing'); } catch (_e) {} }
     if (id) u.searchParams.set('listing', id);
-    let utm = {};
-    try { utm = JSON.parse(sessionStorage.getItem('tb_landing_utm') || '{}') || {}; } catch (_e) {}
-    try { new URLSearchParams(location.search).forEach((v, k) => { if (UTM_KEYS.includes(k)) utm[k] = v; }); } catch (_e) {}
+    const utm = landingUtm();
     Object.keys(utm).forEach((k) => u.searchParams.set(k, utm[k]));
     return u.toString();
   }
@@ -136,10 +153,147 @@
   window.tbGuestCheckoutEligible = () => GUEST_CHECKOUT_ON && (guestFlagOn() || guestTester()) &&
     !window.CURRENT_USER && !isNative();
 
-  let G = null; // per-open guest state
-
   const $ = (id) => document.getElementById(id);
   const fmtC = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const setText = (id, t) => { const el = $(id); if (el) el.textContent = t || ''; };
+
+  // ── Chrome handoff (Android Facebook / Instagram) ─────────────────────
+  // PostHog, sent at once: the in-app tab may lose focus right after.
+  function hoEvent(name, props) {
+    try {
+      const ph = window.posthog;
+      if (!ph || typeof ph.capture !== 'function') return;
+      const base = { platform: 'web', iab: iabName(navigator.userAgent), guest: !window.CURRENT_USER };
+      ph.capture(name, Object.assign(base, props || {}), { send_instantly: true });
+    } catch (_e) { /* never block checkout on analytics */ }
+  }
+  const handoffOff = () => {
+    try {
+      return new URLSearchParams(location.search).get('tb_ho_fail') === '1' || sessionStorage.getItem('tb_ho_off') === '1';
+    } catch (_e) { return false; }
+  };
+  /** Android + Facebook/Instagram in-app browser (UA: FBAN / FBAV / Instagram). */
+  function handoffEligible() {
+    const ua = navigator.userAgent;
+    return HANDOFF_ON && isAndroid(ua) && /FBAN|FBAV|FB_IAB|Orca-Android|Messenger|Instagram/i.test(ua) && !isNative() && !handoffOff();
+  }
+  window.tbHandoffEligible = handoffEligible;
+
+  // Everything Chrome needs to carry on as the same shopper from the same ad
+  // click. Opted-out shoppers carry the opt-out and no Meta ids.
+  function handoffUrl(p, qty, ho, ic, extra) {
+    const u = new URL('https://teeboxmarket.com/');
+    u.searchParams.set('listing', String(p.id));
+    u.searchParams.set('co', '1');
+    if (qty > 1) u.searchParams.set('qty', String(qty));
+    const utm = landingUtm();
+    Object.keys(utm).forEach((k) => u.searchParams.set(k, String(utm[k]).slice(0, 500)));
+    u.searchParams.set('tb_ho', ho);
+    u.searchParams.set('tb_ic', ic);
+    if (window.tbMetaOptedOut && window.tbMetaOptedOut()) {
+      u.searchParams.set('tb_dnsps', '1');
+    } else {
+      const ids = (window.metaMatchIds && window.metaMatchIds()) || {};
+      if (ids.fbc) u.searchParams.set('tb_fbc', ids.fbc);
+      if (ids.fbp) u.searchParams.set('tb_fbp', ids.fbp);
+    }
+    try {
+      const d = window.posthog && typeof window.posthog.get_distinct_id === 'function' && window.posthog.get_distinct_id();
+      if (typeof d === 'string' && d) u.searchParams.set('tb_ph', d);
+    } catch (_e) {}
+    Object.keys(extra || {}).forEach((k) => u.searchParams.set(k, extra[k]));
+    return u.toString();
+  }
+
+  /**
+   * Called by openCheckout (index.html) on the Buy Now tap of an eligible
+   * guest. Returns true when it took over (this tab then stops), false to
+   * check out here. One try per listing per tab: a shopper who came back from
+   * Chrome and taps Buy Now again checks out here. No loops: Chrome itself is
+   * never eligible, and the fallback page carries tb_ho_fail=1.
+   */
+  window.tbTryChromeHandoff = function (p, qty) {
+    if (!handoffEligible() || !p || p.id == null) return false;
+    try { if (sessionStorage.getItem('tb_ho_tried_' + p.id) === '1') return false; } catch (_e) {}
+    try { sessionStorage.setItem('tb_ho_tried_' + p.id, '1'); } catch (_e) {}
+    const n = Math.max(1, Math.floor(Number(qty) || 1));
+    const ho = 'ho_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const ic = 'ic_' + String(p.id) + '_' + Date.now().toString(36);
+    const target = handoffUrl(p, n, ho, ic);
+    // Chrome not installed: Android loads this in the in-app browser instead,
+    // which opens the checkout here (see handoffLanding).
+    const fallback = handoffUrl(p, n, ho, ic, { tb_ho_fail: '1' });
+    hoEvent('handoff_attempted', { ho, listingId: String(p.id), app: iabName(navigator.userAgent) });
+    if (window.showToast) window.showToast('Opening Chrome for Google Pay…');
+    let left = false;
+    const onHide = () => { if (document.visibilityState === 'hidden') left = true; };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onHide);
+    const intent = 'intent://' + target.replace(/^https:\/\//, '') +
+      '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(fallback) + ';end';
+    window.__tbLastHandoff = intent; // test hook (no behaviour)
+    try { location.href = intent; } catch (_e) { /* the timer below falls back */ }
+    setTimeout(() => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onHide);
+      // The Buy Now tap closed the listing on its way to checkout; one step
+      // back brings it back, so a shopper returning from Chrome (or closing
+      // the fallback checkout) is on the listing, not the home page.
+      const restored = restoreListing();
+      if (left) { hoEvent('handoff_left_app', { ho, listingId: String(p.id) }); return; }
+      // Still here: the in-app browser refused or ignored the switch.
+      hoEvent('fallback_used', { ho, listingId: String(p.id), reason: 'no_switch' });
+      setTimeout(() => window.openCheckout(p.id, n, { __tapped: true, __noHandoff: true, __icId: ic }), restored ? 600 : 0);
+    }, 2500);
+    return true;
+  };
+  // Only our own router entry (history.state.tbIdx), never off the site.
+  function restoreListing() {
+    try {
+      const d = $('detailBackdrop');
+      if (d && d.classList.contains('open')) return false;
+      if (!(history.state && Number(history.state.tbIdx) > 0)) return false;
+      history.back();
+      return true;
+    } catch (_e) { return false; }
+  }
+
+  // The tab the handoff opened (Chrome), or the fallback page (in-app):
+  // open the same checkout once. AddToCart already fired at the tap
+  // (__tapped skips it); InitiateCheckout reuses the tap's id (__icId).
+  (function handoffLanding() {
+    let sp;
+    try { sp = new URLSearchParams(location.search); } catch (_e) { return; }
+    const ho = sp.get('tb_ho') || '', id = sp.get('listing') || '';
+    if (sp.get('co') !== '1' || !/^ho_[a-z0-9]{6,30}$/.test(ho) || !/^[A-Za-z0-9_-]{4,64}$/.test(id)) return;
+    try {
+      if (sessionStorage.getItem('tb_ho_done_' + ho) === '1') return; // a reload never reopens it
+      sessionStorage.setItem('tb_ho_done_' + ho, '1');
+    } catch (_e) {}
+    const failed = sp.get('tb_ho_fail') === '1';
+    if (failed) { try { sessionStorage.setItem('tb_ho_off', '1'); } catch (_e) {} }
+    const icRaw = sp.get('tb_ic') || '';
+    const ic = /^ic_[A-Za-z0-9_]{6,80}$/.test(icRaw) ? icRaw : undefined;
+    const qty = Math.max(1, Math.min(99, parseInt(sp.get('qty') || '1', 10) || 1));
+    hoEvent(failed ? 'fallback_used' : 'handoff_succeeded', Object.assign({ ho, listingId: id }, failed ? { reason: 'no_chrome' } : {}));
+    const t0 = Date.now();
+    (function wait() {
+      const detail = $('detailBackdrop');
+      const ready = typeof window.openCheckout === 'function' &&
+        (window.PRODUCTS || []).some((x) => String(x.id) === id) &&
+        (window.CURRENT_USER || window.tbGuestCheckoutEligible()) &&
+        !!(detail && detail.classList.contains('open'));
+      if (ready) {
+        window.openCheckout(id, qty, { __tapped: true, __handoff: true, __icId: ic });
+        return;
+      }
+      if (Date.now() - t0 < 15000) setTimeout(wait, 250);
+      else hoEvent('handoff_open_timeout', { ho, listingId: id }); // the listing is showing; Buy Now still works
+    })();
+  })();
+
+  // ── The checkout sheet ────────────────────────────────────────────────
+  let G = null; // per-open guest state
 
   async function postCPI(body) {
     // A guest coming back to an item they already tapped Pay on: this shows the
@@ -162,11 +316,20 @@
     }
     return data;
   }
+  // Fields every real payment sends (Meta match ids, opt-out, test code).
+  const payExtras = () => Object.assign({ ageConfirmVersion: AGE_VERSION },
+    window.metaMatchIds ? window.metaMatchIds() : {},
+    (window.tbMetaOptedOut && window.tbMetaOptedOut()) ? { metaOptOut: true } : {},
+    (window.metaTestEventCode && window.metaTestEventCode()) ? { testEventCode: window.metaTestEventCode() } : {});
 
   function addrPayload(v) {
     if (!v) return null;
     return { name: v.name || '', address: v.address || null };
   }
+
+  // Errors sit at the field that caused them.
+  const setAddrError = (m) => setText('coAddrError', m);
+  const setExpressError = (m) => setText('coExpressError', m);
 
   function renderGuestTotals() {
     if (!G) return;
@@ -180,18 +343,22 @@
     updatePayButton();
   }
 
+  // 2026-12-19: no 18+ box. “By paying, you confirm you’re 18 or older and
+  // agree to the Terms” sits beside Pay; paying is the confirmation, and the
+  // order records this wording's version (functions/lib/walletQuote AGE_TEXT).
+  const AGE_VERSION = 'co-2026-12-19';
+  window.TB_AGE_CONFIRM_VERSION = AGE_VERSION;
   function updatePayButton() {
     const btn = $('payBtn');
     if (!btn || !G) return;
     btn.dataset.action = 'guest-pay';
     const q = G.quote || {};
-    const age = $('checkoutAge18Checkbox');
+    const guard = $('coExpressGuard'); if (guard) guard.hidden = true;
     if (G.busy) { btn.disabled = true; return; }
     if (!G.mounted) { btn.disabled = true; btn.textContent = 'Loading…'; return; }
     if (!G.emailOk) { btn.disabled = true; btn.textContent = 'Enter your email'; return; }
     if (!G.addrComplete) { btn.disabled = true; btn.textContent = 'Enter shipping address'; return; }
     if (q.shippingPending || G.quoting) { btn.disabled = true; btn.textContent = 'Getting shipping rate…'; return; }
-    if (!(age && age.checked)) { btn.disabled = true; btn.textContent = 'Confirm you’re 18+'; return; }
     btn.disabled = false;
     btn.textContent = 'Pay ' + fmtC(q.itemCents + (q.shippingCents || 0));
   }
@@ -202,6 +369,7 @@
     if (!G) return;
     G.busy = true;
     setCheckoutError("This seller is finishing payout setup, so this can't be bought yet.");
+    const ex = $('coExpress'); if (ex) ex.hidden = true;
     const btn = $('payBtn');
     if (btn) { btn.disabled = true; btn.textContent = 'Seller is finishing setup'; }
   }
@@ -218,53 +386,259 @@
       if (!d.shippingPending && G.elements) {
         try { G.elements.update({ amount: d.amountCents }); } catch (_e) {}
       }
-      setCheckoutError('');
+      setAddrError('');
     } catch (e) {
       if (G !== mine || seq !== G.quoteSeq) return;
       if (e && e.code === 'seller_not_ready') return sellerNotReady();
-      setCheckoutError(e.message || 'Could not price this order. Please try again.');
+      setAddrError(e.message || 'We couldn’t price shipping to this address. Check it and try again.');
     } finally {
       if (G === mine && seq === G.quoteSeq) { G.quoting = false; renderGuestTotals(); }
     }
   }
 
+  // Can this browser pay with Apple Pay / Google Pay? Decided before the sheet
+  // is drawn, so the express slot never appears and then vanishes.
+  async function walletAvailable() {
+    if (!EXPRESS_ON || !stripeInstance || typeof stripeInstance.paymentRequest !== 'function') return null;
+    try {
+      const r = await Promise.race([
+        stripeInstance.paymentRequest({ country: 'US', currency: 'usd', total: { label: 'TeeBox', amount: 100 } }).canMakePayment(),
+        new Promise((res) => setTimeout(() => res(null), 1500)),
+      ]);
+      return r && (r.applePay || r.googlePay) ? (r.applePay ? 'Apple Pay' : 'Google Pay') : null;
+    } catch (_e) { return null; }
+  }
+
+  // Shipping split for the wallet sheet: { carrier, prot, exact }.
+  function splitOf(d) {
+    const prot = Number(d.protectionCents) || 0;
+    const ship = Number(d.shippingCents) || 0;
+    const carrier = Number.isFinite(Number(d.carrierCents)) && Number(d.carrierCents) > 0 ? Number(d.carrierCents) : ship - prot;
+    return { carrier: Math.max(0, carrier), prot };
+  }
+  async function zipEstimate(listingId, zip) {
+    const { getFunctions, httpsCallable } = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js');
+    const r = await httpsCallable(getFunctions(), 'getShippingEstimate')(zip ? { listingId, zip } : { listingId, lowest: true });
+    const e = r.data || {};
+    const prot = Number(e.protectionCents) || 0;
+    const total = Number.isFinite(Number(e.totalCents)) ? Number(e.totalCents) : (Number(e.shippingCents) || 0) + prot;
+    return { carrier: Math.max(0, total - prot), prot, exact: false };
+  }
+  // Flat categories are priced already; clubs/bags: an exact rate we already
+  // got for this ZIP (a full-address quote), else the ZIP estimate.
+  async function shipForZip(zip) {
+    const q = G.quote || {};
+    if (q.shippingMethod === 'flat' || !q.shippingPending) return Object.assign(splitOf(q), { exact: true });
+    if (zip && G.exactByZip[zip]) return G.exactByZip[zip];
+    return zipEstimate(String(G.product.id), zip);
+  }
+  const xTotal = (s) => G.quote.itemCents + s.carrier + s.prot;
+  const xRates = (s) => [{ id: 'tracked', displayName: 'Tracked shipping · ships in 3 business days', amount: s.carrier }];
+  const xLines = (s) => [{ name: String(G.product.name || 'Item').slice(0, 80), amount: G.quote.itemCents }]
+    .concat(s.prot > 0 ? [{ name: 'Shipping protection', amount: s.prot }] : []);
+
+  async function mountExpress(mine, q, wallet) {
+    const box = $('coExpress'), skel = $('coExpressSkel');
+    if (box) box.hidden = false;
+    G.exactByZip = {};
+    G.xShip = (q.shippingMethod === 'flat' || !q.shippingPending) ? Object.assign(splitOf(q), { exact: true }) : { carrier: 0, prot: 0, exact: false };
+    if (q.shippingPending) {
+      try { const s = await zipEstimate(String(G.product.id), ''); if (G === mine) G.xShip = s; } catch (_e) { /* the address step prices it */ }
+    }
+    if (G !== mine) return;
+    G.x = stripeInstance.elements({
+      mode: 'payment', currency: 'usd', amount: Math.max(50, xTotal(G.xShip)),
+      paymentMethodTypes: ['card'], // Apple Pay / Google Pay ride on card
+      ...(q.onBehalfOf ? { onBehalfOf: q.onBehalfOf } : {}),
+      appearance: G.appearance,
+    });
+    const ece = G.x.create('expressCheckout', {
+      buttonHeight: 48,
+      buttonType: { applePay: 'buy', googlePay: 'buy' },
+      buttonTheme: { applePay: 'black', googlePay: 'black' },
+      paymentMethods: { applePay: 'auto', googlePay: 'auto', link: 'never' }, // card-only group: no PayPal/Klarna/Amazon here
+      layout: { maxColumns: 1, maxRows: 0, overflow: 'never' },
+    });
+    G.ece = ece;
+    ece.on('ready', (ev) => {
+      if (G !== mine) return;
+      const m = (ev && ev.availablePaymentMethods) || {};
+      const shown = Object.keys(m).filter((k) => m[k]);
+      if (skel) skel.hidden = true;
+      if (!shown.length) { if (box) box.hidden = true; window.coEvent && window.coEvent('wallet_unavailable', {}); return; }
+      window.coEvent && window.coEvent('wallet_shown', { wallets: shown.join(',') });
+      updatePayButton();
+    });
+    ece.on('click', (ev) => {
+      if (G !== mine) return;
+      setExpressError('');
+      window.coEvent && window.coEvent('wallet_tapped', { wallet: ev.expressPaymentType });
+      ev.resolve({
+        emailRequired: true, shippingAddressRequired: true, allowedShippingCountries: ['US'],
+        shippingRates: xRates(G.xShip), lineItems: xLines(G.xShip),
+        business: { name: 'TeeBox' },
+      });
+    });
+    // The sheet hands us the destination (city, state, ZIP; never the street).
+    // Clubs/bags: the server prices it and SAVES that quote, the sheet shows
+    // it, and Pay charges exactly it (walletQuoteId). If it can't be priced in
+    // time, the sheet is refused and the card form takes over.
+    ece.on('shippingaddresschange', async (ev) => {
+      if (G !== mine) return ev.reject();
+      const zip = String((ev.address && ev.address.postal_code) || '').slice(0, 5);
+      G.walletQuoteId = null;
+      const t0 = Date.now();
+      try {
+        let s;
+        if (G.quote.shippingMethod === 'flat' || !G.quote.shippingPending) s = await shipForZip(zip);
+        else {
+          const d = await Promise.race([
+            postCPI({ quoteOnly: true, walletQuote: true, listingId: String(G.product.id), quantity: Number(G.product.__qty || 1),
+              shippingAware: true, shipTo: { address: ev.address || {} } }),
+            new Promise((_r, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'timeout' })), WALLET_QUOTE_MS)),
+          ]);
+          if (G !== mine) return ev.reject();
+          s = Object.assign(splitOf(d), { exact: true });
+          G.walletQuoteId = d.walletQuoteId || null;
+          window.coEvent && window.coEvent('wallet_repriced', { ms: Date.now() - t0 });
+        }
+        G.xShip = s; G.xZip = zip;
+        G.x.update({ amount: xTotal(s) });
+        ev.resolve({ shippingRates: xRates(s), lineItems: xLines(s) });
+      } catch (e) {
+        try { ev.reject(); } catch (_e) {}
+        if (G !== mine) return;
+        G.xFallback = true;
+        window.coEvent && window.coEvent('wallet_quote_failed', { reason: String((e && (e.code || e.status)) || 'error').slice(0, 30) });
+      }
+    });
+    ece.on('cancel', () => {
+      if (G !== mine) return;
+      window.coEvent && window.coEvent('wallet_cancelled', {});
+      if (G.xFallback) { G.xFallback = false; cardFallback(); }
+    });
+    ece.on('confirm', (ev) => expressPay(ev, mine, wallet));
+    ece.mount('#express-element');
+  }
+
+  // The wallet couldn't price shipping in time: point to the card form, which
+  // prices from the full address and shows the correct total before Pay.
+  function cardFallback() {
+    setExpressError('We couldn’t get the shipping price in time. Pay by card below: your total updates as soon as you enter your address.');
+    const card = $('coCardLabel') || $('payment-element');
+    if (card && card.scrollIntoView) { try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_e) { card.scrollIntoView(); } }
+  }
+
+  async function expressPay(ev, mine, walletName) {
+    if (G !== mine) return ev.paymentFailed({ reason: 'fail' });
+    const method = ev.expressPaymentType || 'wallet';
+    const label = method === 'apple_pay' ? 'Apple Pay' : method === 'google_pay' ? 'Google Pay' : (walletName || 'the wallet');
+    const fail = (msg) => {
+      try { ev.paymentFailed({ reason: 'fail' }); } catch (_e) {}
+      if (G !== mine) return;
+      G.busy = false; setExpressError(msg); updatePayButton();
+    };
+    G.busy = true; updatePayButton(); setExpressError('');
+    window.coEvent && window.coEvent('pay_tapped', { method });
+    try {
+      const sub = await G.x.submit();
+      if (sub && sub.error) return fail(friendlyStripeError(sub.error));
+      const email = (ev.billingDetails && ev.billingDetails.email) || '';
+      const sa = ev.shippingAddress || {};
+      const shipTo = { name: sa.name || (ev.billingDetails && ev.billingDetails.name) || '', address: sa.address || null };
+      const d = await postCPI(Object.assign({
+        listingId: String(G.product.id), quantity: Number(G.product.__qty || 1), shippingAware: true,
+        email, age18: true, shipTo,
+        ...(G.walletQuoteId ? { walletQuoteId: G.walletQuoteId } : {}),
+      }, payExtras()));
+      if (G !== mine) return fail('');
+      if (window.tbMarkMyHold) window.tbMarkMyHold(G.product.id, String(d.clientSecret).split('_secret')[0]);
+      if (d.amountCents !== xTotal(G.xShip)) {
+        // The exact rate for the full address isn't the ZIP estimate the
+        // wallet showed. Nothing is charged; the next tap shows the real one.
+        const exact = Object.assign(splitOf(d), { exact: true });
+        if (G.xZip) G.exactByZip[G.xZip] = exact;
+        G.xShip = exact;
+        try { G.x.update({ amount: d.amountCents }); } catch (_e) {}
+        window.coEvent && window.coEvent('checkout_blocked', { step: 'express', reason: 'rate_changed' });
+        return fail('Shipping to your exact address is ' + fmtC(d.shippingCents) + ', so the total is ' + fmtC(d.amountCents) + '. Nothing was charged. Tap ' + label + ' again to pay it.');
+      }
+      rememberPayment(d, email);
+      window.coEvent && window.coEvent('payment_submitted', { method });
+      const { error, paymentIntent } = await stripeInstance.confirmPayment({
+        elements: G.x, clientSecret: d.clientSecret, redirect: 'if_required',
+        confirmParams: { return_url: 'https://teeboxmarket.com/?checkout=complete', shipping: shipTo.address ? shipTo : undefined },
+      });
+      if (error) {
+        window.coEvent && window.coEvent('payment_failed', { method, reason: String(error.decline_code || error.code || error.type || 'unknown').slice(0, 60) });
+        return fail(friendlyStripeError(error));
+      }
+      if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'processing')) {
+        return paid(mine, d, paymentIntent, email, method);
+      }
+      fail('Payment was not completed. Please try again.');
+    } catch (e) {
+      if (e && e.code === 'seller_not_ready') { fail(''); if (G === mine) sellerNotReady(); return; }
+      if (e && e.status === 412 && /age-required/.test(e.message)) return fail('Please confirm you’re 18 or older.');
+      fail((e && e.message) || 'Could not start payment. Try again.');
+    }
+  }
+
+  function rememberPayment(d, email) {
+    const piId = String(d.clientSecret).split('_secret_')[0];
+    try {
+      const meta = { listingId: String(G.product.id), itemCents: d.itemCents, qty: Number(G.product.__qty || 1) };
+      window.__tbCheckoutMeta = Object.assign({ piId }, meta);
+      sessionStorage.setItem('tb_co_' + piId, JSON.stringify(meta));
+      sessionStorage.setItem('tb_guest_email', email);
+    } catch (_e) {}
+  }
+
   // Called by openCheckout (index.html) in place of mountPaymentElement.
   window.mountGuestCheckout = async function mountGuestCheckout(product) {
-    const mine = G = { product, quote: null, quoteSeq: 0, emailOk: false, email: '', addrComplete: false, mounted: false };
-    document.body.classList.add('guest-checkout');
+    const mine = G = { product, quote: null, quoteSeq: 0, emailOk: false, email: '', cardOk: false, addrComplete: false, mounted: false, exactByZip: {} };
+    document.body.classList.add('guest-checkout', 'co-loading');
     const rows = $('guestCoRows'); if (rows) rows.hidden = false;
     const ageRow = $('checkoutAgeRow'); if (ageRow) ageRow.style.display = '';
-    const ageCb = $('checkoutAge18Checkbox'); if (ageCb) ageCb.checked = false;
     const iab = window.tbInAppBrowser();
     const ih = $('guestIabHint'); if (ih) ih.hidden = !iab;
     const ihl = $('guestIabBtnLabel'); if (ihl) ihl.textContent = isIOS(navigator.userAgent) ? 'Open in Safari for Apple Pay' : 'Open in browser for Google Pay';
     const sr = $('checkoutShipRow'); if (sr) sr.style.display = '';
     const ce = $('card-errors'); if (ce) ce.style.display = '';
+    const ex = $('coExpress'); if (ex) ex.hidden = true;
+    const sk = $('coExpressSkel'); if (sk) sk.hidden = false;
+    setExpressError(''); setAddrError('');
     updatePayButton();
 
     await ensureStripeLoaded();
     if (G !== mine) return null;
     if (!stripeInstance) throw new Error('Stripe failed to load.');
     // Price check first (no hold): flat shipping is known now; clubs/bags
-    // wait for the address.
-    const q = await postCPI({ quoteOnly: true, listingId: String(product.id), quantity: Number(product.__qty || 1), shippingAware: true });
+    // wait for the address. The wallet check runs alongside it.
+    const [q, wallet] = await Promise.all([
+      postCPI({ quoteOnly: true, listingId: String(product.id), quantity: Number(product.__qty || 1), shippingAware: true }),
+      walletAvailable(),
+    ]);
     if (G !== mine) return null;
     G.quote = q;
 
-    const appearance = {
+    G.appearance = {
       theme: 'stripe',
-      variables: { colorPrimary: '#15803d', colorBackground: '#ffffff', colorText: '#1c1c18', colorDanger: '#c0392b',
-        fontFamily: 'DM Sans, system-ui, sans-serif', borderRadius: '10px' },
+      variables: { colorPrimary: '#22402b', colorBackground: '#ffffff', colorText: '#1c1c18', colorDanger: '#c0392b',
+        fontFamily: 'DM Sans, system-ui, sans-serif', fontSizeBase: '16px', borderRadius: '10px', spacingUnit: '4px' },
+      rules: { '.Input': { padding: '12px', boxShadow: 'none', border: '1px solid #e8e8e4' }, '.Label': { fontWeight: '500' } },
     };
+    if (wallet) mountExpress(mine, q, wallet).catch(() => { const b = $('coExpress'); if (b && G === mine) b.hidden = true; });
+
     // Deferred intent: no PaymentIntent exists until Pay. card+link match the
-    // server's guest PI types; Apple Pay / Google Pay ride on card.
+    // server's guest PI types; wallets are the express button above.
     G.elements = stripeInstance.elements({
       mode: 'payment', currency: 'usd',
       amount: Math.max(50, q.amountCents || q.itemCents || 50),
       paymentMethodTypes: ['card', 'link'],
       // Must match the payment's on_behalf_of or Stripe refuses the card.
       ...(q.onBehalfOf ? { onBehalfOf: q.onBehalfOf } : {}),
-      appearance,
+      appearance: G.appearance,
     });
     stripeElements = G.elements;
     const emailEl = G.elements.create('linkAuthentication', {});
@@ -277,6 +651,32 @@
     });
     G.emailEl = emailEl;
 
+    paymentElement = G.elements.create('payment', {
+      layout: { type: 'tabs', defaultCollapsed: false },
+      // link: 'never' removes Stripe's pre-ticked "Save my information" box, which
+      // made a phone number required before a new buyer could pay (2026-12-16).
+      // Apple Pay / Google Pay are the express button, not a tab here.
+      wallets: { applePay: 'never', googlePay: 'never', link: 'never' },
+    });
+    const shownFrom = Date.now();
+    paymentElement.on('ready', () => {
+      if (G !== mine) return;
+      document.body.classList.remove('co-loading');
+      window.coEvent && window.coEvent('payment_form_shown', { ms: Date.now() - shownFrom, express: wallet || 'none' });
+    });
+    paymentElement.on('loaderror', (ev) => { if (G === mine) window.coEvent && window.coEvent('checkout_blocked', { step: 'payment_form', reason: String((ev && ev.error && (ev.error.code || ev.error.type)) || 'load_error').slice(0, 60) }); });
+    paymentElement.mount('#payment-element');
+    const apiKey = 'g_' + String(product.id) + '_' + Date.now().toString(36); // guests have no PaymentIntent yet
+    paymentElement.on('change', (ev) => {
+      if (G !== mine) return;
+      setCheckoutError(ev.error ? ev.error.message : '');
+      G.cardOk = !!(ev && ev.complete);
+      if (ev && ev.complete && window.tbAddPaymentInfo) window.tbAddPaymentInfo(G.product, apiKey);
+      updatePayButton();
+    });
+
+    // Ship-to after the card. Stripe's Address Element suggests addresses as
+    // the buyer types (autocomplete), US only.
     addressElement = G.elements.create('address', { mode: 'shipping', allowedCountries: ['US'] });
     addressElement.mount('#address-element');
     addressElement.on('change', (ev) => {
@@ -288,25 +688,9 @@
         clearTimeout(G.qT); G.qT = setTimeout(() => requote(G.addr), 350);
       } else if (G.quote && G.quote.shippingMethod !== 'flat' && !G.addrComplete) {
         G.quote = Object.assign({}, G.quote, { shippingPending: true });
+        setAddrError('');
       }
       renderGuestTotals();
-    });
-
-    paymentElement = G.elements.create('payment', {
-      layout: { type: 'tabs', defaultCollapsed: false },
-      // link: 'never' removes Stripe's pre-ticked "Save my information" box, which
-      // made a phone number required before a new buyer could pay (2026-12-16).
-      wallets: { applePay: 'auto', googlePay: 'auto', link: 'never' },
-    });
-    const shownFrom = Date.now();
-    paymentElement.on('ready', () => { if (G === mine) window.coEvent && window.coEvent('payment_form_shown', { ms: Date.now() - shownFrom }); });
-    paymentElement.on('loaderror', (ev) => { if (G === mine) window.coEvent && window.coEvent('checkout_blocked', { step: 'payment_form', reason: String((ev && ev.error && (ev.error.code || ev.error.type)) || 'load_error').slice(0, 60) }); });
-    paymentElement.mount('#payment-element');
-    if (window.tbWalletBadges) window.tbWalletBadges();
-    const apiKey = 'g_' + String(product.id) + '_' + Date.now().toString(36); // guests have no PaymentIntent yet
-    paymentElement.on('change', (ev) => {
-      setCheckoutError(ev.error ? ev.error.message : '');
-      if (G === mine && ev && ev.complete && window.tbAddPaymentInfo) window.tbAddPaymentInfo(G.product, apiKey);
     });
     G.mounted = true;
     renderGuestTotals();
@@ -319,12 +703,14 @@
     const btn = $('payBtn');
     const label = btn ? btn.textContent : 'Pay';
     G.busy = true;
-    window.coEvent && window.coEvent('pay_tapped', {});
+    window.coEvent && window.coEvent('pay_tapped', { method: 'card' });
     if (btn) { btn.disabled = true; btn.textContent = 'Processing payment…'; }
     setCheckoutError('');
-    const fail = (msg) => {
+    // Card problems under the card, address problems under the address.
+    // Nothing the buyer typed is cleared.
+    const fail = (msg, where) => {
       if (G !== mine) return;
-      setCheckoutError(msg);
+      if (where === 'addr') setAddrError(msg); else setCheckoutError(msg);
       G.busy = false;
       if (btn) btn.textContent = label;
       updatePayButton();
@@ -333,16 +719,13 @@
       const sub = await G.elements.submit();
       if (sub && sub.error) return fail(friendlyStripeError(sub.error));
       const av = await addressElement.getValue();
-      if (!av || !av.complete) return fail('Please enter a complete shipping address.');
+      if (!av || !av.complete) return fail('Please enter a complete shipping address.', 'addr');
       const shipTo = addrPayload(av.value);
       // The PaymentIntent — and the listing hold — start here, not at sheet open.
-      const d = await postCPI({
+      const d = await postCPI(Object.assign({
         listingId: String(G.product.id), quantity: Number(G.product.__qty || 1), shippingAware: true,
         email: G.email, age18: true, shipTo,
-        ...(window.metaMatchIds ? window.metaMatchIds() : {}),
-        ...((window.tbMetaOptedOut && window.tbMetaOptedOut()) ? { metaOptOut: true } : {}),
-        ...((window.metaTestEventCode && window.metaTestEventCode()) ? { testEventCode: window.metaTestEventCode() } : {}),
-      });
+      }, payExtras()));
       if (G !== mine) return;
       if (window.tbMarkMyHold) window.tbMarkMyHold(G.product.id, String(d.clientSecret).split('_secret')[0]);
       const expected = (G.quote && Number.isFinite(G.quote.itemCents)) ? G.quote.itemCents + (G.quote.shippingCents || 0) : null;
@@ -351,69 +734,81 @@
         G.quote = Object.assign({}, G.quote, { itemCents: d.itemCents, shippingCents: d.shippingCents, carrierCents: d.carrierCents, protectionCents: d.protectionCents, shippingPending: false, amountCents: d.amountCents });
         try { G.elements.update({ amount: d.amountCents }); } catch (_e) {}
         renderGuestTotals();
-        return fail('The total changed to ' + fmtC(d.amountCents) + '. Tap Pay to confirm.');
+        return fail('The total changed to ' + fmtC(d.amountCents) + '. Nothing was charged. Tap Pay to confirm.');
       }
-      const piId = String(d.clientSecret).split('_secret_')[0];
-      try {
-        const meta = { listingId: String(G.product.id), itemCents: d.itemCents, qty: Number(G.product.__qty || 1) };
-        window.__tbCheckoutMeta = Object.assign({ piId }, meta);
-        sessionStorage.setItem('tb_co_' + piId, JSON.stringify(meta));
-        sessionStorage.setItem('tb_guest_email', G.email);
-      } catch (_e) {}
-      window.coEvent && window.coEvent('payment_submitted', {});
+      rememberPayment(d, G.email);
+      window.coEvent && window.coEvent('payment_submitted', { method: 'card' });
       const { error, paymentIntent } = await stripeInstance.confirmPayment({
         elements: G.elements, clientSecret: d.clientSecret, redirect: 'if_required',
         confirmParams: { return_url: 'https://teeboxmarket.com/?checkout=complete', shipping: shipTo && shipTo.address ? shipTo : undefined },
       });
-      if (error) { window.coEvent && window.coEvent('payment_failed', { reason: String(error.decline_code || error.code || error.type || 'unknown').slice(0, 60) }); return fail(friendlyStripeError(error)); }
+      if (error) { window.coEvent && window.coEvent('payment_failed', { method: 'card', reason: String(error.decline_code || error.code || error.type || 'unknown').slice(0, 60) }); return fail(friendlyStripeError(error)); }
       if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'processing')) {
-        if (paymentIntent.status === 'succeeded') {
-          window.fbTrack && window.fbTrack('Purchase', { content_ids: [String(G.product.id)], content_type: 'product', value: (d.itemCents || paymentIntent.amount) / 100, currency: 'USD', order_id: paymentIntent.id, num_items: Number(G.product.__qty || 1) },
-            { eventID: 'purchase_' + paymentIntent.id, once: 'purchase_' + paymentIntent.id });
-        }
-        const product = G.product; const email = G.email; const amt = d.amountCents;
-        try {
-          const idx = (window.PRODUCTS || []).findIndex((x) => String(x.id) === String(product.id));
-          if (idx !== -1 && paymentIntent.status === 'succeeded') {
-            const t = window.PRODUCTS[idx];
-            const sold = Math.max(0, Number(t.quantitySold || 0)) + Number(product.__qty || 1);
-            t.quantitySold = sold; if (sold >= Math.max(1, Number(t.quantity || 1))) t.status = 'sold';
-          }
-        } catch (_e) {}
-        closeCheckoutDirect();
-        const dbd = $('detailBackdrop'); if (dbd) dbd.classList.remove('open');
-        showGuestSuccess({ product, email, amountCents: amt, processing: paymentIntent.status === 'processing' });
-        if (window.loadListings) setTimeout(() => { try { window.loadListings(); } catch (_e) {} }, 1500);
-        return;
+        return paid(mine, d, paymentIntent, G.email, 'card');
       }
       fail('Payment was not completed. Please try again.');
     } catch (e) {
       if (e && e.status === 412 && /age-required/.test(e.message)) return fail('Please confirm you’re 18 or older.');
       if (e && e.code === 'seller_not_ready') { if (G === mine) sellerNotReady(); return; }
-      fail((e && e.message) || 'Could not start payment. Try again.');
+      fail((e && e.message) || 'Could not start payment. Try again.', e && e.status === 412 ? 'addr' : undefined);
     }
   }
 
-  function showGuestSuccess({ product, email, amountCents, processing }) {
-    if (window.showOrderOutcomeSheet) {
-      window.showOrderOutcomeSheet({ ok: true, product, qty: Number(product.__qty || 1), amountCents });
+  // Paid (card or wallet): Purchase pixel, local sold state, the calm
+  // "Order placed" screen.
+  function paid(mine, d, paymentIntent, email, method) {
+    if (G !== mine) return;
+    const product = G.product;
+    if (paymentIntent.status === 'succeeded') {
+      window.fbTrack && window.fbTrack('Purchase', { content_ids: [String(product.id)], content_type: 'product', value: (d.itemCents || paymentIntent.amount) / 100, currency: 'USD', order_id: paymentIntent.id, num_items: Number(product.__qty || 1) },
+        { eventID: 'purchase_' + paymentIntent.id, once: 'purchase_' + paymentIntent.id });
     }
-    const body = $('orderConfirmBody');
-    if (!body) { window.showToast && window.showToast('Payment successful. Check your email for your receipt.', 'success'); return; }
-    const sub = body.querySelector('.order-confirm-sub');
-    if (sub) sub.textContent = processing ? 'Your payment is processing. We’ll email you when it confirms.' : 'Your payment went through and the seller has been notified.';
-    const note = body.querySelector('.order-confirm-note');
-    if (note) {
-      note.textContent = '';
-      const a = document.createElement('span');
-      a.textContent = 'We sent your receipt to ';
-      const b = document.createElement('strong'); b.textContent = email;
-      const c = document.createElement('span');
-      c.textContent = '. Tap the link in that email to track your order. It saves the order to a free TeeBox account, no password needed.';
-      note.append(a, b, c);
+    window.coEvent && window.coEvent('payment_succeeded_client', { method, processing: paymentIntent.status === 'processing' });
+    try {
+      const idx = (window.PRODUCTS || []).findIndex((x) => String(x.id) === String(product.id));
+      if (idx !== -1 && paymentIntent.status === 'succeeded') {
+        const t = window.PRODUCTS[idx];
+        const sold = Math.max(0, Number(t.quantitySold || 0)) + Number(product.__qty || 1);
+        t.quantitySold = sold; if (sold >= Math.max(1, Number(t.quantity || 1))) t.status = 'sold';
+      }
+    } catch (_e) {}
+    closeCheckoutDirect();
+    const dbd = $('detailBackdrop'); if (dbd) dbd.classList.remove('open');
+    showGuestDone({ product, email, d, processing: paymentIntent.status === 'processing' });
+    if (window.loadListings) setTimeout(() => { try { window.loadListings(); } catch (_e) {} }, 1500);
+  }
+
+  function showGuestDone({ product, email, d, processing }) {
+    const box = $('coDoneBackdrop');
+    if (!box) { window.showToast && window.showToast('Payment successful. Check your email for your receipt.', 'success'); return; }
+    const img = $('coDoneImg');
+    if (img) {
+      img.textContent = '';
+      const src = product.photos && product.photos.length && window.safeImgUrl && window.safeImgUrl(product.photos[0]) && window.variantImgUrl ? window.variantImgUrl(product, 0, 'w400') : '';
+      if (src) { const i = document.createElement('img'); i.src = src; i.alt = ''; img.appendChild(i); img.classList.remove('placeholder-art'); }
+      else { img.classList.add('placeholder-art'); }
     }
-    const view = body.querySelector('[data-action="view-my-orders"]');
-    if (view) view.remove();
+    setText('coDoneName', product.name || '');
+    const q = Number(product.__qty || 1);
+    setText('coDoneMeta', [product.brand, product.condition].filter(Boolean).join(' · ') + (q > 1 ? ' · Qty ' + q : ''));
+    const prot = Number(d.protectionCents) || 0;
+    setText('coDoneItem', fmtC(Number(d.itemCents) || 0));
+    setText('coDoneShip', fmtC(Math.max(0, (Number(d.shippingCents) || 0) - prot)));
+    const pr = $('coDoneProtRow'); if (pr) pr.hidden = !(prot > 0);
+    setText('coDoneProt', prot > 0 ? fmtC(prot) : '');
+    setText('coDoneTotal', fmtC(Number(d.amountCents) || 0));
+    setText('coDoneSub', processing ? 'Your payment is processing. We’ll email you when it confirms.' : 'Your payment went through and the seller has been told.');
+    const mail = $('coDoneMail');
+    if (mail) {
+      mail.textContent = '';
+      if (email) {
+        const a = document.createElement('span'); a.textContent = 'We’ve emailed your receipt to ';
+        const b = document.createElement('strong'); b.textContent = email;
+        const c = document.createElement('span'); c.textContent = '. Its link saves the order to a free TeeBox account, no password needed.';
+        mail.append(a, b, c);
+      }
+    }
+    box.classList.add('open');
   }
 
   // Close: tear down guest-only rows; index.html's closeCheckoutDirect does the rest.
@@ -422,10 +817,13 @@
     if (typeof orig !== 'function' || orig.__guestWrapped) return;
     const w = function () {
       const was = G; G = null;
-      document.body.classList.remove('guest-checkout');
+      document.body.classList.remove('guest-checkout', 'co-loading');
       const rows = $('guestCoRows'); if (rows) rows.hidden = true;
       const ih = $('guestIabHint'); if (ih) ih.hidden = true;
+      const ex = $('coExpress'); if (ex) ex.hidden = true;
+      setExpressError(''); setAddrError('');
       if (was && was.emailEl) { try { was.emailEl.unmount(); } catch (_e) {} }
+      if (was && was.ece) { try { was.ece.unmount(); } catch (_e) {} }
       if (was) { const ar = $('checkoutAgeRow'); if (ar) ar.style.display = 'none'; }
       return orig.apply(this, arguments);
     };
@@ -435,14 +833,11 @@
   }
   wrapClose();
 
-  document.addEventListener('change', (e) => {
-    if (G && e.target && e.target.id === 'checkoutAge18Checkbox') updatePayButton();
-  });
-
   function bind() {
     const A = window.__actions;
     if (!A) return false;
     A['guest-pay'] = () => { guestPay(); };
+    A['close-co-done'] = () => { const b = $('coDoneBackdrop'); if (b) b.classList.remove('open'); };
     A['iab-open-browser'] = () => openInBrowser();
     A['iab-copy-link'] = () => {
       const url = currentDeepLink();
@@ -453,5 +848,5 @@
   if (!bind()) document.addEventListener('DOMContentLoaded', bind);
 
   // Test hook (no behaviour): lets the local e2e read state.
-  window.__guestCheckoutState = () => (G ? { mounted: G.mounted, emailOk: G.emailOk, addrComplete: G.addrComplete, quote: G.quote } : null);
+  window.__guestCheckoutState = () => (G ? { mounted: G.mounted, emailOk: G.emailOk, cardOk: G.cardOk, addrComplete: G.addrComplete, quote: G.quote, express: !!G.ece, xShip: G.xShip || null, walletQuoteId: G.walletQuoteId || null } : null);
 })();
