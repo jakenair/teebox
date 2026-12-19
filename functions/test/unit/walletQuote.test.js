@@ -33,19 +33,19 @@ test("rateAddress never sends a street (the sheet doesn't have one)", () => {
 });
 
 for (const [zip, city, state] of [["60448", "Mokena", "IL"], ["98104", "Seattle", "WA"], ["33101", "Miami", "FL"]]) {
-  test(`${city} ${state} ${zip}: the price shown in the sheet is the price used at Pay, though the street rate is higher`, async () => {
+  test(`${city} ${state} ${zip}: the sheet estimate is priced from city/state/ZIP only, never a street`, async () => {
     const db = fakeDb(); const calls = [];
     const dest = WQ.destination({address: {city, state, postal_code: zip}});
-    const {id, q} = await WQ.quote(db, {listingId: "L1", itemCents: 8000, dest, nowMs: T0, price: engine(calls)});
+    const {q} = await WQ.quote(db, {listingId: "L1", itemCents: 8000, dest, nowMs: T0, price: engine(calls)});
     assert.strictEqual(q.shippingCents, RATES[zip][0]);
-    const atPay = await WQ.use(db, {id, listingId: "L1", itemCents: 8000, nowMs: T0 + 60e3,
-      shipTo: {name: "B", address: {line1: "12 Elm St", city, state, postal_code: zip, country: "US"}}});
-    assert.strictEqual(atPay.shippingCents, RATES[zip][0]);
-    assert.ok(atPay.shippingCents < RATES[zip][1], "the street rate would have been higher");
     assert.strictEqual(calls.length, 1);
     assert.ok(!calls[0].street1);
   });
 }
+
+test("option A: there is no way to charge a saved sheet quote at Pay", () => {
+  assert.strictEqual(WQ.use, undefined);
+});
 
 test("same listing, total and place within 30 min: no second carrier call", async () => {
   const db = fakeDb(); const calls = []; const dest = WQ.destination({postal_code: "60448", state: "IL", city: "Mokena"});
@@ -54,21 +54,6 @@ test("same listing, total and place within 30 min: no second carrier call", asyn
   assert.strictEqual(a.id, b.id); assert.strictEqual(calls.length, 1);
   await WQ.quote(db, {listingId: "L1", itemCents: 8000, dest, nowMs: T0 + 31 * 60e3, price: engine(calls)});
   assert.strictEqual(calls.length, 2, "expired → priced again");
-});
-
-test("a saved quote is refused for another ZIP, state, listing, total, after 30 min, or a forged id", async () => {
-  const db = fakeDb(); const dest = WQ.destination({postal_code: "60448", state: "IL", city: "Mokena"});
-  const {id} = await WQ.quote(db, {listingId: "L1", itemCents: 8000, dest, nowMs: T0, price: engine([])});
-  const ship = (zip, state) => ({address: {line1: "1 A St", city: "X", state, postal_code: zip}});
-  const use = (o) => WQ.use(db, {id, listingId: "L1", itemCents: 8000, shipTo: ship("60448", "IL"), nowMs: T0 + 1000, ...o});
-  assert.ok(await use({}));
-  assert.strictEqual(await use({shipTo: ship("98104", "WA")}), null);
-  assert.strictEqual(await use({shipTo: ship("60448", "WA")}), null);
-  assert.strictEqual(await use({listingId: "L2"}), null);
-  assert.strictEqual(await use({itemCents: 16000}), null);
-  assert.strictEqual(await use({nowMs: T0 + WQ.TTL_MS}), null);
-  assert.strictEqual(await use({id: "wq_nothere000000000000000000"}), null);
-  assert.strictEqual(await use({id: "../users/x"}), null);
 });
 
 test("engine failure surfaces (the client then falls back to the card form)", async () => {

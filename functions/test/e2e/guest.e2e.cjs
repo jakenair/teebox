@@ -176,7 +176,8 @@ window.Stripe = function () {
               }
               host.innerHTML = '<div class="stub-' + type + '" style="border:1px solid #d9d9d9;border-radius:10px;padding:12px;font:14px system-ui;color:#444">' +
                 (type === 'payment' ? 'Card  4242 4242 4242 4242   12/30   123   (Stripe test stub)' : 'Pat Buyer<br>2 Elm St<br>Denver, CO 80202') + '</div>';
-              if (type === 'address') setTimeout(() => fire('change', { complete: true, value: el.value }), 300); },
+              if (type === 'address') setTimeout(() => fire('change', { complete: true, value: el.value }), 300);
+              if (type === 'payment') setTimeout(() => window.__stubLoadError ? fire('loaderror', { error: { type: 'api_error', code: 'stub_load_failed' } }) : fire('ready', {}), 150); },
             on(ev, f) { (handlers[ev] = handlers[ev] || []).push(f); },
             unmount() { el.mounted = null; },
             value: { name: 'Pat Buyer', address: { line1: '2 Elm St', city: 'Denver', state: 'CO', postal_code: '80202', country: 'US' } },
@@ -305,7 +306,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   };
   const shot = (page, n) => page.screenshot({path: path.join(OUT, n + ".png")});
 
-  // ── 2026-12-19 wallet sheet: the price in the sheet is the price charged ──
+  // ── 2026-12-19 wallet, option A: the sheet shows a ZIP estimate; Pay charges the street-address rate ──
   {
     const W = [["60448", "Mokena", "IL"], ["98104", "Seattle", "WA"], ["33101", "Miami", "FL"]];
     let n = 0;
@@ -323,12 +324,12 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
         sheet.body.amountCents === 8000 + lo && /^wq_[a-f0-9]{24}$/.test(sheet.body.walletQuoteId || ""), sheet.body);
       const pay = await cpi({guest: true, listingId: id, email: `w${zip}@example.test`, age18: true, shippingAware: true, shipTo: full,
         walletQuoteId: sheet.body.walletQuoteId, ageConfirmVersion: "co-2026-12-19"}, ip);
-      check(`wallet ${zip}: Pay charges exactly the sheet's total — no "Nothing was charged" stop`, pay.status === 200 &&
-        pay.body.amountCents === 8000 + lo && pay.body.shippingCents === lo, pay.body);
+      check(`wallet ${zip}: Pay charges the full street-address rate (${hi}), even when the old sheet quote id is sent — TeeBox absorbs nothing`, pay.status === 200 &&
+        pay.body.amountCents === 8000 + hi && pay.body.shippingCents === hi, pay.body);
       if (zip === "60448") {
         await realFetch(`http://127.0.0.1:${PORT}/__stub/confirm`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pi: pay.body.paymentIntentId})});
         const ow = (await db.doc("orders/" + pay.body.paymentIntentId).get()).data();
-        check("wallet order: shipping split is the sheet's quote", ow && ow.shippingCarrierCents === lo && ow.shippingParcelKey === "clubs:single", ow && {c: ow.shippingCarrierCents});
+        check("wallet order: shipping split is the street-address rate the buyer paid", ow && ow.shippingCarrierCents === hi && ow.shippingParcelKey === "clubs:single", ow && {c: ow.shippingCarrierCents});
         const ac = ow && ow.buyerAgeConfirm;
         check("order logs the 18+/Terms confirmation: wording version, text, Pay-tap time", ac && ac.version === "co-2026-12-19" &&
           /18 or older and agree to the Terms/.test(ac.text) && ac.how === "pay_tap" && ac.at && Math.abs(ac.at.toMillis() - Date.now()) < 120000, ac);
@@ -340,7 +341,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     const sx = await cpi({guest: true, quoteOnly: true, walletQuote: true, listingId: "gWx", shippingAware: true, shipTo: {address: {city: "Mokena", state: "IL", postal_code: "60448", country: "US"}}}, ipx);
     const px = await cpi({guest: true, listingId: "gWx", email: "wx@example.test", age18: true, shippingAware: true, walletQuoteId: sx.body.walletQuoteId,
       shipTo: {name: "Wallet Buyer", address: {line1: "1 Pike St", city: "Seattle", state: "WA", postal_code: "98104", country: "US"}}}, ipx);
-    check("wallet: quote for another ZIP is ignored, priced from the real address", px.status === 200 && px.body.shippingCents === 912, px.body);
+    check("wallet: another ZIP at Pay is priced from the real address", px.status === 200 && px.body.shippingCents === 912, px.body);
     await mkListing("gWy", {sellerId: seller.uid, title: "QA Ping Putter Y", brand: "Ping", cat: "clubs", ask: 80});
     const bad = await cpi({guest: true, quoteOnly: true, walletQuote: true, listingId: "gWy", shippingAware: true, shipTo: {address: {city: "Toronto", state: "ON", postal_code: "M5V", country: "CA"}}}, ipx);
     check("wallet: non-US destination refused in the sheet", bad.status === 400, bad.body);
@@ -499,6 +500,8 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   await D.page.evaluate(async (t) => { await window.signInWithCustomToken(window.__tbAuthForTest || (await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js")).getAuth(), t); }, tokS);
   await D.page.waitForFunction(() => window.CURRENT_USER, null, {timeout: 15000});
   await admin.auth().updateUser(signedBuyer.uid, {emailVerified: false});
+  const phStub = () => { window.__ph = []; window.posthog = new Proxy({ capture: (n, p) => window.__ph.push([n, p]), get_distinct_id: () => "ph_test" }, { get: (t, k) => (k in t ? t[k] : () => {}) }); };
+  await D.page.evaluate(phStub);
   await D.page.evaluate(() => window.openCheckout("gSigned", 1));
   await D.page.waitForFunction(() => { const b = document.getElementById("payBtn"); return b && /^Pay \$/.test(b.textContent) && !b.disabled; }, null, {timeout: 15000});
   const sp = S.calls.filter((c) => c.op === "pi.create").slice(-1)[0];
@@ -516,6 +519,14 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   await D.page.waitForFunction((n) => window.__stripeStub.confirms.length > n, c0, {timeout: 15000});
   const sd = (await db.doc("users/" + signedBuyer.uid).get()).data();
   check("one tap on Pay: 18+ recorded by the server before payment, no box", !!(sd && sd.buyerAge18At));
+  {
+    const ev = await D.page.evaluate(() => window.__ph.map(([n, p]) => ({n, path: p.path, device: p.device, app: p.app, listingId: p.listingId})));
+    const got = (n) => ev.find((e) => e.n === n);
+    check("events (signed-in): sheet shown → payment form ready → Pay tapped, in that order", ["checkout_sheet_shown", "payment_form_ready", "pay_tapped"].every(got) &&
+      ev.findIndex((e) => e.n === "checkout_sheet_shown") < ev.findIndex((e) => e.n === "payment_form_ready") && ev.findIndex((e) => e.n === "payment_form_ready") < ev.findIndex((e) => e.n === "pay_tapped"), ev.map((e) => e.n));
+    check("events carry device, app/web and the listing id", ["checkout_sheet_shown", "payment_form_ready", "pay_tapped"].every((n) => got(n) && ["android", "iphone", "desktop"].includes(got(n).device) && got(n).app === "web" && got(n).listingId === "gSigned") &&
+      got("payment_form_ready").path === "signed_in", ev.filter((e) => /sheet|form|pay_t/.test(e.n)));
+  }
   await D.page.waitForTimeout(1500);
   {
     const oq = await db.collection("orders").where("buyerId", "==", signedBuyer.uid).get();
@@ -576,9 +587,27 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("IAB: Open in Safari navigates to x-safari-https://teeboxmarket.com/?listing=…&utm_…", /x-safari-https:\/\/teeboxmarket\.com\/\?listing=gHat/.test(String(navUrl)) || I.nav.some((u) => /x-safari-https/.test(u)), {navUrl, nav: I.nav.slice(0, 3)});
   const IG = await newCtx({...M, userAgent: UAS.Facebook});
   await boot(IG.page, "?listing=gHat&utm_source=facebook");
+  await IG.page.evaluate(() => { window.__ph = []; window.posthog = new Proxy({ capture: (n, p) => window.__ph.push([n, p]), get_distinct_id: () => "ph_test" }, { get: (t, k) => (k in t ? t[k] : () => {}) }); });
   await IG.page.click("#detailBuyNowBtn");
   await IG.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
   check("IAB (Facebook): Buy goes to guest checkout with an Apple Pay hint", await IG.page.evaluate(() => !document.getElementById("guestIabHint").hidden));
+  await IG.page.waitForTimeout(600);
+  {
+    const ev = await IG.page.evaluate(() => window.__ph.map(([n, p]) => ({n, path: p.path, device: p.device, app: p.app, iab: p.iab, listingId: p.listingId})));
+    const r = ev.find((e) => e.n === "payment_form_ready"); const sh = ev.find((e) => e.n === "checkout_sheet_shown");
+    check("events (guest, Facebook app on iPhone): sheet shown + payment form ready, with device/app/in-app browser/listing", !!sh && !!r && r.path === "guest" &&
+      r.device === "iphone" && r.app === "web" && r.iab === "Facebook" && r.listingId === "gHat", ev.filter((e) => /sheet|form/.test(e.n)));
+  }
+  {
+    const LE = await newCtx(M);
+    await boot(LE.page, "?listing=gHat");
+    await LE.page.evaluate(() => { window.__stubLoadError = true; window.__ph = []; window.posthog = new Proxy({ capture: (n, p) => window.__ph.push([n, p]), get_distinct_id: () => "ph_test" }, { get: (t, k) => (k in t ? t[k] : () => {}) }); });
+    await LE.page.click("#detailBuyNowBtn");
+    await LE.page.waitForTimeout(2500);
+    const e = await LE.page.evaluate(() => (window.__ph.find(([n]) => n === "payment_form_error") || [null, null])[1]);
+    check("events: a payment form that fails to load logs payment_form_error with the reason and listing", e && e.path === "guest" && e.stage === "load" && e.reason === "stub_load_failed" && e.listingId === "gHat", e);
+    await LE.ctx.close();
+  }
   await shot(IG.page, "F-guest-sheet-facebook-iab-390");
   const W = await newCtx({viewport: {width: 1280, height: 900}});
   await boot(W.page, "?listing=gHat");
@@ -621,7 +650,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("paid: order at the offer price and the offer marked used", oo && oo.buyerId === offerBuyer.uid && offAfter.fulfilledOrderId === po.id, {order: !!oo, f: offAfter.fulfilledOrderId});
   await shot(O.page, "O-offer-android-fb-390");
 
-  const allErr = [Z, Zt, A, B, C, D, E, F, I, IG, W, O].flatMap((x) => x.errors).filter((m) => !/ResizeObserver|Failed to fetch|NetworkError|net::/.test(m));
+  const allErr = Object.entries({Z, Zt, A, B, C, D, E, F, I, IG, W, O}).flatMap(([k, x]) => x.errors.map((m) => k + ": " + m)).filter((m) => !/ResizeObserver|Failed to fetch|NetworkError|net::/.test(m));
   check("no page errors", allErr.length === 0, allErr.slice(0, 5));
   await browser.close();
   const failed = results.filter((r) => !r.ok);

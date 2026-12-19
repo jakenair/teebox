@@ -10328,6 +10328,10 @@ async function mountPaymentElement(product) {
       layout: { type: 'tabs', defaultCollapsed: false },
       wallets: { applePay: 'auto', googlePay: 'auto' },
     });
+    // 2026-12-19 checkout events: the form rendered, or Stripe couldn't load it.
+    paymentElement.on('ready', () => window.coEvent('payment_form_ready', { path: 'signed_in' }));
+    paymentElement.on('loaderror', (ev) => window.coEvent('payment_form_error', { path: 'signed_in', stage: 'load',
+      reason: String((ev && ev.error && (ev.error.code || ev.error.type)) || 'loaderror').slice(0, 60) }));
     paymentElement.mount('#payment-element');
     window.tbWalletBadges();
     paymentElement.on('change', (ev) => {
@@ -10740,7 +10744,11 @@ window.coEvent = function (name, props) {
   try {
     const C = window.Capacitor;
     const platform = (C && C.isNativePlatform && C.isNativePlatform()) ? 'ios' : 'web';
-    window.posthog && window.posthog.capture(name, Object.assign({ platform, iab: (window.tbInAppBrowser && window.tbInAppBrowser()) || null, guest: !window.CURRENT_USER, listingId: window.checkoutProduct ? String(window.checkoutProduct.id) : null }, props || {}));
+    // 2026-12-19: device + app/web on every checkout event, so an abandoned
+    // checkout shows where it stopped and on what.
+    const ua = navigator.userAgent || '';
+    const device = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) ? 'iphone' : 'desktop';
+    window.posthog && window.posthog.capture(name, Object.assign({ platform, device, app: platform === 'ios' ? 'ios_app' : 'web', iab: (window.tbInAppBrowser && window.tbInAppBrowser()) || null, guest: !window.CURRENT_USER, listingId: window.checkoutProduct ? String(window.checkoutProduct.id) : null }, props || {}));
   } catch (_e) { /* never block checkout on analytics */ }
 };
 function setAgeError(msg) {
@@ -10951,6 +10959,7 @@ window.openCheckout = async function(productId, qty, opts) {
   if (_payEl0) _payEl0.style.minHeight = '0';
 
   document.getElementById('checkoutBackdrop').classList.add('open');
+  window.coEvent('checkout_sheet_shown', { offer: !!checkoutProduct.__offerId });
 
   // Analytics: priority event #7 — `checkout_started`. Fires the
   // moment the buyer commits to the funnel (modal opens), BEFORE
@@ -11053,6 +11062,8 @@ window.openCheckout = async function(productId, qty, opts) {
       await showSellerNotReady(checkoutProduct, payBtn, _payEl0);
       return;
     }
+    window.coEvent('payment_form_error', { path: 'signed_in', stage: 'create',
+      reason: String((err && (err.code || err.status || err.message)) || 'error').slice(0, 60) });
     setCheckoutError(err && err.message || 'Could not start payment. Try again.');
     payBtn.disabled = false;
     payBtn.textContent = 'Try again';

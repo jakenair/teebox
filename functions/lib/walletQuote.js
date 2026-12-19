@@ -3,14 +3,13 @@
  *
  * The wallet sheet tells us the destination (city, state, ZIP) before the
  * buyer confirms, but never the street. We price that destination with the
- * live engine, SAVE the quote, and put it in the sheet. When the buyer
- * confirms, createPaymentIntent charges the saved quote instead of
- * re-quoting from the full street address, so the price in the sheet is
- * always the price charged (the label is still bought at the real rate,
- * and the difference shows in the label-delta log like any quote).
+ * live engine and show it in the sheet. It is an ESTIMATE only: at Pay,
+ * createPaymentIntent always prices the full street address (2026-12-19,
+ * Jake's option A), and when that differs nothing is charged and the buyer
+ * is shown the real total. TeeBox never absorbs a shipping gap.
  *
- * A saved quote is good for one listing, one item total, one destination
- * and 30 minutes. Anything else falls back to the normal full-address quote.
+ * Quotes are cached per listing, item total and destination for 30 minutes
+ * so repeated sheet updates don't call the carrier again.
  */
 const crypto = require("crypto");
 
@@ -63,22 +62,6 @@ async function quote(db, {listingId, itemCents, dest, nowMs, price}) {
   return {id, q: keep};
 }
 
-/**
- * The saved quote to charge, or null (then the caller quotes as before).
- * shipTo is the full address the wallet hands over at confirm; it must be
- * the same ZIP and state the sheet was priced for.
- */
-async function use(db, {id, listingId, itemCents, shipTo, nowMs}) {
-  if (typeof id !== "string" || !/^wq_[a-f0-9]{24}$/.test(id)) return null;
-  const s = await db.collection(COLL).doc(id).get();
-  if (!s.exists) return null;
-  const c = s.data();
-  const d = destination(shipTo);
-  if (!d || nowMs - c.atMs >= TTL_MS || c.listingId !== listingId || c.itemCents !== itemCents) return null;
-  if (c.zip !== d.zip || (d.state && c.state && c.state !== d.state)) return null;
-  return c.q || null;
-}
-
 // ─── 18+ and Terms, confirmed by paying (2026-12-19) ───────────────────
 // The checkout shows "By paying, you confirm you're 18 or older and agree
 // to the Terms" beside Pay. The client sends which wording it showed; the
@@ -90,4 +73,4 @@ function ageVersion(v) {
   return typeof v === "string" && Object.prototype.hasOwnProperty.call(AGE_TEXT, v) ? v : null;
 }
 
-module.exports = {destination, rateAddress, quoteId, quote, use, ageVersion, AGE_TEXT, TTL_MS};
+module.exports = {destination, rateAddress, quoteId, quote, ageVersion, AGE_TEXT, TTL_MS};

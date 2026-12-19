@@ -945,12 +945,10 @@ exports.createPaymentIntent = onRequest(
         // PaymentIntent is only created when they tap Pay, after the address
         // is complete. A live-rate item without a quotable address is refused
         // before any charge exists (and the hold is rolled back).
-        // Wallet pay: charge the quote the sheet showed (lib/walletQuote).
-        const wq = guestBody.walletQuoteId ? await require("./lib/walletQuote").use(db, {id: guestBody.walletQuoteId,
-          listingId, itemCents: reservation.priceCents, shipTo: guestBody.shipTo, nowMs: Date.now()}).catch(() => null) : null;
-        if (wq) {
-          guestShip = {shippingCents: wq.shippingCents, method: wq.method, pending: false, carrier: wq.carrier || "", q: wq};
-        } else try {
+        // Wallet pay is priced from the full street address like the card form
+        // (2026-12-19, option A): the ZIP quote the sheet showed is never
+        // charged, so TeeBox never absorbs a shipping gap.
+        try {
           guestShip = await guestShippingQuote(db, shipListing, guestBody.shipTo, reservation.priceCents);
         } catch (qErr) {
           await rollbackReservation();

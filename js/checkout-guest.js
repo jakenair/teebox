@@ -480,9 +480,11 @@
       });
     });
     // The sheet hands us the destination (city, state, ZIP; never the street).
-    // Clubs/bags: the server prices it and SAVES that quote, the sheet shows
-    // it, and Pay charges exactly it (walletQuoteId). If it can't be priced in
-    // time, the sheet is refused and the card form takes over.
+    // Clubs/bags: the server prices that destination and the sheet shows it.
+    // Pay is always priced from the full street address (2026-12-19, option A):
+    // if that differs, nothing is charged and the buyer sees the real total
+    // (next wallet tap shows it, or the card form). If the sheet can't be
+    // priced in time, it is refused and the card form takes over.
     ece.on('shippingaddresschange', async (ev) => {
       if (G !== mine) return ev.reject();
       const zip = String((ev.address && ev.address.postal_code) || '').slice(0, 5);
@@ -491,6 +493,9 @@
       try {
         let s;
         if (G.quote.shippingMethod === 'flat' || !G.quote.shippingPending) s = await shipForZip(zip);
+        // Option A: a Pay attempt already priced this ZIP from the street
+        // address; show that real total in the sheet (Pay re-checks it).
+        else if (zip && G.exactByZip[zip]) s = G.exactByZip[zip];
         else {
           const d = await Promise.race([
             postCPI({ quoteOnly: true, walletQuote: true, listingId: String(G.product.id), quantity: Number(G.product.__qty || 1),
@@ -517,6 +522,8 @@
       window.coEvent && window.coEvent('wallet_cancelled', {});
       if (G.xFallback) { G.xFallback = false; cardFallback(); }
     });
+    ece.on('loaderror', (ev) => { if (G === mine) window.coEvent && window.coEvent('payment_form_error', { path: 'wallet', stage: 'load',
+      reason: String((ev && ev.error && (ev.error.code || ev.error.type)) || 'loaderror').slice(0, 60) }); });
     ece.on('confirm', (ev) => expressPay(ev, mine, wallet));
     ece.mount('#express-element');
   }
@@ -549,7 +556,6 @@
       const d = await postCPI(Object.assign({
         listingId: String(G.product.id), quantity: Number(G.product.__qty || 1), shippingAware: true,
         email, age18: true, shipTo,
-        ...(G.walletQuoteId ? { walletQuoteId: G.walletQuoteId } : {}),
       }, payExtras()));
       if (G !== mine) return fail('');
       if (window.tbMarkMyHold) window.tbMarkMyHold(G.product.id, String(d.clientSecret).split('_secret')[0]);
@@ -560,8 +566,8 @@
         if (G.xZip) G.exactByZip[G.xZip] = exact;
         G.xShip = exact;
         try { G.x.update({ amount: d.amountCents }); } catch (_e) {}
-        window.coEvent && window.coEvent('checkout_blocked', { step: 'express', reason: 'rate_changed' });
-        return fail('Shipping to your exact address is ' + fmtC(d.shippingCents) + ', so the total is ' + fmtC(d.amountCents) + '. Nothing was charged. Tap ' + label + ' again to pay it.');
+        window.coEvent && window.coEvent('checkout_blocked', { step: 'express', reason: 'rate_changed', diffCents: d.amountCents - xTotal(G.xShip) });
+        return fail('Shipping to your street address is ' + fmtC(d.shippingCents) + ', so your total is ' + fmtC(d.amountCents) + '. Nothing was charged. Tap ' + label + ' again to pay ' + fmtC(d.amountCents) + ', or pay by card below.');
       }
       rememberPayment(d, email);
       window.coEvent && window.coEvent('payment_submitted', { method });
@@ -663,8 +669,11 @@
       if (G !== mine) return;
       document.body.classList.remove('co-loading');
       window.coEvent && window.coEvent('payment_form_shown', { ms: Date.now() - shownFrom, express: wallet || 'none' });
+      window.coEvent && window.coEvent('payment_form_ready', { path: 'guest', ms: Date.now() - shownFrom });
     });
     paymentElement.on('loaderror', (ev) => { if (G === mine) window.coEvent && window.coEvent('checkout_blocked', { step: 'payment_form', reason: String((ev && ev.error && (ev.error.code || ev.error.type)) || 'load_error').slice(0, 60) }); });
+    paymentElement.on('loaderror', (ev) => { if (G === mine) window.coEvent && window.coEvent('payment_form_error', { path: 'guest', stage: 'load',
+      reason: String((ev && ev.error && (ev.error.code || ev.error.type)) || 'loaderror').slice(0, 60) }); });
     paymentElement.mount('#payment-element');
     const apiKey = 'g_' + String(product.id) + '_' + Date.now().toString(36); // guests have no PaymentIntent yet
     paymentElement.on('change', (ev) => {
