@@ -1085,5 +1085,20 @@
   "winBackScheduler": {
     "at": "2026-09-11",
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
+  },
+  "socialDashboard": {
+    "sha": "877d4173e61e550ed2a04a6db47ceecfe49ffd03",
+    "at": "2026-12-20",
+    "region": "us-central1"
+  },
+  "socialSyncNow": {
+    "sha": "877d4173e61e550ed2a04a6db47ceecfe49ffd03",
+    "at": "2026-12-20",
+    "region": "us-central1"
+  },
+  "socialSyncDaily": {
+    "sha": "877d4173e61e550ed2a04a6db47ceecfe49ffd03",
+    "at": "2026-12-20",
+    "region": "us-central1"
   }
 }
