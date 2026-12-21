@@ -54,7 +54,7 @@ function ProWelcome({user = {}} = {}) {
       <Button href={dashboardUrl}>Go to your seller dashboard</Button>
 
       <P muted>
-        Your subscription renews monthly at $14.99. You can pause or cancel
+        Your subscription renews monthly at $19.99. You can pause or cancel
         any time from{" "}
         <a href={manageUrl} style={{color: GRAY_600, textDecoration: "underline"}}>
           Manage subscription

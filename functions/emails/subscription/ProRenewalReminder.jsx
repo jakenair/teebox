@@ -14,7 +14,7 @@ function ProRenewalReminder({user = {}, renewal = {}} = {}) {
   const renewsOn = renewal.renewsOnLabel || "soon";
   const cardBrand = renewal.cardBrand || "card";
   const cardLast4 = renewal.cardLast4 ? `ending in ${renewal.cardLast4}` : "on file";
-  const amount = renewal.amountLabel || "$14.99";
+  const amount = renewal.amountLabel || "$19.99";
   const manageUrl = "https://teeboxmarket.com/account?tab=billing";
 
   return (
@@ -67,7 +67,7 @@ function subject({renewal} = {}) {
 
 function previewText({renewal} = {}) {
   const when = (renewal && renewal.renewsOnLabel) || "soon";
-  const amount = (renewal && renewal.amountLabel) || "$14.99";
+  const amount = (renewal && renewal.amountLabel) || "$19.99";
   return `${amount} will be charged on ${when}.`.slice(0, 90);
 }
 

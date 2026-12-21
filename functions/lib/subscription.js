@@ -32,6 +32,31 @@ const admin = require("firebase-admin");
 const {logger} = require("firebase-functions");
 
 const PRO_ACTIVE_STATUSES = new Set(["active", "trialing", "past_due"]);
+// 2026-12-21: the only price that makes a seller Pro ($19.99/mo, 6%, created
+// in the Stripe Dashboard with this lookup key). Any other subscription on the
+// same customer is ignored.
+const PRO_LOOKUP_KEY = "teebox_pro_monthly_v1";
+
+/** True when the subscription carries the Pro price; pure. */
+function isProSubscription(sub) {
+  const items = (sub && sub.items && Array.isArray(sub.items.data)) ? sub.items.data : [];
+  return items.some((it) => it && it.price && it.price.lookup_key === PRO_LOOKUP_KEY);
+}
+
+/**
+ * Out-of-order guard; pure. Compares Stripe's event.created (seconds) with the
+ * newest event.created already applied (proSubscriptionEventAt, seconds).
+ * The old guard compared against a server timestamp written at processing
+ * time, which could drop the activating event when two events arrived close
+ * together (2026-12-21 review). Same second: applied (Stripe can emit several
+ * events in one second; "incomplete" never downgrades, so order within a
+ * second is safe).
+ */
+function isStaleEvent(docData, eventCreatedSec) {
+  const last = Number((docData || {}).proSubscriptionEventAt || 0);
+  const ev = Number(eventCreatedSec || 0);
+  return last > 0 && ev > 0 && ev < last;
+}
 const PRO_INACTIVE_STATUSES = new Set([
   "canceled", "unpaid", "incomplete_expired",
 ]);
@@ -116,15 +141,13 @@ async function handleSubscriptionUpsert(sub, eventCreatedSec) {
   // last upsert timestamp on the user doc and bail if we're older.
   const docData = (typeof userDoc.data === "function") ?
     (userDoc.data() || {}) : (userDoc.data || {});
-  const existingUpdatedAt = docData.proSubscriptionUpdatedAt;
-  const eventTimeMs = (eventCreatedSec || 0) * 1000;
-  if (existingUpdatedAt && typeof existingUpdatedAt.toMillis === "function" &&
-      eventTimeMs > 0 && eventTimeMs < existingUpdatedAt.toMillis()) {
-    logger.info(
-      `Skipping out-of-order subscription event for ${userDoc.id}: ` +
-      `event.created=${new Date(eventTimeMs).toISOString()} ` +
-      `< proSubscriptionUpdatedAt=${existingUpdatedAt.toDate().toISOString()}`,
-    );
+  if (!isProSubscription(sub)) {
+    logger.info(`Ignoring subscription ${sub.id} for ${userDoc.id}: not the Pro price`);
+    return;
+  }
+  if (isStaleEvent(docData, eventCreatedSec)) {
+    logger.info(`Skipping out-of-order subscription event for ${userDoc.id}: ` +
+      `event.created=${eventCreatedSec} < last applied ${docData.proSubscriptionEventAt}`);
     return;
   }
   const status = sub.status || "incomplete";
@@ -132,6 +155,7 @@ async function handleSubscriptionUpsert(sub, eventCreatedSec) {
     proSubscriptionId: sub.id,
     proSubscriptionStatus: status,
     proSubscriptionUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(Number(eventCreatedSec) > 0 ? {proSubscriptionEventAt: Number(eventCreatedSec)} : {}),
   };
   if (PRO_ACTIVE_STATUSES.has(status)) {
     update.tier = "pro";
@@ -189,19 +213,20 @@ async function handleSubscriptionDeleted(sub, eventCreatedSec) {
   // races where Stripe re-fires an old "updated" after deletion.)
   const docData = (typeof userDoc.data === "function") ?
     (userDoc.data() || {}) : (userDoc.data || {});
-  const existingUpdatedAt = docData.proSubscriptionUpdatedAt;
-  const eventTimeMs = (eventCreatedSec || 0) * 1000;
-  if (existingUpdatedAt && typeof existingUpdatedAt.toMillis === "function" &&
-      eventTimeMs > 0 && eventTimeMs < existingUpdatedAt.toMillis()) {
-    logger.info(
-      `Skipping out-of-order subscription.deleted for ${userDoc.id}`,
-    );
+  // Only the Pro subscription (or the one we recorded as Pro) can end Pro.
+  if (!isProSubscription(sub) && docData.proSubscriptionId !== sub.id) {
+    logger.info(`Ignoring deleted subscription ${sub.id} for ${userDoc.id}: not the Pro subscription`);
+    return;
+  }
+  if (isStaleEvent(docData, eventCreatedSec)) {
+    logger.info(`Skipping out-of-order subscription.deleted for ${userDoc.id}`);
     return;
   }
   await userDoc.ref.set({
     tier: "free",
     proSubscriptionStatus: "canceled",
     proSubscriptionUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(Number(eventCreatedSec) > 0 ? {proSubscriptionEventAt: Number(eventCreatedSec)} : {}),
     proCancelAtPeriodEnd: false,
   }, {merge: true});
   await mirrorTierToProfile(userDoc.id, false);
@@ -209,6 +234,9 @@ async function handleSubscriptionDeleted(sub, eventCreatedSec) {
 }
 
 module.exports = {
+  PRO_LOOKUP_KEY,
+  isProSubscription,
+  isStaleEvent,
   PRO_ACTIVE_STATUSES,
   PRO_INACTIVE_STATUSES,
   findUserByStripeCustomer,
