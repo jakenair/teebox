@@ -348,6 +348,31 @@
   // order records this wording's version (functions/lib/walletQuote AGE_TEXT).
   const AGE_VERSION = 'co-2026-12-19';
   window.TB_AGE_CONFIRM_VERSION = AGE_VERSION;
+  // 2026-12-21: Pay is never a silent no-op. While the form is incomplete the
+  // button looks disabled (is-blocked + aria-disabled) but still takes the
+  // tap, so every tap is logged (pay_blocked + reason), explained above the
+  // button and scrolled to the field that's missing. Real `disabled` only
+  // while a payment is in flight.
+  const BLOCK = {
+    loading: { label: 'Loading…', msg: 'Checkout is still loading. One moment.', field: null },
+    email_incomplete: { label: 'Enter your email', msg: 'Enter your email for the receipt and tracking.', field: 'guestCoRows' },
+    address_incomplete: { label: 'Enter shipping address', msg: 'Enter your full shipping address to see your exact total.', field: 'checkoutShipRow' },
+    quoting: { label: 'Getting shipping rate…', msg: 'Getting the shipping price for your address. One moment.', field: null },
+    card_incomplete: { label: 'Enter card details', msg: 'Enter your card number, expiry and security code.', field: 'coCardLabel' },
+  };
+  function blockReason() {
+    const q = G.quote || {};
+    if (!G.mounted) return 'loading';
+    if (!G.emailOk) return 'email_incomplete';
+    if (!G.addrComplete) return 'address_incomplete';
+    if (q.shippingPending || G.quoting) return 'quoting';
+    if (!G.cardOk) return 'card_incomplete';
+    return '';
+  }
+  const setPayHint = (m) => { const h = $('coPayHint'); if (h) { h.textContent = m || ''; h.hidden = !m; } };
+  function payBlocked(reason, extra) {
+    window.coEvent && window.coEvent('pay_blocked', Object.assign({ method: 'card', reason, wallet: G ? (G.walletState || 'none') : 'none' }, extra || {}));
+  }
   function updatePayButton() {
     const btn = $('payBtn');
     if (!btn || !G) return;
@@ -355,12 +380,23 @@
     const q = G.quote || {};
     const guard = $('coExpressGuard'); if (guard) guard.hidden = true;
     if (G.busy) { btn.disabled = true; return; }
-    if (!G.mounted) { btn.disabled = true; btn.textContent = 'Loading…'; return; }
-    if (!G.emailOk) { btn.disabled = true; btn.textContent = 'Enter your email'; return; }
-    if (!G.addrComplete) { btn.disabled = true; btn.textContent = 'Enter shipping address'; return; }
-    if (q.shippingPending || G.quoting) { btn.disabled = true; btn.textContent = 'Getting shipping rate…'; return; }
     btn.disabled = false;
+    const r = blockReason();
+    if (r !== G.lastBlock) { G.lastBlock = r; setPayHint(''); } // the old hint no longer applies
+    btn.classList.toggle('is-blocked', !!r);
+    if (r) { btn.setAttribute('aria-disabled', 'true'); btn.textContent = BLOCK[r].label; return; }
+    btn.removeAttribute('aria-disabled');
+    setPayHint('');
     btn.textContent = 'Pay ' + fmtC(q.itemCents + (q.shippingCents || 0));
+  }
+  // A tap on a blocked Pay: log it, say what's missing, take them there.
+  function explainBlocked(r) {
+    payBlocked(r);
+    const b = BLOCK[r];
+    setPayHint(b.msg);
+    const el = b.field && $(b.field);
+    if (el && el.scrollIntoView) { try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_e) { el.scrollIntoView(); } }
+    if (r === 'card_incomplete' && paymentElement && paymentElement.focus) { try { paymentElement.focus(); } catch (_e) {} }
   }
 
   // 2026-11-30: the seller can't take payment yet. Nothing to retry: the
@@ -465,7 +501,8 @@
       const m = (ev && ev.availablePaymentMethods) || {};
       const shown = Object.keys(m).filter((k) => m[k]);
       if (skel) skel.hidden = true;
-      if (!shown.length) { if (box) box.hidden = true; window.coEvent && window.coEvent('wallet_unavailable', {}); return; }
+      if (!shown.length) { G.walletState = 'unavailable'; if (box) box.hidden = true; window.coEvent && window.coEvent('wallet_unavailable', {}); return; }
+      G.walletState = 'shown:' + shown.join('+');
       window.coEvent && window.coEvent('wallet_shown', { wallets: shown.join(',') });
       updatePayButton();
     });
@@ -634,7 +671,10 @@
         fontFamily: 'DM Sans, system-ui, sans-serif', fontSizeBase: '16px', borderRadius: '10px', spacingUnit: '4px' },
       rules: { '.Input': { padding: '12px', boxShadow: 'none', border: '1px solid #e8e8e4' }, '.Label': { fontWeight: '500' } },
     };
-    if (wallet) mountExpress(mine, q, wallet).catch(() => { const b = $('coExpress'); if (b && G === mine) b.hidden = true; });
+    // 'none' = this browser can't use Apple Pay / Google Pay at all (checked
+    // before Stripe draws anything); 'unavailable' = Stripe drew no button.
+    G.walletState = wallet ? 'checking' : 'none';
+    if (wallet) mountExpress(mine, q, wallet).catch(() => { const b = $('coExpress'); if (b && G === mine) { b.hidden = true; G.walletState = 'unavailable'; } });
 
     // Deferred intent: no PaymentIntent exists until Pay. card+link match the
     // server's guest PI types; wallets are the express button above.
@@ -710,25 +750,30 @@
     if (!G || G.busy) return;
     const mine = G;
     const btn = $('payBtn');
+    window.coEvent && window.coEvent('pay_tapped', { method: 'card', wallet: G.walletState || 'none' });
+    const blocked = blockReason();
+    if (blocked) return explainBlocked(blocked);
     const label = btn ? btn.textContent : 'Pay';
     G.busy = true;
-    window.coEvent && window.coEvent('pay_tapped', { method: 'card' });
     if (btn) { btn.disabled = true; btn.textContent = 'Processing payment…'; }
-    setCheckoutError('');
-    // Card problems under the card, address problems under the address.
+    setCheckoutError(''); setPayHint('');
+    // Card problems under the card, address problems under the address, and
+    // always a line above Pay so it's seen. Every stop is logged.
     // Nothing the buyer typed is cleared.
-    const fail = (msg, where) => {
+    const fail = (msg, where, reason, extra) => {
+      if (reason) payBlocked(reason, extra);
       if (G !== mine) return;
       if (where === 'addr') setAddrError(msg); else setCheckoutError(msg);
       G.busy = false;
       if (btn) btn.textContent = label;
       updatePayButton();
+      setPayHint(msg);
     };
     try {
       const sub = await G.elements.submit();
-      if (sub && sub.error) return fail(friendlyStripeError(sub.error));
+      if (sub && sub.error) return fail(friendlyStripeError(sub.error), null, 'validation_error', { code: String(sub.error.code || sub.error.type || 'unknown').slice(0, 60) });
       const av = await addressElement.getValue();
-      if (!av || !av.complete) return fail('Please enter a complete shipping address.', 'addr');
+      if (!av || !av.complete) return fail('Please enter a complete shipping address.', 'addr', 'address_incomplete');
       const shipTo = addrPayload(av.value);
       // The PaymentIntent — and the listing hold — start here, not at sheet open.
       const d = await postCPI(Object.assign({
@@ -743,7 +788,7 @@
         G.quote = Object.assign({}, G.quote, { itemCents: d.itemCents, shippingCents: d.shippingCents, carrierCents: d.carrierCents, protectionCents: d.protectionCents, shippingPending: false, amountCents: d.amountCents });
         try { G.elements.update({ amount: d.amountCents }); } catch (_e) {}
         renderGuestTotals();
-        return fail('The total changed to ' + fmtC(d.amountCents) + '. Nothing was charged. Tap Pay to confirm.');
+        return fail('The total changed to ' + fmtC(d.amountCents) + '. Nothing was charged. Tap Pay to confirm.', null, 'total_changed', { diffCents: d.amountCents - expected });
       }
       rememberPayment(d, G.email);
       window.coEvent && window.coEvent('payment_submitted', { method: 'card' });
@@ -755,11 +800,11 @@
       if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'processing')) {
         return paid(mine, d, paymentIntent, G.email, 'card');
       }
-      fail('Payment was not completed. Please try again.');
+      fail('Payment was not completed. Please try again.', null, 'not_completed', { status: String((paymentIntent && paymentIntent.status) || 'none') });
     } catch (e) {
-      if (e && e.status === 412 && /age-required/.test(e.message)) return fail('Please confirm you’re 18 or older.');
-      if (e && e.code === 'seller_not_ready') { if (G === mine) sellerNotReady(); return; }
-      fail((e && e.message) || 'Could not start payment. Try again.', e && e.status === 412 ? 'addr' : undefined);
+      if (e && e.status === 412 && /age-required/.test(e.message)) return fail('Please confirm you’re 18 or older.', null, 'server_error', { status: 412 });
+      if (e && e.code === 'seller_not_ready') { payBlocked('seller_not_ready'); if (G === mine) sellerNotReady(); return; }
+      fail((e && e.message) || 'Could not start payment. Try again.', e && e.status === 412 ? 'addr' : undefined, 'server_error', { status: Number(e && e.status) || 0, code: String((e && e.code) || '').slice(0, 60) });
     }
   }
 
@@ -830,7 +875,8 @@
       const rows = $('guestCoRows'); if (rows) rows.hidden = true;
       const ih = $('guestIabHint'); if (ih) ih.hidden = true;
       const ex = $('coExpress'); if (ex) ex.hidden = true;
-      setExpressError(''); setAddrError('');
+      setExpressError(''); setAddrError(''); setPayHint('');
+      const pb = $('payBtn'); if (pb) { pb.classList.remove('is-blocked'); pb.removeAttribute('aria-disabled'); }
       if (was && was.emailEl) { try { was.emailEl.unmount(); } catch (_e) {} }
       if (was && was.ece) { try { was.ece.unmount(); } catch (_e) {} }
       if (was) { const ar = $('checkoutAgeRow'); if (ar) ar.style.display = 'none'; }

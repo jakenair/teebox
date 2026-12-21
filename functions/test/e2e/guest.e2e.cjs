@@ -177,7 +177,10 @@ window.Stripe = function () {
               host.innerHTML = '<div class="stub-' + type + '" style="border:1px solid #d9d9d9;border-radius:10px;padding:12px;font:14px system-ui;color:#444">' +
                 (type === 'payment' ? 'Card  4242 4242 4242 4242   12/30   123   (Stripe test stub)' : 'Pat Buyer<br>2 Elm St<br>Denver, CO 80202') + '</div>';
               if (type === 'address') setTimeout(() => fire('change', { complete: true, value: el.value }), 300);
-              if (type === 'payment') setTimeout(() => window.__stubLoadError ? fire('loaderror', { error: { type: 'api_error', code: 'stub_load_failed' } }) : fire('ready', {}), 150); },
+              if (type === 'payment') setTimeout(() => window.__stubLoadError ? fire('loaderror', { error: { type: 'api_error', code: 'stub_load_failed' } }) : fire('ready', {}), 150);
+              // The buyer filling the card (2026-12-21: Pay waits for it). __stubCardEmpty leaves it empty;
+              // __stubFillCard() fills it later.
+              if (type === 'payment') { window.__stubFillCard = () => fire('change', { complete: true }); if (!window.__stubCardEmpty) setTimeout(window.__stubFillCard, 200); } },
             on(ev, f) { (handlers[ev] = handlers[ev] || []).push(f); },
             unmount() { el.mounted = null; },
             value: { name: 'Pat Buyer', address: { line1: '2 Elm St', city: 'Denver', state: 'CO', postal_code: '80202', country: 'US' } },
@@ -607,6 +610,36 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     const e = await LE.page.evaluate(() => (window.__ph.find(([n]) => n === "payment_form_error") || [null, null])[1]);
     check("events: a payment form that fails to load logs payment_form_error with the reason and listing", e && e.path === "guest" && e.stage === "load" && e.reason === "stub_load_failed" && e.listingId === "gHat", e);
     await LE.ctx.close();
+  }
+  // 2026-12-21: Pay is never a silent no-op. Card left empty: Pay looks
+  // disabled and says why; a tap logs pay_blocked (card_incomplete), shows the
+  // reason above Pay, and calls no payment server. Filling the card enables Pay.
+  {
+    const BK = await newCtx(M);
+    await boot(BK.page, "?listing=gHat");
+    await BK.page.evaluate(() => { window.__stubCardEmpty = true; window.__ph = []; window.posthog = new Proxy({ capture: (n, p) => window.__ph.push([n, p]), get_distinct_id: () => "ph_test" }, { get: (t, k) => (k in t ? t[k] : () => {}) }); });
+    let cpiPays = 0;
+    BK.page.on("request", (r) => { if (/createPaymentIntent/i.test(r.url()) && r.method() === "POST" && !/quoteOnly/.test(r.postData() || "")) cpiPays++; });
+    await BK.page.click("#detailBuyNowBtn");
+    await BK.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
+    await BK.page.fill("#stubEmail", "blocked@example.test");
+    await BK.page.waitForTimeout(600);
+    const st = await BK.page.evaluate(() => { const b = document.getElementById("payBtn"); return {label: b.textContent.trim(), blocked: b.classList.contains("is-blocked"), aria: b.getAttribute("aria-disabled"), disabled: b.disabled}; });
+    check("blocked Pay: card empty → looks disabled, says 'Enter card details', still tappable", st.label === "Enter card details" && st.blocked && st.aria === "true" && !st.disabled, st);
+    await shot(BK.page, "F-guest-pay-blocked-390-before-tap");
+    await BK.page.click("#payBtn", {force: true}); // a real browser delivers taps on aria-disabled; Playwright needs force
+    await BK.page.waitForTimeout(400);
+    const after = await BK.page.evaluate(() => { const h = document.getElementById("coPayHint"); return {hint: h && !h.hidden ? h.textContent : "", ev: window.__ph.filter(([n]) => n === "pay_tapped" || n === "pay_blocked").map(([n, p]) => ({n, reason: p.reason, method: p.method, wallet: p.wallet, listingId: p.listingId}))}; });
+    const pb = after.ev.find((x) => x.n === "pay_blocked");
+    check("blocked Pay: tap logs pay_tapped + pay_blocked(card_incomplete, wallet state, listing) and explains it above Pay",
+      after.ev.some((x) => x.n === "pay_tapped") && pb && pb.reason === "card_incomplete" && pb.method === "card" && !!pb.wallet && pb.listingId === "gHat" && /card number/.test(after.hint), after);
+    await shot(BK.page, "F-guest-pay-blocked-390-after-tap");
+    await BK.page.evaluate(() => window.__stubFillCard());
+    await BK.page.waitForTimeout(300);
+    const ok = await BK.page.evaluate(() => { const b = document.getElementById("payBtn"); const h = document.getElementById("coPayHint"); return {label: b.textContent.trim(), blocked: b.classList.contains("is-blocked"), hintHidden: h.hidden}; });
+    check("blocked Pay: filling the card enables Pay with the total and clears the message", /^Pay \$/.test(ok.label) && !ok.blocked && ok.hintHidden, ok);
+    check("blocked Pay: no payment was started by the blocked tap", cpiPays === 0, {cpiPays});
+    await BK.ctx.close();
   }
   await shot(IG.page, "F-guest-sheet-facebook-iab-390");
   const W = await newCtx({viewport: {width: 1280, height: 900}});

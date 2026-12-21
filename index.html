@@ -3323,6 +3323,9 @@ window.tbEvent = function (name, surface) {
   /* r421: a disabled Pay/Continue reads as disabled (it carries the reason:
      "Enter your email", "Confirm you're 18+ to continue", ...). */
   .btn-full.green:disabled { background: var(--gray-300); color: var(--gray-700); cursor: not-allowed; }
+  /* 2026-12-21: blocked Pay looks disabled but still takes the tap (logged + explained). */
+  .btn-full.green.is-blocked { background: var(--gray-300); color: var(--gray-700); cursor: not-allowed; }
+  .co-pay-hint { margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; background: #fdf3e6; color: #7a4a12; font-size: 14px; line-height: 1.35; text-align: center; }
 
   /* Checkout modal: fit the viewport. The base .modal has no max-height +
      overflow:hidden, so the tall checkout content (order summary + Stripe
@@ -3390,6 +3393,7 @@ window.tbEvent = function (name, surface) {
   .co-v2 .co-pay { width: 100%; flex: 0 0 auto; min-height: 52px; font-size: 17px; border-radius: 12px; background: var(--green-800); }
   .co-v2 .co-pay:hover:not(:disabled) { background: var(--green-700); }
   .co-v2 .co-pay:disabled { background: var(--gray-200); color: var(--gray-600); }
+  .co-v2 .co-pay.is-blocked, .co-v2 .co-pay.is-blocked:hover { background: var(--gray-200); color: var(--gray-600); cursor: not-allowed; }
   .co-trust { display: flex; justify-content: center; align-items: center; gap: 6px; text-align: center; font-size: 12px; color: var(--gray-600); margin: 2px 0 0; }
   .co-trust [data-ico] { width: 13px; height: 13px; display: inline-flex; color: var(--gray-500); }
   .co-trust a { color: var(--green-700); text-decoration: underline; }
@@ -9863,6 +9867,8 @@ window.tbEvent = function (name, surface) {
         <p class="co-consent">By paying, you confirm you’re 18 or older and agree to the <a href="/terms.html" target="_blank" rel="noopener">Terms</a>.</p>
         <div id="checkoutAgeError" class="co-field-error" role="alert" style="display:none;"></div>
       </div>
+      <!-- 2026-12-21: why Pay can't go yet (js/checkout-guest.js explainBlocked). -->
+      <p class="co-pay-hint" id="coPayHint" role="status" aria-live="polite" hidden></p>
       <button class="btn-full green co-pay" id="payBtn" data-action="confirm-payment">Pay Now</button>
       <p class="co-trust"><span data-ico="lock" aria-hidden="true"></span><span>Secure payment by Stripe · <a href="/refunds" target="_blank" rel="noopener">Report a problem within 7 days</a></span></p>
       <!-- Buyer protection, collapsed. The text is the FAQ's own answer
