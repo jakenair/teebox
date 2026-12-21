@@ -8818,6 +8818,12 @@ Object.assign(exports, require("./emailSmokeTest"));
 // in the last 7d, no abandonedCart email in the last 30d, and GDPR
 // marketing consent. See ./abandonedCartTrigger.js for the heuristic.
 Object.assign(exports, require("./abandonedCartTrigger"));
+// 2026-12-21: cart reminder emails v1 (real checkouts, 2 h + 24 h, max 2).
+{
+  const cr = require("./cartReminders");
+  exports.saveCartReminder = cr.saveCartReminder;
+  exports.sendCartReminders = cr.sendCartReminders;
+}
 
 // Missing email producers per EMAIL_TRIGGER_AUDIT.md sections #23, #24,
 // #26, #27. Wires a Stripe Connect webhook (payout.paid → payouts/{id}),

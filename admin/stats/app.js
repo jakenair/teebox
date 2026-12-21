@@ -46,6 +46,40 @@ function funnel(t) {
     'Cart and checkout history starts Nov 20, guests Nov 25, payment details Dec 10. Cart and checkout events from before this page existed have no internal label. Carts and checkouts from outside the US are left out of the counts (we only ship in the US); this goes by the browser\'s time zone and started Dec 17.' }));
 }
 
+// Daily checkout funnel (2026-12-21): from our own checkout steps
+// (statsDashboard view "funnel"), one Central day, ours/test left out unless shown.
+const F_STEPS = [['carts', 'Carts'], ['opened', 'Checkout opened'], ['formReady', 'Payment form ready'], ['payTapped', 'Pay tapped'], ['paid', 'Paid']];
+const REASON = { card_incomplete: 'Card not filled in', email_incomplete: 'Email missing or wrong', address_incomplete: 'Address not finished', loading: 'Form still loading',
+  quoting: 'Shipping still loading', seller_not_ready: 'Seller can\'t take payment', no_switch: 'App refused the switch', no_chrome: 'No Chrome on the phone', banner_no_switch: 'Banner tap didn\'t switch', unknown: 'No reason given' };
+const label = (k) => REASON[k] || String(k).replace(/_/g, ' ');
+function checkoutFunnel(f, ctl) {
+  const max = Math.max(1, ...f.steps.map((s) => s.count));
+  const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(f.today + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - i); return d.toISOString().slice(0, 10); });
+  const pick = el('select', { ariaLabel: 'Day', onchange: () => ctl.day(pick.value) }, days.map((d, i) => el('option', { value: d, selected: d === f.day, textContent: i ? day(d) : 'Today' })));
+  const intl = el('label', { className: 'fc-int' }, el('input', { type: 'checkbox', checked: !!f.internal, onchange: (e) => ctl.internal(e.target.checked) }), ' Show our own and test');
+  const small = (title, rows, empty) => el('div', { className: 'fc-col' }, el('h3', { textContent: title }),
+    rows.length ? el('ul', { className: 'fc-list' }, rows.map(([k, v]) => el('li', null, el('span', { textContent: k }), el('b', { textContent: num(v) })))) : el('p', { className: 'note', textContent: empty }));
+  const h = f.handoff;
+  return el('section', { className: 'card fc' },
+    el('div', { className: 'fc-head' }, el('h2', { textContent: (f.day === f.today ? 'Today\'s' : day(f.day) + ',') + ' checkout funnel' }), pick, intl),
+    F_STEPS.map(([k, name], i) => {
+      const c = (f.steps.find((s) => s.key === k) || { count: 0 }).count;
+      const prev = i ? (f.steps.find((s) => s.key === F_STEPS[i - 1][0]) || { count: 0 }).count : 0;
+      const fill = el('div', { className: 'fill' + (c ? '' : ' none') });
+      fill.style.width = (c / max * 100) + '%';
+      return el('div', { className: 'step' }, el('div', { textContent: name }), el('div', { className: 'track' }, fill),
+        el('div', { className: 'num' }, num(c), el('small', { textContent: prev ? pct(c / prev) + ' of the step before' : (k === 'paid' && f.paidCents ? usd(f.paidCents) : '') })));
+    }),
+    el('div', { className: 'fc-grid' },
+      small(`Pay blocked (${num(f.blocked.total)})`, f.blocked.reasons.map((r) => [label(r.key), r.count]), 'None.'),
+      small('Where checkout opened', f.surfaces.map((r) => [r.key, r.count]), 'No checkouts.'),
+      small('Facebook/Instagram → Chrome', [['Tried', h.attempted], ['Opened in Chrome', h.success], ['“Open in Chrome” shown', h.bannerShown], ['“Open in Chrome” tapped', h.bannerTaps],
+        ...h.fallback.map((r) => ['Stayed in app: ' + label(r.key).toLowerCase(), r.count])].filter(([, v], i) => i < 2 || v), 'None.'),
+      small('Wallets', [['Google/Apple Pay not offered', f.walletUnavailable]], 'None.')),
+    el('p', { className: 'note', textContent: 'From our own checkout events (not PostHog), midnight to midnight Central. Payment form, Pay tapped, Pay blocked, wallets and the Chrome hand-off start Dec 21' +
+      ' (r510); before that only carts, checkouts and paid show. A Pay tap that is blocked is still counted as a tap.' + (f.hiddenInternal ? ` ${num(f.hiddenInternal)} of our own or test events left out.` : '') }));
+}
+
 const row = (x, kind) => el('li', null,
   el('div', { className: 't' }, kind ? el('span', { className: 'kind ' + x.type, textContent: KIND[x.type] + ' ' }) : null, x.title, ...tags(x),
     el('div', { className: 'm', textContent: when(x.at) + (x.platform === 'ios' ? ' · app' : '') })),
@@ -102,7 +136,15 @@ export function start(call, api, recent, fn) {
   document.documentElement.style.background = '#faf8f3';
   // #users/<id> is one account; the rest are the tabs.
   const where = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: TABS.some(([k]) => k === v) ? v : 'stats', id: v === 'users' && id ? decodeURIComponent(id) : '' }; };
-  let { view } = where(), range = 'today', seq = 0, timer = 0;
+  let { view } = where(), range = 'today', seq = 0, timer = 0, fDay = '', fInt = false;
+  const fBox = el('div');
+  const fCtl = { day: (d) => { fDay = d; loadFunnel(); }, internal: (on) => { fInt = on; loadFunnel(); } };
+  async function loadFunnel() {
+    try {
+      const f = await call({ view: 'funnel', ...(fDay ? { day: fDay } : {}), internal: fInt });
+      if (view === 'stats') fBox.replaceChildren(checkoutFunnel(f, fCtl));
+    } catch (_e) { if (!fBox.children.length) fBox.replaceChildren(el('p', { className: 'note', textContent: 'Checkout funnel couldn\'t load.' })); }
+  }
   const body = el('div'), stamp = el('span', { className: 'when', role: 'status' });
   const seg = el('div', { className: 'seg', role: 'group', ariaLabel: 'Time range' }, RANGES.map(([k, label]) => el('button', { type: 'button', textContent: label, onclick: () => { range = k; load(); } })));
   const bar = el('div', { className: 'bar' }, seg, stamp);
@@ -143,10 +185,11 @@ export function start(call, api, recent, fn) {
     stamp.className = 'when';
     if (!body.children.length) stamp.textContent = 'Loading';
     try {
+      if (!isDaily) loadFunnel();
       const d = await call(isDaily ? { view: 'daily' } : { range });
       if (mine !== seq) return;
       if (isDaily) body.replaceChildren(...daily(d.days));
-      else body.replaceChildren(tiles(d.totals), funnel(d.totals), el('div', { className: 'two' },
+      else body.replaceChildren(fBox, tiles(d.totals), funnel(d.totals), el('div', { className: 'two' },
         list('Live feed', d.feed, 'Nothing yet.', true), list('Recent orders', d.recentOrders, 'No orders yet.')));
       stamp.textContent = isDaily ? '' : 'Updated ' + new Date().toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' CT';
     } catch (_e) {

@@ -160,6 +160,7 @@
   // ── Chrome handoff (Android Facebook / Instagram) ─────────────────────
   // PostHog, sent at once: the in-app tab may lose focus right after.
   function hoEvent(name, props) {
+    try { window.tbStatStep && window.tbStatStep(name, props); } catch (_e) {}
     try {
       const ph = window.posthog;
       if (!ph || typeof ph.capture !== 'function') return;
@@ -178,6 +179,12 @@
     return HANDOFF_ON && isAndroid(ua) && /FBAN|FBAV|FB_IAB|Orca-Android|Messenger|Instagram/i.test(ua) && !isNative() && !handoffOff();
   }
   window.tbHandoffEligible = handoffEligible;
+  /** In an Android Facebook / Instagram / Messenger browser at all (the card shows even after a failed try). */
+  const inAndroidIab = () => HANDOFF_ON && isAndroid(navigator.userAgent) && /FBAN|FBAV|FB_IAB|FB4A|Orca-Android|Messenger|Instagram/i.test(navigator.userAgent) && !isNative();
+  // Why the in-app checkout is open, for the card and the events (2026-12-21 F).
+  let chromeWhy = '';
+  const chromeIntent = (target, fallback, anyBrowser) => 'intent://' + target.replace(/^https:\/\//, '') +
+    '#Intent;scheme=https;' + (anyBrowser ? '' : 'package=com.android.chrome;') + 'S.browser_fallback_url=' + encodeURIComponent(fallback) + ';end';
 
   // Everything Chrome needs to carry on as the same shopper from the same ad
   // click. Opted-out shoppers carry the opt-out and no Meta ids.
@@ -214,7 +221,7 @@
    */
   window.tbTryChromeHandoff = function (p, qty) {
     if (!handoffEligible() || !p || p.id == null) return false;
-    try { if (sessionStorage.getItem('tb_ho_tried_' + p.id) === '1') return false; } catch (_e) {}
+    try { if (sessionStorage.getItem('tb_ho_tried_' + p.id) === '1') { chromeWhy = chromeWhy || 'retry'; return false; } } catch (_e) {}
     try { sessionStorage.setItem('tb_ho_tried_' + p.id, '1'); } catch (_e) {}
     const n = Math.max(1, Math.floor(Number(qty) || 1));
     const ho = 'ho_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -229,8 +236,7 @@
     const onHide = () => { if (document.visibilityState === 'hidden') left = true; };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('pagehide', onHide);
-    const intent = 'intent://' + target.replace(/^https:\/\//, '') +
-      '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(fallback) + ';end';
+    const intent = chromeIntent(target, fallback, false);
     window.__tbLastHandoff = intent; // test hook (no behaviour)
     try { location.href = intent; } catch (_e) { /* the timer below falls back */ }
     setTimeout(() => {
@@ -243,6 +249,7 @@
       if (left) { hoEvent('handoff_left_app', { ho, listingId: String(p.id) }); return; }
       // Still here: the in-app browser refused or ignored the switch.
       hoEvent('fallback_used', { ho, listingId: String(p.id), reason: 'no_switch' });
+      chromeWhy = 'no_switch';
       setTimeout(() => window.openCheckout(p.id, n, { __tapped: true, __noHandoff: true, __icId: ic }), restored ? 600 : 0);
     }, 2500);
     return true;
@@ -275,7 +282,8 @@
     const icRaw = sp.get('tb_ic') || '';
     const ic = /^ic_[A-Za-z0-9_]{6,80}$/.test(icRaw) ? icRaw : undefined;
     const qty = Math.max(1, Math.min(99, parseInt(sp.get('qty') || '1', 10) || 1));
-    hoEvent(failed ? 'fallback_used' : 'handoff_succeeded', Object.assign({ ho, listingId: id }, failed ? { reason: 'no_chrome' } : {}));
+    hoEvent(failed ? 'fallback_used' : 'handoff_success', Object.assign({ ho, listingId: id }, failed ? { reason: 'no_chrome' } : {}));
+    if (failed) chromeWhy = 'no_chrome';
     const t0 = Date.now();
     (function wait() {
       const detail = $('detailBackdrop');
@@ -291,6 +299,78 @@
       else hoEvent('handoff_open_timeout', { ho, listingId: id }); // the listing is showing; Buy Now still works
     })();
   })();
+
+  // A reminder email link (?listing=<id>&checkout=1, 2026-12-21): open that
+  // item's checkout once the listing is showing. A normal Buy Now otherwise
+  // (cart + checkout events, the Chrome hand-off on Android in-app browsers is
+  // skipped because this isn't a tap). Once per tab per item.
+  (function checkoutLink() {
+    let sp;
+    try { sp = new URLSearchParams(location.search); } catch (_e) { return; }
+    const id = sp.get('listing') || '';
+    if (sp.get('checkout') !== '1' || sp.get('tb_ho') || !/^[A-Za-z0-9_-]{6,64}$/.test(id)) return;
+    try { if (sessionStorage.getItem('tb_cl_' + id) === '1') return; sessionStorage.setItem('tb_cl_' + id, '1'); } catch (_e) {}
+    const t0 = Date.now();
+    (function wait() {
+      const detail = $('detailBackdrop');
+      const ready = typeof window.openCheckout === 'function' && (window.PRODUCTS || []).some((x) => String(x.id) === id) &&
+        !!(detail && detail.classList.contains('open')) && (window.CURRENT_USER || (window.tbGuestCheckoutEligible && window.tbGuestCheckoutEligible()));
+      if (ready) { window.openCheckout(id, 1, {}); return; }
+      if (Date.now() - t0 < 15000) setTimeout(wait, 250);
+    })();
+  })();
+
+  // ── "Open in Chrome" card (2026-12-21 F) ──────────────────────────────
+  // Shown at the top of checkout whenever it opens inside an Android Facebook /
+  // Instagram / Messenger browser: the automatic switch didn't happen (refused,
+  // no Chrome, or this is a second Buy Now). The button is a real link, so the
+  // switch comes from the shopper's own tap, the one the in-app browser honours.
+  function showChromeCard(p) {
+    const card = $('coChromeCard');
+    if (!card) return;
+    if (!inAndroidIab() || !p || p.id == null) { card.hidden = true; return; }
+    const app = iabName(navigator.userAgent) || 'This app';
+    const noChrome = chromeWhy === 'no_chrome';
+    const ho = 'ho_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const ic = 'ic_' + String(p.id) + '_' + Date.now().toString(36);
+    const qty = Math.max(1, Math.floor(Number(p.__qty) || 1));
+    const target = handoffUrl(p, qty, ho, ic);
+    const btn = $('coChromeBtn');
+    btn.href = chromeIntent(target, handoffUrl(p, qty, ho, ic, { tb_ho_fail: '1' }), noChrome);
+    btn.textContent = noChrome ? 'Open in your browser' : 'Open in Chrome';
+    setText('coChromeTitle', noChrome ? 'Pay with Google Pay in your browser' : 'Pay with Google Pay in Chrome');
+    setText('coChromeSub', `${app}’s browser can’t show Google Pay. ${noChrome ? 'Your browser' : 'Chrome'} opens this same item, ready to pay.`);
+    $('coChromeHelp').hidden = true;
+    card.hidden = false;
+    card.dataset.ho = ho; card.dataset.lid = String(p.id);
+    hoEvent('handoff_banner_shown', { ho, listingId: String(p.id), reason: chromeWhy || 'in_app' });
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('click', (ev) => {
+      const t = ev.target && ev.target.closest && ev.target.closest('#coChromeBtn, #coChromeHere');
+      if (!t) return;
+      const card = $('coChromeCard'); if (!card) return;
+      const ho = card.dataset.ho || '', listingId = card.dataset.lid || '';
+      if (t.id === 'coChromeHere') {
+        card.hidden = true;
+        hoEvent('handoff_banner_dismissed', { ho, listingId });
+        return;
+      }
+      // The link itself navigates (no preventDefault): that is the tap Android trusts.
+      const link = handoffUrl({ id: listingId }, 1, ho, 'ic_' + listingId + '_' + Date.now().toString(36));
+      try { navigator.clipboard && navigator.clipboard.writeText(link).catch(() => {}); } catch (_e) {}
+      hoEvent('handoff_banner_tap', { ho, listingId });
+      let left = false;
+      const onHide = () => { if (document.visibilityState === 'hidden') left = true; };
+      document.addEventListener('visibilitychange', onHide);
+      setTimeout(() => {
+        document.removeEventListener('visibilitychange', onHide);
+        if (left) { hoEvent('handoff_left_app', { ho, listingId, from: 'banner' }); return; }
+        $('coChromeHelp').hidden = false;
+        hoEvent('fallback_used', { ho, listingId, reason: 'banner_no_switch' });
+      }, 2500);
+    });
+  }
 
   // ── The checkout sheet ────────────────────────────────────────────────
   let G = null; // per-open guest state
@@ -652,7 +732,8 @@
     const rows = $('guestCoRows'); if (rows) rows.hidden = false;
     const ageRow = $('checkoutAgeRow'); if (ageRow) ageRow.style.display = '';
     const iab = window.tbInAppBrowser();
-    const ih = $('guestIabHint'); if (ih) ih.hidden = !iab;
+    try { showChromeCard(product); } catch (_e) {}
+    const ih = $('guestIabHint'); if (ih) ih.hidden = !iab || inAndroidIab(); // Android: the Chrome card replaces the small link
     const ihl = $('guestIabBtnLabel'); if (ihl) ihl.textContent = isIOS(navigator.userAgent) ? 'Open in Safari for Apple Pay' : 'Open in browser for Google Pay';
     const sr = $('checkoutShipRow'); if (sr) sr.style.display = '';
     const ce = $('card-errors'); if (ce) ce.style.display = '';
@@ -702,6 +783,9 @@
       G.email = (ev.value && ev.value.email) || '';
       G.emailOk = !!ev.complete;
       updatePayButton();
+      // Cart reminder (2026-12-21): a valid email, saved a moment after typing stops.
+      clearTimeout(G.crTimer);
+      if (G.emailOk) G.crTimer = setTimeout(() => { if (G === mine && G.emailOk && window.tbSaveCartReminder) window.tbSaveCartReminder(G.product && G.product.id, G.email); }, 1500);
     });
     G.emailEl = emailEl;
 
@@ -882,6 +966,8 @@
       document.body.classList.remove('guest-checkout', 'co-loading');
       const rows = $('guestCoRows'); if (rows) rows.hidden = true;
       const ih = $('guestIabHint'); if (ih) ih.hidden = true;
+      const cc = $('coChromeCard'); if (cc) cc.hidden = true;
+      chromeWhy = '';
       const ex = $('coExpress'); if (ex) ex.hidden = true;
       setExpressError(''); setAddrError(''); setPayHint('');
       const pb = $('payBtn'); if (pb) { pb.classList.remove('is-blocked'); pb.removeAttribute('aria-disabled'); }

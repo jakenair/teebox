@@ -799,7 +799,105 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("paid: order at the offer price and the offer marked used", oo && oo.buyerId === offerBuyer.uid && offAfter.fulfilledOrderId === po.id, {order: !!oo, f: offAfter.fulfilledOrderId});
   await shot(O.page, "O-offer-android-fb-390");
 
-  const allErr = Object.entries({Z, Zt, A, B, C, D, E, F, I, IG, W, O}).flatMap(([k, x]) => x.errors.map((m) => k + ": " + m)).filter((m) => !/ResizeObserver|Failed to fetch|NetworkError|net::/.test(m));
+  // 9. F (2026-12-21): Android Facebook → Chrome. The switch fires inside the
+  // Buy Now tap (before any await); when it doesn't happen, checkout opens here
+  // with a one-tap "Open in Chrome" card, and every step is logged with a reason.
+  const statSpy = async (page) => page.evaluate(() => {
+    window.__stat = [];
+    const orig = window.tbStatStep;
+    window.tbStatStep = function (n, p) { window.__stat.push([n, (p && p.reason) || '']); return orig.apply(this, arguments); };
+  });
+  const fView = (page) => page.evaluate(() => {
+    const card = document.getElementById("coChromeCard"), btn = document.getElementById("coChromeBtn");
+    return {open: document.getElementById("checkoutBackdrop").classList.contains("open"), card: !!card && !card.hidden && card.getBoundingClientRect().height > 0,
+      title: (document.getElementById("coChromeTitle") || {}).textContent, btn: btn && btn.textContent, href: btn && btn.getAttribute("href"),
+      help: !document.getElementById("coChromeHelp").hidden, smallLink: !document.getElementById("guestIabHint").hidden, intent: window.__tbLastHandoff || null, stat: window.__stat || []};
+  });
+  const HA = await newCtx({...M, userAgent: UAS.FacebookAndroid});
+  await boot(HA.page, "?listing=gHat&utm_source=facebook&fbclid=IwAR_test123");
+  await statSpy(HA.page);
+  check("F: Android Facebook guest is hand-off eligible", await HA.page.evaluate(() => window.tbHandoffEligible()));
+  await HA.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
+  // The intent must be set synchronously in the tap: read it in the same task as the click.
+  const sync = await HA.page.evaluate(() => { document.getElementById("detailBuyNowBtn").click(); return window.__tbLastHandoff || null; });
+  check("F: Chrome intent fires inside the Buy tap itself (no wait first)", !!sync, {sync});
+  check("F: intent targets Chrome, carries listing + co=1 + fbclid/utm, falls back with tb_ho_fail=1", /^intent:\/\/teeboxmarket\.com\/\?listing=gHat&co=1/.test(sync || "") &&
+    /package=com\.android\.chrome;/.test(sync || "") && /fbclid=IwAR_test123/.test(sync || "") && /utm_source=facebook/.test(sync || "") &&
+    /S\.browser_fallback_url=[^;]*tb_ho_fail%3D1/.test(sync || ""), sync);
+  await shot(HA.page, "F9-android-fb-tap-390");
+  // Headless Chromium can't open Chrome: after 2.5 s the page is still here.
+  await HA.page.waitForFunction(() => document.getElementById("checkoutBackdrop").classList.contains("open"), null, {timeout: 12000}).catch(() => {});
+  await HA.page.waitForFunction(() => { const c = document.getElementById("coChromeCard"); return c && !c.hidden; }, null, {timeout: 8000}).catch(() => {});
+  await HA.page.waitForTimeout(900);
+  const fa = await fView(HA.page);
+  check("F: switch refused → checkout opens here with the Open in Chrome card on top", fa.open && fa.card && fa.btn === "Open in Chrome" && /Google Pay in Chrome/.test(fa.title || ""), fa);
+  check("F: card button is a real link to the Chrome intent (the user's own tap)", /^intent:\/\/teeboxmarket\.com\/.*package=com\.android\.chrome;/.test(fa.href || ""), fa.href);
+  check("F: the small grey 'Open in browser' link is replaced by the card", !fa.smallLink);
+  check("F: logged handoff_attempted, fallback_used (no_switch), handoff_banner_shown (no_switch)", JSON.stringify(fa.stat.filter(([n]) => /^(handoff|fallback)/.test(n)).slice(0, 3)) ===
+    JSON.stringify([["handoff_attempted", ""], ["fallback_used", "no_switch"], ["handoff_banner_shown", "no_switch"]]), fa.stat);
+  await HA.page.evaluate(() => document.getElementById("coChromeCard").scrollIntoView({block: "start"}));
+  await shot(HA.page, "F9-android-fb-card-390");
+  // Tapping the card: the intent link is followed; still here after 2.5 s → help line.
+  await HA.page.click("#coChromeBtn");
+  await HA.page.waitForTimeout(3000);
+  const fb = await fView(HA.page);
+  check("F: card tap that doesn't switch shows the ⋮ → Open in Chrome help, logged banner_no_switch", fb.help &&
+    fb.stat.some(([n]) => n === "handoff_banner_tap") && fb.stat.some(([n, r]) => n === "fallback_used" && r === "banner_no_switch"), fb.stat);
+  await shot(HA.page, "F9-android-fb-card-help-390");
+  await HA.page.click("#coChromeHere");
+  check("F: 'Pay with card here instead' hides the card, checkout stays", await HA.page.evaluate(() =>
+    document.getElementById("coChromeCard").hidden && document.getElementById("checkoutBackdrop").classList.contains("open")));
+  // Second Buy tap in the same tab: no second automatic switch, card again.
+  await HA.page.evaluate(() => { window.__tbLastHandoff = null; window.closeCheckoutDirect && window.closeCheckoutDirect(); });
+  await HA.page.waitForTimeout(600);
+  await HA.page.evaluate(() => { const d = document.getElementById("detailBackdrop"); if (!d.classList.contains("open")) window.openDetail && window.openDetail("gHat"); });
+  await HA.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 8000}).catch(() => {});
+  await HA.page.click("#detailBuyNowBtn").catch(() => {});
+  await HA.page.waitForFunction(() => { const c = document.getElementById("coChromeCard"); return c && !c.hidden; }, null, {timeout: 12000}).catch(() => {});
+  const fc = await fView(HA.page);
+  check("F: second Buy tap in the same tab: no second auto switch, the card shows again", fc.open && fc.card && !fc.intent, {open: fc.open, card: fc.card, intent: fc.intent});
+
+  // Chrome not installed: Android loads the fallback URL in the in-app browser.
+  const HN = await newCtx({...M, userAgent: UAS.FacebookAndroid});
+  await boot(HN.page, "?listing=gHat&co=1&tb_ho=ho_e2enochrome1&tb_ic=ic_gHat_e2e1&tb_ho_fail=1");
+  await HN.page.waitForFunction(() => { const c = document.getElementById("coChromeCard"); return c && !c.hidden; }, null, {timeout: 20000}).catch(() => {});
+  await HN.page.waitForTimeout(900);
+  const hn = await fView(HN.page);
+  check("F: no Chrome → checkout opens with 'Open in your browser' (any browser, no Chrome package)", hn.open && hn.card && hn.btn === "Open in your browser" &&
+    /^intent:/.test(hn.href || "") && !/package=/.test(hn.href || ""), {btn: hn.btn, href: (hn.href || "").slice(0, 120)});
+  await shot(HN.page, "F9-android-fb-nochrome-390");
+
+  // The Chrome tab the hand-off opened: checkout opens by itself, no card.
+  const HC = await newCtx({...M, userAgent: UAS.Chrome});
+  await HC.ctx.addInitScript(() => {
+    window.__stat = [];
+    const iv = setInterval(() => { if (typeof window.tbStatStep === "function" && !window.tbStatStep.__spy) {
+      const o = window.tbStatStep; window.tbStatStep = function (n, p) { window.__stat.push([n, (p && p.reason) || ""]); return o.apply(this, arguments); }; window.tbStatStep.__spy = 1; clearInterval(iv);
+    } }, 5);
+  });
+  await boot(HC.page, "?listing=gHat&co=1&tb_ho=ho_e2echrome01&tb_ic=ic_gHat_e2e2&fbclid=IwAR_test123");
+  await HC.page.waitForFunction(() => document.getElementById("checkoutBackdrop").classList.contains("open"), null, {timeout: 20000}).catch(() => {});
+  await HC.page.waitForTimeout(900);
+  const fcc = await fView(HC.page);
+  check("F: in Chrome the checkout opens by itself, no Chrome card, handoff_success logged", fcc.open && !fcc.card && fcc.stat.some(([n]) => n === "handoff_success"), {open: fcc.open, card: fcc.card, stat: fcc.stat});
+  await shot(HC.page, "F9-chrome-landing-390");
+
+  // iPhone Facebook: unchanged (Safari link, no Chrome card).
+  const HI = await newCtx({...M, userAgent: UAS.Facebook});
+  await boot(HI.page, "?listing=gHat");
+  await HI.page.click("#detailBuyNowBtn");
+  await HI.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000}).catch(() => {});
+  const fi = await fView(HI.page);
+  check("F: iPhone Facebook: no Chrome card, no intent, Safari link stays", fi.open && !fi.card && !fi.intent && fi.smallLink, fi);
+  // Desktop and Android Chrome: never a card.
+  const HD = await newCtx({viewport: {width: 1280, height: 900}});
+  await boot(HD.page, "?listing=gHat");
+  await HD.page.click("#detailBuyNowBtn");
+  await HD.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000}).catch(() => {});
+  const fd = await fView(HD.page);
+  check("F: desktop: no card, no intent", fd.open && !fd.card && !fd.intent, fd);
+
+  const allErr = Object.entries({Z, Zt, A, B, C, D, E, F, I, IG, W, O, HA, HN, HC, HI, HD}).flatMap(([k, x]) => x.errors.map((m) => k + ": " + m)).filter((m) => !/ResizeObserver|Failed to fetch|NetworkError|net::/.test(m));
   check("no page errors", allErr.length === 0, allErr.slice(0, 5));
   await browser.close();
   const failed = results.filter((r) => !r.ok);

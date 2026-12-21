@@ -534,12 +534,42 @@ const CAPI_RELAY_EVENTS = new Set([
 const CAPI_ANON_EVENTS = new Set(["ViewContent", "PageView", "EngagedView", "AddToCart", "InitiateCheckout", "AddPaymentInfo"]);
 const CAPI_MAX_VALUE = 100000; // $100k — far above any real listing
 
+/** One checkout step into statsEvents (see lib/statsEvents CHECKOUT_TYPES). Never throws. */
+async function recordCheckoutStep(auth, d, eventName) {
+  try {
+    if (metaGate.isNonProdRuntime()) return {ok: false, skipped: "non-prod"};
+    const ios = d.platform === "ios" && /^capacitor:\/\/localhost(\/|$)/.test(String(d.sourceUrl || ""));
+    if (!ios && !isProdSourceUrl(d.sourceUrl)) return {ok: false, skipped: "non-prod-host"};
+    const eventId = String(d.eventId || "").slice(0, 200);
+    if (!eventId) return {ok: false, skipped: "no-event-id"};
+    const sp = d.params || {};
+    const listingId = String(sp.listingId || "").slice(0, 128);
+    const cfg = await metaConfig();
+    const who = {uid: auth && auth.uid, email: auth && auth.token && auth.token.email, claims: auth && auth.token};
+    let internal = statsEvents.isOurs(who, cfg) || !!metaGate.cleanTestCode(d.testEventCode);
+    if (!internal && listingId) {
+      const tl = require("./lib/testAccounts");
+      internal = await tl.isTestListingId(listingId, tl.adminCtx()).catch(() => false);
+    }
+    const saved = await statsEvents.record(admin.firestore(), admin.firestore.FieldValue.serverTimestamp(), {
+      name: eventName, eventId, listingId, valueCents: Number(sp.valueCents), platform: ios ? "ios" : "web",
+      guest: !auth, internal, tz: d.tz, reason: sp.reason, sid: sp.sid, device: sp.device, iab: sp.iab});
+    return {ok: saved === "saved" || saved === "duplicate", saved};
+  } catch (e) {
+    logger.warn("capiRelay: checkout step not saved", {eventName, error: String(e && e.message || e)});
+    return {ok: false, skipped: "error"};
+  }
+}
+
 exports.capiRelay = onCall(
     {...LIGHT, secrets: [META_CAPI_TOKEN, tiktok.TIKTOK_EVENTS_API_TOKEN]},
     async (request) => {
       const auth = request.auth;
       const d = request.data || {};
       const eventName = String(d.eventName || "");
+      // 2026-12-21: checkout steps for /admin/stats. Saved in statsEvents only,
+      // never sent to Meta or TikTok; production site (or the iOS app) only.
+      if (statsEvents.CHECKOUT_TYPES[eventName]) return recordCheckoutStep(auth, d, eventName);
       if (!auth && !CAPI_ANON_EVENTS.has(eventName)) {
         throw new HttpsError("unauthenticated", "Sign-in required.");
       }

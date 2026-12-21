@@ -229,6 +229,53 @@ async function loadShipping(db, now, use) {
   }));
 }
 
+// ── Daily checkout funnel (2026-12-21) ──────────────────────────────────
+// carts → checkout opened → payment form ready → Pay tapped → paid, for one
+// Central day, from our own statsEvents (no PostHog). Ours/test left out
+// unless asked for.
+const FUNNEL_STEPS = [["carts", "add_to_cart"], ["opened", "checkout_started"], ["formReady", "payment_form_ready"], ["payTapped", "pay_tapped"]];
+/** Where a step came from: the in-app browser, or phone/desktop/app; pure. */
+function surface(e) {
+  if (e.platform === "ios") return "iOS app";
+  if (e.iab) return `${e.iab} in-app` + (e.device === "iphone" ? " (iPhone)" : e.device === "android" ? " (Android)" : "");
+  return e.device === "android" ? "Android browser" : e.device === "iphone" ? "iPhone browser" : e.device === "desktop" ? "Desktop" : "Unknown";
+}
+/** Events + orders of one day → the card; pure. */
+function funnel({events, orders, team, withInternal = false}) {
+  const ev = events.filter((e) => withInternal || e.internal !== true);
+  const by = (t) => ev.filter((e) => e.type === t);
+  const tally = (list, key) => {
+    const m = new Map();
+    for (const x of list) { const k = key(x); m.set(k, (m.get(k) || 0) + 1); }
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, c]) => ({key: k, count: c}));
+  };
+  const paidOrders = orders.filter(isRealOrder).filter((o) => withInternal || !D.teamOrder(o, team));
+  const steps = FUNNEL_STEPS.map(([key, type]) => ({key, count: by(type).length}));
+  steps.push({key: "paid", count: paidOrders.length});
+  const ho = (t) => by(t).length;
+  return {
+    steps,
+    blocked: {total: ho("pay_blocked"), reasons: tally(by("pay_blocked"), (e) => e.reason || "unknown").slice(0, 6)},
+    surfaces: tally(by("checkout_sheet_shown"), surface),
+    handoff: {attempted: ho("handoff_attempted"), success: ho("handoff_success"), bannerShown: ho("handoff_banner_shown"),
+      bannerTaps: ho("handoff_banner_tap"), fallback: tally(by("fallback_used"), (e) => e.reason || "unknown")},
+    walletUnavailable: ho("wallet_unavailable"),
+    hiddenInternal: withInternal ? 0 : events.length - ev.length,
+    paidCents: paidOrders.reduce((a, o) => a + itemCents(o), 0),
+  };
+}
+async function loadFunnel(db, day, team, withInternal, use) {
+  const w = D.dayWindow(day);
+  const [ev, ord] = await Promise.all([
+    db.collection(SE.COLLECTION).where("at", ">=", w.start).where("at", "<", w.end)
+        .select("type", "internal", "platform", "device", "iab", "reason").limit(10000).get(),
+    db.collection("orders").where("createdAt", ">=", w.start).where("createdAt", "<", w.end)
+        .select("status", "livemode", "buyerId", "sellerId", "listingId", "receiptEmail", "buyerEmail", "itemCents", "amountCents", "amount").limit(2000).get(),
+  ]);
+  use((ev.size || 1) + (ord.size || 1));
+  return funnel({events: ev.docs.map((d) => d.data()), orders: ord.docs.map((d) => d.data()), team, withInternal});
+}
+
 /** The whole answer for one request. `deps` keeps it testable. */
 async function run(data, {db, auth, now = Date.now()}) {
   let reads = 0;
@@ -247,6 +294,16 @@ async function run(data, {db, auth, now = Date.now()}) {
   }
   const range = Object.prototype.hasOwnProperty.call(DAYS, String(data && data.range)) ? data.range : "today";
   const team = await cached("team", 10 * 60e3, now, () => loadTeam(db, auth, use));
+  if (data && data.view === "funnel") {
+    // Today or one of the 13 days before it (Central).
+    const today = D.ctDate(now);
+    const asked = String(data.day || "");
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(asked) && asked <= today && asked >= D.addDays(today, -13) ? asked : today;
+    const withInternal = data.internal === true;
+    const body = await cached(`funnel:${day}:${withInternal}`, day === today ? 60e3 : 30 * 60e3, now,
+        () => loadFunnel(db, day, team, withInternal, use));
+    return {reads, body: {...body, day, today, at: now, internal: withInternal}};
+  }
   const [totals, live] = await Promise.all([
     cached("range:" + range + D.ctDate(now), CACHE_MS[range], now, () => loadRange(db, range, now, team, use)),
     cached("feed", 20e3, now, () => loadFeed(db, now, team, use)),
@@ -260,4 +317,4 @@ exports.statsDashboard = onCall({region: "us-central1", memory: "256MiB", timeou
   logger.info("statsDashboard", {view: (req.data || {}).view || "stats", range: r.body.range || null, reads: r.reads});
   return r.body;
 });
-exports._internal = {allowed, summarize, mergeFeed, run, memo, shippingCosts, weekOf};
+exports._internal = {allowed, summarize, mergeFeed, run, memo, shippingCosts, weekOf, funnel, surface};

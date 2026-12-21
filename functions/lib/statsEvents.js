@@ -11,6 +11,17 @@ const metaGate = require("./metaGate");
 const COLLECTION = "statsEvents";
 /** Meta event name → our type. */
 const TYPES = {AddToCart: "add_to_cart", InitiateCheckout: "checkout_started", AddPaymentInfo: "payment_details"};
+// 2026-12-21: checkout steps that used to go only to PostHog. Sent through
+// capiRelay as "Stat:<type>", saved here, never forwarded to Meta or TikTok.
+const CHECKOUT_TYPES = Object.fromEntries([
+  "checkout_sheet_shown", "payment_form_ready", "pay_tapped", "pay_blocked", "wallet_unavailable",
+  "handoff_attempted", "handoff_success", "fallback_used", "handoff_banner_shown", "handoff_banner_tap",
+].map((t) => [`Stat:${t}`, t]));
+const ALL_TYPES = {...TYPES, ...CHECKOUT_TYPES};
+const REASON_RE = /^[a-z][a-z0-9_]{0,39}$/;
+const SID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const DEVICES = new Set(["android", "iphone", "desktop"]);
+const IABS = new Set(["Facebook", "Instagram", "Messenger", "TikTok"]);
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 // Every time zone a browser in the US can report. We only ship in the US.
@@ -26,8 +37,8 @@ function outsideUS(tz) {
  * The document for one event, or null when it isn't one we keep; pure.
  * The id comes from the browser's event id, so a retry writes the same document.
  */
-function build({name, eventId, listingId, valueCents, platform, guest, internal, source, tz}) {
-  const type = TYPES[name];
+function build({name, eventId, listingId, valueCents, platform, guest, internal, source, tz, reason, sid, device, iab}) {
+  const type = ALL_TYPES[name];
   const listing = String(listingId || "");
   if (!type || !eventId || !ID_RE.test(listing)) return null;
   const v = Number(valueCents);
@@ -35,7 +46,15 @@ function build({name, eventId, listingId, valueCents, platform, guest, internal,
     id: `${type}_${crypto.createHash("sha256").update(String(eventId)).digest("hex").slice(0, 32)}`,
     doc: {type, listingId: listing, valueCents: Number.isFinite(v) && v > 0 && v <= 1e7 ? Math.round(v) : null,
       platform: platform === "ios" ? "ios" : "web", guest: guest === true, internal: internal === null ? null : internal === true,
-      ...(outsideUS(tz) === null ? {} : {outsideUS: outsideUS(tz)}), ...(source ? {source} : {})},
+      ...(outsideUS(tz) === null ? {} : {outsideUS: outsideUS(tz)}), ...(source ? {source} : {}),
+      // Checkout steps only: why Pay was blocked / the hand-off fell back, the
+      // tab's random session id (no identity), phone or desktop, in-app browser.
+      ...(CHECKOUT_TYPES[name] ? {
+        ...(REASON_RE.test(String(reason || "")) ? {reason: String(reason)} : {}),
+        ...(SID_RE.test(String(sid || "")) ? {sid: String(sid)} : {}),
+        ...(DEVICES.has(device) ? {device} : {}),
+        iab: IABS.has(iab) ? iab : null,
+      } : {})},
   };
 }
 
@@ -58,4 +77,4 @@ async function record(db, at, e) {
   }
 }
 
-module.exports = {COLLECTION, TYPES, build, isOurs, outsideUS, record};
+module.exports = {COLLECTION, TYPES, CHECKOUT_TYPES, build, isOurs, outsideUS, record};

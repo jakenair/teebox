@@ -1527,6 +1527,15 @@ window.tbEvent = function (name, surface) {
   .ship-est-note { font-size: 12.5px; color: var(--gray-600); }
   .co-top { background: var(--green-50); border: 1px solid var(--green-200); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 14px; }
   .co-top[hidden], .co-top-zip[hidden], .co-top-iab[hidden] { display: none; }
+  /* 2026-12-21 F: the way out of the Android in-app browser, top of checkout */
+  .co-chrome { margin: 0 0 14px; padding: 14px 14px 10px; border-radius: 14px; background: var(--green-50, #eef6f0); border: 1.5px solid var(--green-700); text-align: center; }
+  .co-chrome[hidden], .co-chrome-help[hidden] { display: none; }
+  .co-chrome-title { margin: 0 0 4px; font: 700 16px/1.25 var(--font-body); color: var(--gray-900); }
+  .co-chrome-sub { margin: 0 0 12px; font-size: 13.5px; line-height: 1.4; color: var(--gray-700, #3d3d3d); }
+  .co-chrome-btn { display: flex; align-items: center; justify-content: center; min-height: 50px; border-radius: 50px; background: var(--green-700); color: #fff; font: 700 16px/1 var(--font-body); text-decoration: none; }
+  .co-chrome-btn:focus-visible { outline: 3px solid var(--gray-900); outline-offset: 2px; }
+  .co-chrome-help { margin: 10px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--gray-700, #3d3d3d); }
+  .co-chrome-here { margin-top: 6px; min-height: 40px; background: none; border: 0; font: 600 13.5px/1.2 var(--font-body); color: var(--green-700); text-decoration: underline; cursor: pointer; }
   .co-top-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .co-top-label { font-size: 13px; font-weight: 700; color: var(--gray-900); }
   .co-top-sub { font-size: 12.5px; color: var(--gray-700); }
@@ -9813,6 +9822,14 @@ window.tbEvent = function (name, surface) {
       <button class="modal-close" data-action="close-checkout-direct" aria-label="Close" data-ico="close"></button>
     </div>
     <div class="modal-body">
+      <!-- 2026-12-21 F: Android Facebook / Instagram / Messenger browser → Chrome (js/checkout-guest.js) -->
+      <div class="co-chrome" id="coChromeCard" hidden>
+        <p class="co-chrome-title" id="coChromeTitle">Pay with Google Pay in Chrome</p>
+        <p class="co-chrome-sub" id="coChromeSub">Facebook’s browser can’t show Google Pay. Chrome opens this same item, ready to pay.</p>
+        <a class="co-chrome-btn" id="coChromeBtn" href="https://teeboxmarket.com/">Open in Chrome</a>
+        <p class="co-chrome-help" id="coChromeHelp" hidden>Chrome didn’t open? Tap ⋮ at the top right, then “Open in Chrome”. The link is copied.</p>
+        <button type="button" class="co-chrome-here" id="coChromeHere">Pay with card here instead</button>
+      </div>
       <!-- What you're buying -->
       <div class="co-item">
         <div class="modal-emoji placeholder-art co-item-img" id="checkoutEmoji"></div>
@@ -9876,7 +9893,7 @@ window.tbEvent = function (name, surface) {
       <div class="modal-input-row guest-co-rows co-field" id="guestCoRows" hidden>
         <div class="guest-co-label co-label">Email</div>
         <div class="co-slot co-slot-email"><div id="guest-email-element"></div></div>
-        <p class="guest-co-note">For your receipt and tracking. No account needed.</p>
+        <p class="guest-co-note">For your receipt and tracking. No account needed. We’ll email you once if you don’t finish.</p>
       </div>
 
       <!-- Stripe Payment Element (card). Skeleton holds its space while it loads. -->
@@ -10779,7 +10796,73 @@ window.tbAddPaymentInfo = function (product, key) {
     window.fbTrack('AddPaymentInfo', params, { eventID: 'api_' + key, once: 'api_' + key });
   } catch (_e) { /* measurement never blocks checkout */ }
 };
+// 2026-12-21: our own copy of the checkout steps (statsEvents via capiRelay,
+// never forwarded to Meta/TikTok) so /admin/stats doesn't depend on PostHog.
+// No identity: listing, price, reason, phone/desktop, in-app browser and this
+// tab's random session id. Fire and forget.
+const TB_STAT_STEPS = new Set(['checkout_sheet_shown', 'payment_form_ready', 'pay_tapped', 'pay_blocked', 'wallet_unavailable',
+  'handoff_attempted', 'handoff_success', 'fallback_used', 'handoff_banner_shown', 'handoff_banner_tap']);
+window.tbStatStep = function (name, props) {
+  try {
+    if (!TB_STAT_STEPS.has(name)) return;
+    const pr = props || {};
+    const C = window.Capacitor;
+    const ios = !!(C && C.isNativePlatform && C.isNativePlatform());
+    const ua = navigator.userAgent || '';
+    const cp = window.checkoutProduct;
+    const listingId = String(pr.listingId || (cp && cp.id) || '');
+    let sid = '';
+    try { sid = sessionStorage.getItem('teebox.sid') || ''; } catch (_e) {}
+    const unit = cp && String(cp.id) === listingId ? Number(cp.ask) : NaN;
+    const payload = {
+      eventName: 'Stat:' + name,
+      eventId: name + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
+      platform: ios ? 'ios' : 'web',
+      sourceUrl: (window.location && window.location.href) || '',
+      tz: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_e) { return ''; } })(),
+      testEventCode: (window.metaTestEventCode && window.metaTestEventCode()) || '',
+      params: {
+        listingId, sid: sid.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64),
+        reason: String(pr.reason || '').slice(0, 40),
+        valueCents: Number.isFinite(unit) && unit > 0 ? Math.round(unit * 100) : null,
+        device: /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) ? 'iphone' : 'desktop',
+        iab: (window.tbInAppBrowser && window.tbInAppBrowser()) || null,
+      },
+    };
+    // Firebase starts after this script; a step at page load (the Chrome
+    // hand-off landing) waits for it, up to 10 s.
+    const send = (n) => {
+      if (!window.firebaseAuth) { if (n > 0) setTimeout(() => send(n - 1), 250); return; }
+      import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js")
+        .then(({ getFunctions, httpsCallable }) => httpsCallable(getFunctions(), 'capiRelay')(payload))
+        .catch(() => {});
+    };
+    send(40);
+  } catch (_e) { /* never block checkout on analytics */ }
+};
+// 2026-12-21: cart reminder v1. Checkout opened by a signed-in buyer, or a
+// guest typed a valid email: the server keeps one pending reminder per
+// address + item (2 h and 24 h, at most two, functions/cartReminders.js).
+// Once per address + item per tab. Never blocks checkout.
+window.tbSaveCartReminder = function (listingId, email) {
+  try {
+    const id = String(listingId || '');
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) return;
+    const who = window.CURRENT_USER ? 'u' : String(email || '').trim().toLowerCase();
+    if (!who) return;
+    const k = 'tb_cr_' + id + '_' + who;
+    try { if (sessionStorage.getItem(k) === '1') return; sessionStorage.setItem(k, '1'); } catch (_e) {}
+    const send = (n) => {
+      if (!window.firebaseAuth) { if (n > 0) setTimeout(() => send(n - 1), 250); return; }
+      import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js")
+        .then(({ getFunctions, httpsCallable }) => httpsCallable(getFunctions(), 'saveCartReminder')(Object.assign({ listingId: id }, window.CURRENT_USER ? {} : { email: who })))
+        .catch(() => {});
+    };
+    send(40);
+  } catch (_e) { /* never block checkout */ }
+};
 window.coEvent = function (name, props) {
+  try { window.tbStatStep(name, props); } catch (_e) {}
   try {
     const C = window.Capacitor;
     const platform = (C && C.isNativePlatform && C.isNativePlatform()) ? 'ios' : 'web';
@@ -10841,6 +10924,16 @@ window.openCheckout = async function(productId, qty, opts) {
     if (!(opts && opts.silent)) showToast('Sorry, that listing is no longer available.');
     return;
   }
+  // 2026-12-21 (F): an Android Facebook / Instagram / Messenger guest pays in
+  // Chrome, where Google Pay works. The switch must run inside the Buy Now tap
+  // itself: the in-app browser refuses to open another app once the page has
+  // waited on the network (the listing re-read below took 0.5 s on 12-21 and
+  // the switch was refused). js/checkout-guest.js decides and hands off; when
+  // it does, this tab stops here, and it reopens this checkout itself (with an
+  // "Open in Chrome" card) if Chrome never opens.
+  if (opts && opts.__tapped && !opts.__noHandoff && !opts.__handoff && !opts.__retry && !opts.offerId && !window.CURRENT_USER &&
+      typeof window.tbGuestCheckoutEligible === 'function' && window.tbGuestCheckoutEligible() &&
+      typeof window.tbTryChromeHandoff === 'function' && window.tbTryChromeHandoff(p, qty)) return;
   // 2026-12-05 (Buy Now plan B): a listing still on the page-head copy (Buy
   // tapped before the catalog arrived) is re-read first, so a sale, an end or a
   // price change since the page loaded shows here. A slow read (4 s) goes on
@@ -10888,12 +10981,7 @@ window.openCheckout = async function(productId, qty, opts) {
   if (p.status === 'sold')   { showToast('Sorry, this listing has already sold.'); return; }
   if (window.isListingPendingNow && window.isListingPendingNow(p)) { showToast('Another buyer is checking out. Try again in a few minutes.'); return; }
 
-  // 2026-12-19: an Android Facebook / Instagram guest pays in Chrome, where
-  // Google Pay works (it doesn't in the in-app browser). Only on the Buy Now
-  // tap itself. js/checkout-guest.js decides and hands off; when it does, this
-  // tab stops here, and it reopens this checkout itself if Chrome never opens.
-  if (__guestCo && opts && opts.__tapped && !opts.__noHandoff && !opts.__handoff && !opts.__retry &&
-      typeof window.tbTryChromeHandoff === 'function' && window.tbTryChromeHandoff(p, qty)) return;
+  // (The Chrome handoff runs at the top of this function, inside the tap.)
 
   // Quantity comes from the detail modal stepper. Default 1; cap at remaining stock.
   // Offer-priced checkout is always single-unit and its price comes from
@@ -10999,6 +11087,7 @@ window.openCheckout = async function(productId, qty, opts) {
 
   document.getElementById('checkoutBackdrop').classList.add('open');
   window.coEvent('checkout_sheet_shown', { offer: !!checkoutProduct.__offerId });
+  if (window.CURRENT_USER && !checkoutProduct.__offerId && window.tbSaveCartReminder) window.tbSaveCartReminder(checkoutProduct.id);
 
   // Analytics: priority event #7 — `checkout_started`. Fires the
   // moment the buyer commits to the funnel (modal opens), BEFORE

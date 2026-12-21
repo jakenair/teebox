@@ -1293,6 +1293,13 @@ exports.handleUnsubscribe = onRequest(
         // "emailPrefs.<category>" instead of writing into the nested map, so
         // lib/email.js (`data.emailPrefs || {}`) never saw the opt-out and the
         // one-click unsubscribe silently did nothing. Same bug class as 8b21a8e.
+        // 2026-12-21: a guest (cart reminder) has no account; the token names
+        // the address key, and the opt-out lives under it.
+        if (/^addr_[0-9a-f]{32}$/.test(verified.uid)) {
+          await admin.firestore().collection("emailOptOuts").doc(verified.uid).set({
+            [verified.category]: false, updatedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
+          return res.json({ok: true, category: verified.category});
+        }
         const uref = admin.firestore().collection("users").doc(verified.uid);
         try {
           await uref.update(updates);
