@@ -387,7 +387,10 @@
     const r = blockReason();
     if (r !== G.lastBlock) { G.lastBlock = r; setPayHint(''); } // the old hint no longer applies
     btn.classList.toggle('is-blocked', !!r);
-    if (r) { btn.setAttribute('aria-disabled', 'true'); btn.textContent = BLOCK[r].label; return; }
+    // Once the exact total is known it rides on the button, since on a phone
+    // the summary has scrolled away by the time the buyer reaches email/card.
+    const exact = !q.shippingPending && Number.isFinite(q.itemCents) && (r === 'email_incomplete' || r === 'card_incomplete');
+    if (r) { btn.setAttribute('aria-disabled', 'true'); btn.textContent = BLOCK[r].label + (exact ? ' · ' + fmtC(q.itemCents + (q.shippingCents || 0)) : ''); return; }
     btn.removeAttribute('aria-disabled');
     setPayHint('');
     btn.textContent = 'Pay ' + fmtC(q.itemCents + (q.shippingCents || 0));

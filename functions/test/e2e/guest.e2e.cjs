@@ -638,7 +638,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     const post = await RP.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent, total: document.getElementById("checkoutTotal").textContent,
       cardOk: window.__guestCheckoutState().cardOk, pay: document.getElementById("payBtn").textContent.trim()}));
     const shipC = Math.round(Number(post.ship.replace(/[^0-9.]/g, "")) * 100), totC = Math.round(Number(post.total.replace(/[^0-9.]/g, "")) * 100);
-    check("real price first: address in → exact shipping and total (item + shipping) shown while the card is still empty", shipC > 0 && totC === 8000 + shipC && !post.cardOk && post.pay === "Enter your email", post);
+    check("real price first: address in → exact shipping and total (item + shipping) shown while the card is still empty", shipC > 0 && totC === 8000 + shipC && !post.cardOk && post.pay === "Enter your email · " + post.total, post);
     await shot(RP.page, "F-guest-realprice-390-2-after-address");
     await RP.ctx.close();
   }
@@ -693,7 +693,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     await BK.page.fill("#stubEmail", "blocked@example.test");
     await BK.page.waitForTimeout(600);
     const st = await BK.page.evaluate(() => { const b = document.getElementById("payBtn"); return {label: b.textContent.trim(), blocked: b.classList.contains("is-blocked"), aria: b.getAttribute("aria-disabled"), disabled: b.disabled}; });
-    check("blocked Pay: card empty → looks disabled, says 'Enter card details', still tappable", st.label === "Enter card details" && st.blocked && st.aria === "true" && !st.disabled, st);
+    check("blocked Pay: card empty → looks disabled, says 'Enter card details · $35.00', still tappable", /^Enter card details · \$35\.00$/.test(st.label) && st.blocked && st.aria === "true" && !st.disabled, st);
     await shot(BK.page, "F-guest-pay-blocked-390-before-tap");
     await BK.page.click("#payBtn", {force: true}); // a real browser delivers taps on aria-disabled; Playwright needs force
     await BK.page.waitForTimeout(400);
