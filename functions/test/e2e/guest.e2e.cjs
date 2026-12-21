@@ -672,6 +672,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
         const note = await X.page.evaluate(() => ((document.getElementById("detailShipNote") || {}).textContent || "").trim());
         const want = "+ " + usd(flat) + " shipping" + (prot ? " + " + usd(prot) + " protection" : "");
         check(`C ${dev} ${what}: listing says "${want}"`, note.startsWith(want) && !/from|≈|ZIP/i.test(note), note);
+        await X.page.waitForTimeout(900); // let the sheet finish opening
         await shot(X.page, `C-${dev}-${id}-1-listing`);
         await X.page.evaluate(() => { window.__stubAddrEmpty = true; window.__stubCardEmpty = true; });
         await X.page.click("#detailBuyNowBtn");
@@ -682,6 +683,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
         // The Shipping line is the flat rate; protection has its own line (unchanged).
         check(`C ${dev} ${what}: checkout before any address — shipping ${usd(flat)}, total ${usd(total)}, on the Pay button too`,
           co.ship === usd(flat) && co.total === usd(total) && !co.addr && co.pay === "Enter shipping address · " + usd(total), co);
+        await X.page.waitForTimeout(900);
         await shot(X.page, `C-${dev}-${id}-2-checkout`);
         check(`C ${dev} ${what}: no page errors`, X.errors.length === 0, X.errors);
         await X.ctx.close();
