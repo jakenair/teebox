@@ -47,7 +47,7 @@ onAuthStateChanged(auth, async (u) => {
     if (t.claims.teamStats !== true) t = await u.getIdTokenResult(true);
     if (t.claims.teamStats !== true) return notFound();
     const call = async (data) => (await httpsCallable(fns, 'statsDashboard')(data)).data;
-    const screens = await import('/admin/stats/app.js?v=r510b');
+    const screens = await import('/admin/stats/app.js?v=r511');
     if (done) return;
     done = true;
     clearTimeout(window.__stuck);
