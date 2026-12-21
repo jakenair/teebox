@@ -16383,6 +16383,26 @@ A['detail-buy-now']          = async () => {
       goes_to: _bb && _bb.dataset.notifySetup === '1' ? 'notify' : (window.CURRENT_USER ? 'checkout' : (_ok ? 'guest_checkout' : 'sign_in')) });
   }
   if (_bb && _bb.dataset.notifySetup === '1') { A['notify-seller-setup'](); return; }
+  // 2026-12-21 (F): an Android Facebook / Instagram / Messenger guest is
+  // handed to Chrome HERE, inside the tap, before any await below. The in-app
+  // browser refuses to open Chrome once the page has waited (12-21: the flags
+  // + seller-ready waits put the switch 1 s after the tap and it was refused).
+  // Chrome then runs the seller-ready check and opens this checkout itself
+  // (js/checkout-guest.js); if the switch doesn't happen, the same check runs
+  // here and checkout opens with the "Open in Chrome" card.
+  // Guests only: Chrome wouldn't have a signed-in buyer's session.
+  if (!window.CURRENT_USER && typeof window.tbHandoffEligible === 'function' && window.tbHandoffEligible() &&
+      typeof window.tbTryChromeHandoff === 'function') {
+    const _hp = (window.PRODUCTS || []).find((x) => String(x.id) === String(currentDetailId));
+    const _hq = document.getElementById('detailQty');
+    const _hn = _hq && _hq.offsetParent !== null ? Number(_hq.value || 1) : 1;
+    if (_hp && window.tbTryChromeHandoff(_hp, _hn)) {
+      try { window.fbTrack && window.fbTrack('AddToCart', { content_ids: [String(_hp.id)], content_type: 'product', value: Number(_hp.ask || 0), currency: 'USD' },
+        { eventID: 'atc_' + String(_hp.id) + '_' + Date.now().toString(36) }); } catch (_e) { /* never block Buy */ }
+      closeDetailModalDirect();
+      return;
+    }
+  }
   // 2026-12-05 (Buy Now plan B): the sheet can now open before sign-in state
   // and the guest-checkout flag have loaded. Wait for both (at most 3 s) so a
   // signed-in buyer isn't asked to sign in and a guest gets guest checkout.
