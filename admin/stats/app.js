@@ -1,8 +1,8 @@
 // The Admin section's screens. Loaded by index.html only for team accounts;
 // every number comes from a function that checks the caller: statsDashboard
 // (Live stats, Daily metrics) or adminTools (the rest, in tools.js).
-import { screens } from '/admin/stats/tools.js?v=r510';
-import { social } from '/admin/stats/social.js?v=r510';
+import { screens } from '/admin/stats/tools.js?v=r510b';
+import { social } from '/admin/stats/social.js?v=r510b';
 
 const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.flat().forEach((k) => k != null && n.append(k)); return n; };
 const num = (v) => v == null ? '–' : Number(v).toLocaleString('en-US');
@@ -87,6 +87,16 @@ const row = (x, kind) => el('li', null,
 const list = (title, rows, empty, kind) => el('section', { className: 'card' }, el('h2', { textContent: title }),
   rows.length ? el('ul', { className: 'rows' }, rows.map((x) => row(x, kind))) : el('p', { className: 'note', textContent: empty }));
 
+// Live feed: our own and test traffic hidden unless shown (same toggle as the funnel card, 2026-12-21).
+let lInt = false;
+function liveFeed(d) {
+  const sec = list('Live feed', d.feed || [], d.feedHidden ? 'Nothing yet from shoppers.' : 'Nothing yet.', true);
+  const intl = el('label', { className: 'fc-int' }, el('input', { type: 'checkbox', checked: lInt, onchange: (e) => { lInt = e.target.checked; window.__tbStatsReload && window.__tbStatsReload(); } }), ' Show our own and test');
+  sec.insertBefore(intl, sec.children[1] || null);
+  if (!lInt && d.feedHidden) sec.append(el('p', { className: 'note', textContent: `${num(d.feedHidden)} of our own or test hidden.` }));
+  return sec;
+}
+
 const COLS = [['Day', (d) => d.date], ['GMV', (d) => usd(d.money.gmvCents)], ['Paid, with shipping', (d) => usd(d.money.paidCents)], ['Orders', (d) => num(d.money.orders)], ['Fees', (d) => usd(d.money.feeCents)], ['Refunds', (d) => num(d.money.refunds)],
   ['New listings', (d) => num(d.supply.newListings)], ['Active', (d) => num(d.supply.activeListings)], ['New members', (d) => num(d.demand.newUsers)], ['Views', (d) => num(d.demand.listingViews)],
   ['Conversations', (d) => num(d.demand.conversations)], ['Held', (d) => num(d.health.holdsPending)], ['Late to ship', (d) => num(d.health.ordersUnshippedOver3Days)], ['Reports', (d) => num(d.health.reports)]];
@@ -132,7 +142,7 @@ const TABS = [['stats', 'Live stats'], ['daily', 'Daily metrics'], ['shipping', 
 
 export function start(call, api, recent, fn) {
   document.title = 'Admin · TeeBox';
-  for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r510']) document.head.append(el('link', { rel: 'stylesheet', href }));
+  for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r510b']) document.head.append(el('link', { rel: 'stylesheet', href }));
   document.documentElement.style.background = '#faf8f3';
   // #users/<id> is one account; the rest are the tabs.
   const where = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: TABS.some(([k]) => k === v) ? v : 'stats', id: v === 'users' && id ? decodeURIComponent(id) : '' }; };
@@ -177,6 +187,7 @@ export function start(call, api, recent, fn) {
     el('header', null, el('div', { className: 'in' }, el('a', { className: 'logo', href: '/' }, 'Tee', el('span', { textContent: 'Box' })), el('a', { className: 'back', href: '/', textContent: 'Back to TeeBox' }))),
     el('main', { className: 'in' }, el('h1', { textContent: 'Admin' }), tabs, bar, body));
 
+  window.__tbStatsReload = () => load();
   async function load() {
     clearTimeout(timer);
     const mine = ++seq, isDaily = view === 'daily';
@@ -186,11 +197,11 @@ export function start(call, api, recent, fn) {
     if (!body.children.length) stamp.textContent = 'Loading';
     try {
       if (!isDaily) loadFunnel();
-      const d = await call(isDaily ? { view: 'daily' } : { range });
+      const d = await call(isDaily ? { view: 'daily' } : { range, internal: lInt });
       if (mine !== seq) return;
       if (isDaily) body.replaceChildren(...daily(d.days));
       else body.replaceChildren(fBox, tiles(d.totals), funnel(d.totals), el('div', { className: 'two' },
-        list('Live feed', d.feed, 'Nothing yet.', true), list('Recent orders', d.recentOrders, 'No orders yet.')));
+        liveFeed(d), list('Recent orders', d.recentOrders, 'No orders yet.')));
       stamp.textContent = isDaily ? '' : 'Updated ' + new Date().toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' CT';
     } catch (_e) {
       if (mine !== seq) return;

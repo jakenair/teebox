@@ -67,3 +67,19 @@ describe("daily checkout funnel", () => {
     assert.strictEqual(surface({iab: "Instagram", device: "iphone"}), "Instagram in-app (iPhone)");
   });
 });
+
+describe("Live feed: our own and test hidden by default (2026-12-21)", () => {
+  const {mergeFeed} = require("../../statsDashboard")._internal;
+  it("drops internal rows unless asked", () => {
+    const team = {uids: new Set(["t1"]), emails: new Set()};
+    const now = Date.UTC(2026, 11, 21, 20);
+    const at = (m) => ({toMillis: () => now - m * 60e3});
+    const events = [{type: "add_to_cart", listingId: "a", at: at(1), internal: true}, {type: "add_to_cart", listingId: "b", at: at(2), internal: false}];
+    const listings = [{id: "L1", title: "x", ask: 10, createdAt: at(3), sellerId: "t1"}, {id: "L2", title: "y", ask: 10, createdAt: at(4), sellerId: "s"}];
+    const info = new Map([["a", {title: "A"}], ["b", {title: "B"}]]);
+    const all = mergeFeed({listings, orders: [], events, info, team});
+    const shown = mergeFeed({listings, orders: [], events, info, team, withInternal: false});
+    assert.strictEqual(all.length, 4);
+    assert.deepStrictEqual(shown.map((x) => x.title), ["B", "y"]);
+  });
+});

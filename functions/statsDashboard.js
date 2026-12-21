@@ -74,7 +74,7 @@ function summarize({orders, listings, users, events, views, team, flags = []}) {
 }
 
 /** Listings + cart taps + purchases, newest first; pure. */
-function mergeFeed({listings, orders, events, info, team}) {
+function mergeFeed({listings, orders, events, info, team, withInternal = true}) {
   const item = (id) => info.get(String(id)) || {title: "Listing no longer available", askCents: null};
   return [
     ...listings.filter((l) => !isTestListingDoc(l, l.id)).map((l) => ({type: "listed", title: String(l.title || "Untitled").slice(0, 90),
@@ -83,7 +83,7 @@ function mergeFeed({listings, orders, events, info, team}) {
       cents: e.valueCents || item(e.listingId).askCents, at: ms(e.at), internal: e.internal, platform: e.platform, ...(e.outsideUS === true ? {outsideUS: true} : {})})),
     ...orders.filter(isRealOrder).map((o) => ({type: "purchased", title: item(o.listingId).title, cents: itemCents(o), at: ms(o.createdAt),
       internal: D.teamOrder(o, team), refunded: isRefunded(o)})),
-  ].filter((x) => x.at).sort((a, b) => b.at - a.at).slice(0, FEED);
+  ].filter((x) => x.at && (withInternal || x.internal !== true)).sort((a, b) => b.at - a.at).slice(0, FEED);
 }
 
 // Kept in memory per server instance, so two people watching share one read.
@@ -171,7 +171,10 @@ async function loadFeed(db, now, team, use) {
   }
   const recentOrders = orders.filter(isRealOrder).slice(0, 10).map((o) => ({title: (info.get(String(o.listingId)) || {title: "Listing no longer available"}).title,
     cents: itemCents(o), at: ms(o.createdAt), internal: D.teamOrder(o, team), refunded: isRefunded(o)}));
-  return {feed: mergeFeed({listings, orders, events, info, team}), recentOrders};
+  // 2026-12-21: our own and test traffic hidden unless asked for (Admin toggle).
+  const all = mergeFeed({listings, orders, events, info, team});
+  const shown = mergeFeed({listings, orders, events, info, team, withInternal: false});
+  return {feed: all, feedShown: shown, feedHidden: all.filter((x) => x.internal === true).length, recentOrders};
 }
 
 // ── Shipping costs (2026-12-21) ─────────────────────────────────────────
@@ -308,7 +311,10 @@ async function run(data, {db, auth, now = Date.now()}) {
     cached("range:" + range + D.ctDate(now), CACHE_MS[range], now, () => loadRange(db, range, now, team, use)),
     cached("feed", 20e3, now, () => loadFeed(db, now, team, use)),
   ]);
-  return {reads, body: {range, at: now, totals, ...live}};
+  const withInternal = !!(data && data.internal === true);
+  const {feed, feedShown, feedHidden, ...rest} = live;
+  return {reads, body: {range, at: now, totals, ...rest, feed: withInternal ? feed : feedShown,
+    feedHidden: withInternal ? 0 : feedHidden, internal: withInternal}};
 }
 
 exports.statsDashboard = onCall({region: "us-central1", memory: "256MiB", timeoutSeconds: 30, maxInstances: 2}, async (req) => {
