@@ -69,7 +69,32 @@ function daily(days) {
   ];
 }
 
-const TABS = [['stats', 'Live stats'], ['daily', 'Daily metrics'], ['inventory', 'Inventory'], ['popular', 'Popular'], ['users', 'Users'], ['activity', 'Activity'], ['social', 'Social']];
+// Shipping costs (2026-12-21): clubs and bags ship flat; TeeBox pays when the
+// label costs more. Live labels only; from statsDashboard view "shipping".
+const day = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+const tbl = (cols, rows) => el('div', { className: 'tw', tabIndex: 0 }, el('table', null, el('thead', null, el('tr', null, cols.map(([h]) => el('th', { scope: 'col', textContent: h })))),
+  el('tbody', null, rows.map((r) => el('tr', null, cols.map(([, f]) => el('td', { textContent: f(r) })))))));
+function shipping(d) {
+  const wk = d.weeks[0] && d.weeks[0].week === d.thisWeek ? d.weeks[0] : null;
+  const all = d.weeks.reduce((a, w) => ({ labels: a.labels + w.labels, over: a.over + w.overageCents }), { labels: 0, over: 0 });
+  const overOf = (x) => `${num(x.overLabels)} of ${num(x.labels)} over`;
+  return [
+    el('div', { className: 'tiles' },
+      tile('Overage this week', usd(wk ? wk.overageCents : 0), wk ? overOf(wk) : 'no labels yet'),
+      tile('Overage, 12 weeks', usd(all.over), `${num(all.labels)} labels`),
+      tile('Labels this week', num(wk ? wk.labels : 0), wk ? `${usd(wk.chargedCents)} charged · ${usd(wk.actualCents)} paid` : '')),
+    el('section', { className: 'card' }, el('h2', { textContent: 'By week' }), d.weeks.length ? tbl([['Week of', (w) => day(w.week)], ['Labels', (w) => num(w.labels)], ['Buyers paid', (w) => usd(w.chargedCents)],
+      ['Labels cost', (w) => usd(w.actualCents)], ['Over', (w) => overOf(w)], ['Overage', (w) => usd(w.overageCents)]], d.weeks) : el('p', { className: 'note', textContent: 'No live labels yet.' })),
+    el('section', { className: 'card' }, el('h2', { textContent: 'By box, most overage first' }), d.boxes.length ? tbl([['Box', (b) => b.box], ['Flat rate', (b) => b.flatCents == null ? 'live rate' : usd(b.flatCents)], ['Labels', (b) => num(b.labels)],
+      ['Avg label', (b) => usd(Math.round(b.actualCents / b.labels))], ['Highest label', (b) => usd(b.maxActualCents)], ['Over', (b) => overOf(b)], ['Overage', (b) => usd(b.overageCents)]], d.boxes) : el('p', { className: 'note', textContent: 'No live labels yet.' })),
+    el('section', { className: 'card' }, el('h2', { textContent: 'Latest labels' }), d.labels.length ? tbl([['Order', (l) => l.orderId], ['When', (l) => when(l.at)], ['Box', (l) => l.box],
+      ['Flat rate', (l) => l.flatCents == null ? (l.method || 'live') : usd(l.flatCents)], ['Buyer paid', (l) => usd(l.chargedCents)], ['Label cost', (l) => usd(l.actualCents)], ['Overage', (l) => l.overageCents ? usd(l.overageCents) : '–']], d.labels) : el('p', { className: 'note', textContent: 'No live labels yet.' })),
+    el('p', { className: 'note', textContent: 'Live labels from the last 12 weeks, weeks start Monday (Central). Buyer paid includes shipping protection when the item is over $100; the label cost includes its insurance. Overage = label cost minus what the buyer paid, when that is more than zero.' +
+      (d.testLabels ? ` ${num(d.testLabels)} test-mode label${d.testLabels === 1 ? '' : 's'} left out.` : '') }),
+  ];
+}
+
+const TABS = [['stats', 'Live stats'], ['daily', 'Daily metrics'], ['shipping', 'Shipping costs'], ['inventory', 'Inventory'], ['popular', 'Popular'], ['users', 'Users'], ['activity', 'Activity'], ['social', 'Social']];
 
 export function start(call, api, recent, fn) {
   document.title = 'Admin · TeeBox';
@@ -96,7 +121,13 @@ export function start(call, api, recent, fn) {
     [...tabs.children].forEach((b, i) => { const on = TABS[i][0] === view; b.setAttribute('aria-selected', String(on)); if (on) b.scrollIntoView({ block: 'nearest', inline: 'center' }); });
     body.replaceChildren();
     if (view === 'stats' || view === 'daily') { bar.style.display = ''; load(); return; }
-    clearTimeout(timer); seq++; bar.style.display = 'none';
+    clearTimeout(timer); const mine = ++seq; bar.style.display = 'none';
+    if (view === 'shipping') {
+      body.replaceChildren(el('p', { className: 'note', textContent: 'Loading' }));
+      call({ view: 'shipping' }).then((d) => { if (mine === seq) body.replaceChildren(...shipping(d)); })
+        .catch(() => { if (mine === seq) body.replaceChildren(el('p', { className: 'note', textContent: 'Couldn\'t load. Please reload the page.' })); });
+      return;
+    }
     if (view === 'social') soc.render(body); else if (w.id) more.user(body, w.id); else more[view](body);
   }
   addEventListener('popstate', show);

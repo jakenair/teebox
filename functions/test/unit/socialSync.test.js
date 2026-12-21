@@ -315,10 +315,11 @@ test("socialSyncNow: once per 10 minutes", async () => {
   assert.equal(c.ok, true);
 });
 
-test("socialSyncNow callable is admin-only", async () => {
-  const {adminGate} = require("../../lib/adminGate");
-  assert.throws(() => adminGate({auth: {token: {}}}), (e) => e.code === "permission-denied");
-  assert.throws(() => adminGate({}), (e) => e.code === "unauthenticated");
+test("socialSyncNow callable is admin or Admin-section team only (2026-12-21)", async () => {
+  const {adminOrTeamGate} = require("../../lib/adminGate");
+  assert.throws(() => adminOrTeamGate({auth: {token: {}}}), (e) => e.code === "permission-denied");
+  assert.throws(() => adminOrTeamGate({auth: {token: {teamStats: true}}}), (e) => e.code === "permission-denied");
+  assert.throws(() => adminOrTeamGate({}), (e) => e.code === "unauthenticated");
   const src = require("fs").readFileSync(require.resolve("../../socialSync.js"), "utf8");
-  assert.match(src, /onCall\([\s\S]*?adminGate\(req\)/);
+  assert.match(src, /onCall\([\s\S]*?adminOrTeamGate\(req\)/);
 });

@@ -94,14 +94,13 @@ const FLAT_SHIPPING_CENTS = {
 // up at the address step. TeeBox pays any label that costs more; every
 // label is logged in shippingLabelDeltas with its overage.
 const CLUB_FLAT_CENTS = {
-  short: 900, // one putter, iron or wedge
-  long: 1000, // one driver, fairway wood or hybrid
+  short: 900, // one blade or mid-mallet putter, iron or wedge (club box)
+  long: 1000, // one driver, fairway wood, hybrid or mallet putter (wood box)
   bundle: 1500, // 2-3 clubs (48 x 8 x 8 box)
   partial: 1500, // 4-7 clubs
   full: 2500, // 8+ clubs
 };
 const BAG_FLAT_CENTS = 3500;
-const SHORT_CLUBS = ["putter", "single-iron", "wedge"];
 
 /**
  * The flat shipping price for a listing, in cents, or null for a live rate.
@@ -118,9 +117,11 @@ function flatShippingCentsFor(listing) {
   if (key === SP.PARTIAL_KEY || key === "clubs:partial") return CLUB_FLAT_CENTS.partial;
   if (key === "clubs:full") return CLUB_FLAT_CENTS.full;
   if (key === "clubs:single") return CLUB_FLAT_CENTS.bundle;
-  if (key.startsWith("clubs:") && SP.SLIM_BOXES[key.slice(6)]) {
-    return SHORT_CLUBS.includes(listing.specCategory) ? CLUB_FLAT_CENTS.short : CLUB_FLAT_CENTS.long;
-  }
+  // One club: priced by its box. A mallet putter (specs.headStyle "Mallet",
+  // or no head style given) ships in the wood box, so it pays $10 (founder
+  // 2026-12-21); blade and mid-mallet putters ship in the club box.
+  if (key === "clubs:wood48") return CLUB_FLAT_CENTS.long;
+  if (key === "clubs:iron42" || key === "clubs:iron48") return CLUB_FLAT_CENTS.short;
   return null; // a box we don't know: live rate, as before
 }
 

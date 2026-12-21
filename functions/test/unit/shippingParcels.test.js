@@ -158,7 +158,9 @@ test("flat categories get protection too; live categories return null", async ()
 test("2026-12-21 flat club and bag prices, by box", async () => {
   const F = (l) => SI.flatShippingCentsFor(l);
   assert.equal(F({cat: "clubs", specCategory: "putter", title: "Scotty Cameron Newport 2", specs: {headStyle: "blade"}}), 900);
-  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Odyssey 2-Ball", specs: {headStyle: "mallet"}}), 900, "mallet putter: wood box, putter price");
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Odyssey 2-Ball", specs: {headStyle: "Mallet"}}), 1000, "mallet putter ships in the wood box");
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "L.A.B DF2.1 Putter"}), 1000, "no head style: wood box");
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Ping Anser 2", specs: {headStyle: "Mid-mallet"}}), 900);
   assert.equal(F({cat: "clubs", specCategory: "single-iron", title: "Titleist T100 7 iron"}), 900);
   assert.equal(F({cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56"}), 900);
   assert.equal(F({cat: "clubs", specCategory: "driver", title: "TaylorMade Qi10 driver"}), 1000);
@@ -179,7 +181,7 @@ test("2026-12-21 flat club and bag prices, by box", async () => {
   assert.equal(q.protectionCents, 375, "protection still added over $100");
   assert.equal(q.shippingCents, 1375);
   assert.equal(q.parcelKey, "clubs:wood48", "the label still uses the real box");
-  const cheap = await SI.carrierQuoteForListing(db, {cat: "clubs", specCategory: "putter", title: "Anser", sellerId: "x"}, null);
+  const cheap = await SI.carrierQuoteForListing(db, {cat: "clubs", specCategory: "putter", title: "Anser", specs: {headStyle: "Blade"}, sellerId: "x"}, null);
   assert.equal(cheap.shippingCents, 900, "no seller address or carrier call needed");
   SP._resetConfigCache();
 });

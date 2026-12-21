@@ -20,6 +20,20 @@ function adminGate(req) {
   if (!isAdminAuth(req.auth)) throw new HttpsError("permission-denied", "Admin only");
 }
 
+/**
+ * Admin → Social (2026-12-21): the admin claim, or the Admin-section claim
+ * teamStats:true with a verified email (statsDashboard's rule). teamStats is
+ * held only by the team accounts listed for scripts/set-stats-claim.cjs.
+ */
+function isTeamStatsAuth(auth) {
+  const t = auth && auth.token;
+  return !!(t && t.teamStats === true && t.email_verified === true);
+}
+function adminOrTeamGate(req) {
+  if (!req || !req.auth) throw new HttpsError("unauthenticated", "Sign in required");
+  if (!isAdminAuth(req.auth) && !isTeamStatsAuth(req.auth)) throw new HttpsError("permission-denied", "Admin only");
+}
+
 // Step-up re-auth for destructive/delivering admin actions — same semantics
 // as requireFreshAdminAuth() in index.js (banUser & co.): the ID token's
 // auth_time must be within the last 5 minutes, else failed-precondition with
@@ -34,4 +48,4 @@ function requireFreshAdminAuth(req, nowSecs) {
   }
 }
 
-module.exports = {adminGate, isAdminAuth, requireFreshAdminAuth};
+module.exports = {adminGate, isAdminAuth, isTeamStatsAuth, adminOrTeamGate, requireFreshAdminAuth};

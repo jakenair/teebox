@@ -40,8 +40,9 @@ function deliveryWindow(days, nowMs) {
  * @param {object} db
  * @param {{listingId: string, zip: string, ip: string, nowMs: number}} a
  * @param {Function} quote (db, listing, toAddr) → carrierQuoteForListing's shape
+ * @param {Function} flatFor listing → flat cents or null (tests pass () => null for the live path)
  */
-async function estimate(db, a, quote) {
+async function estimate(db, a, quote, flatFor = SI.flatShippingCentsFor) {
   // No ZIP: the price to the seller's own ZIP, the cheapest this box ships
   // for. The site shows it as "from $X" (2026-12-17).
   const lowest = !a.zip;
@@ -55,7 +56,7 @@ async function estimate(db, a, quote) {
   const cfg = await SP.getShippingConfig(db);
   // 2026-12-21: clubs and bags ship flat by box. The same price checkout
   // charges, with no ZIP and no carrier call.
-  const flat = SI.flatShippingCentsFor(l);
+  const flat = flatFor(l);
   if (Number.isFinite(flat)) {
     const fp = SP.protectionFor(itemCents, cfg);
     return {zip: "", lowest: false, flat: true, shippingCents: flat, protectionCents: fp.protectionCents,

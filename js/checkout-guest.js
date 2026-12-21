@@ -358,7 +358,7 @@
   const BLOCK = {
     loading: { label: 'Loading…', msg: 'Checkout is still loading. One moment.', field: null },
     email_incomplete: { label: 'Enter your email', msg: 'Enter your email for the receipt and tracking.', field: 'guestCoRows' },
-    address_incomplete: { label: 'Enter shipping address', msg: 'Enter your full shipping address to see your exact total.', field: 'checkoutShipRow' },
+    address_incomplete: { label: 'Enter shipping address', msg: 'Enter your full shipping address.', field: 'checkoutShipRow' },
     quoting: { label: 'Getting shipping rate…', msg: 'Getting the shipping price for your address. One moment.', field: null },
     card_incomplete: { label: 'Enter card details', msg: 'Enter your card number, expiry and security code.', field: 'coCardLabel' },
   };
@@ -389,7 +389,9 @@
     btn.classList.toggle('is-blocked', !!r);
     // Once the exact total is known it rides on the button, since on a phone
     // the summary has scrolled away by the time the buyer reaches email/card.
-    const exact = !q.shippingPending && Number.isFinite(q.itemCents) && (r === 'email_incomplete' || r === 'card_incomplete');
+    // 2026-12-21: flat shipping (now clubs and bags too) is exact before the
+    // address, so the total rides on the button from the first screen.
+    const exact = !q.shippingPending && Number.isFinite(q.itemCents) && (r === 'email_incomplete' || r === 'card_incomplete' || (r === 'address_incomplete' && q.shippingMethod === 'flat'));
     if (r) { btn.setAttribute('aria-disabled', 'true'); btn.textContent = BLOCK[r].label + (exact ? ' · ' + fmtC(q.itemCents + (q.shippingCents || 0)) : ''); return; }
     btn.removeAttribute('aria-disabled');
     setPayHint('');

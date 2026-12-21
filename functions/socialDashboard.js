@@ -1,7 +1,8 @@
 /**
  * functions/socialDashboard.js — the read behind Admin → Social (2026-12-19).
  *
- * Admin claim only (lib/adminGate, the same check as socialSyncNow). Reads what
+ * Admin claim or the Admin-section teamStats claim (lib/adminGate
+ * adminOrTeamGate, the same check as socialSyncNow, 2026-12-21). Reads what
  * socialSync saved (socialSnapshots, socialPosts, socialAds, socialSync/state)
  * plus TeeBox's own daily numbers (metrics_daily) and the orders that arrived
  * from a Meta ad click. Never calls Meta. Client reads of these collections
@@ -12,7 +13,7 @@
 const {onCall} = require("firebase-functions/v2/https");
 const logger = require("firebase-functions/logger");
 const admin = require("firebase-admin");
-const {adminGate} = require("./lib/adminGate");
+const {adminOrTeamGate} = require("./lib/adminGate");
 const D = require("./lib/social/dates");
 
 const MAX_DAYS = 90;
@@ -148,7 +149,7 @@ async function load(db, nowMs, days) {
 }
 
 exports.socialDashboard = onCall({region: "us-central1", memory: "256MiB", timeoutSeconds: 30, maxInstances: 2}, async (req) => {
-  adminGate(req);
+  adminOrTeamGate(req);
   const days = Math.min(MAX_DAYS, Math.max(7, Math.round(Number((req.data || {}).days)) || MAX_DAYS));
   const out = await load(admin.firestore(), Date.now(), days);
   logger.info("socialDashboard", {days, platforms: out.platforms.length, posts: out.posts.length, adDays: out.ads.campaignDays.length});

@@ -1,7 +1,7 @@
 /**
  * functions/socialSync.js — read-only Meta analytics collector (2026-12-19).
  *   socialSyncDaily  05:00 Central: Instagram, Facebook Page and Ads insights → Firestore
- *   socialSyncNow    admin callable: the same run, at most once per 10 minutes
+ *   socialSyncNow    admin/team callable: the same run, at most once per 10 minutes
  * Reads Meta only (GET). Writes socialSnapshots / socialPosts / socialAds /
  * socialSync. Logic lives in lib/social/*; this file wires secrets, Firestore
  * and fetch.
@@ -12,7 +12,7 @@ const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {defineSecret} = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
 const admin = require("firebase-admin");
-const {adminGate} = require("./lib/adminGate");
+const {adminOrTeamGate} = require("./lib/adminGate");
 const {opsAlert, OPS_ALERT_WEBHOOK} = require("./opsAlert");
 const SYNC = require("./lib/social/sync");
 
@@ -68,7 +68,7 @@ exports.socialSyncDaily = onSchedule(
 exports.socialSyncNow = onCall(
     {...OPTS},
     async (req) => {
-      adminGate(req);
+      adminOrTeamGate(req);
       if (!admin.apps.length) admin.initializeApp();
       return now({db: admin.firestore(), keys: secrets()});
     },

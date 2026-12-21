@@ -22,11 +22,15 @@ const L = (o) => ({title: "Irons", cat: "clubs", ask: 200, status: "active", sel
   await db.doc("users/s1").set({shippingFrom: {name: "S", line1: "1 A St", city: "Chicago", state: "IL", postal_code: "60601"}});
   await db.doc("listings/listE1").set(L()); await db.doc("listings/listE2").set(L({cat: "shoes"})); await db.doc("listings/listE3").set(L({status: "hidden"}));
   let calls = 0; const quote = async (_d, _l, to) => { calls++; assert.deepEqual(to, {zip: "90001", country: "US"}); return {shippingCents: 3870, estimatedDays: 4}; };
-  const a = (id, o) => X.estimate(db, {listingId: id, zip: "90001", ip: "1.1.1.1", nowMs: now, ...o}, quote);
+  // 2026-12-21: clubs and bags are flat. A 4-7 club set: $15 + 1.25% protection, no ZIP, no carrier call.
+  const fl = await X.estimate(db, {listingId: "listE1", zip: "", ip: "1.1.1.1", nowMs: now}, async () => { throw new Error("no carrier call for a flat item"); });
+  assert.deepEqual([fl.flat, fl.lowest, fl.shippingCents, fl.protectionCents, fl.totalCents], [true, false, 1500, 250, 1750]); ok("flat club set: $15 + protection, no carrier call, no ZIP needed");
+  // The live-rate path below is kept for any box without a flat price.
+  const a = (id, o) => X.estimate(db, {listingId: id, zip: "90001", ip: "1.1.1.1", nowMs: now, ...o}, quote, () => null);
   let e = await a("listE1");
   assert.deepEqual([e.shippingCents, e.protectionCents, e.totalCents, e.from, e.to], [3870, 250, 4120, "2026-12-01", "2026-12-03"]); ok("estimate: carrier + protection, delivery window");
   await a("listE1"); assert.equal(calls, 1); await db.doc("listings/listE9").set(L()); await a("listE9"); assert.equal(calls, 1); ok("cached per seller, box and ZIP: another listing in the same box asks nobody");
-  let toLow = null; const low = await X.estimate(db, {listingId: "listE1", zip: "", ip: "1.1.1.1", nowMs: now}, async (_d, _l, to) => { toLow = to; return {shippingCents: 900, estimatedDays: 2}; });
+  let toLow = null; const low = await X.estimate(db, {listingId: "listE1", zip: "", ip: "1.1.1.1", nowMs: now}, async (_d, _l, to) => { toLow = to; return {shippingCents: 900, estimatedDays: 2}; }, () => null);
   assert.deepEqual([toLow.zip, low.lowest, low.zip, low.totalCents], ["60601", true, "", 900 + 250]); ok("no ZIP: the price to the seller's own ZIP, marked lowest");
   await db.doc("listings/listE8").set(L({sellerId: "nozip"})); await assert.rejects(a("listE8", {zip: ""}), (x) => x.code === "failed-precondition"); ok("seller without a ship-from: no estimate");
   await db.doc("listings/listE1").update({ask: 90}); e = await a("listE1"); assert.equal(e.protectionCents, 0); assert.equal(calls, 1); ok("price change: protection follows, no new quote");

@@ -229,7 +229,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   const existing = await mkUser("existing.buyer@example.test", {}, {displayName: "Existing Buyer"});
   await mkListing("gPolo", {sellerId: seller.uid, title: "QA Peter Millar Polo", brand: "Peter Millar", cat: "apparel", ask: 40});
   await mkListing("gHat", {sellerId: seller.uid, title: "QA Titleist Hat", brand: "Titleist", cat: "apparel", ask: 25});
-  await mkListing("gDriver", {sellerId: seller.uid, title: "QA TaylorMade Qi10 Driver", brand: "TaylorMade", cat: "clubs", ask: 300});
+  await mkListing("gDriver", {sellerId: seller.uid, title: "QA TaylorMade Qi10 Driver", brand: "TaylorMade", cat: "clubs", specCategory: "driver", ask: 300});
   await mkListing("gUnready", {sellerId: unready.uid, title: "QA Shirt (seller not set up)", brand: "FootJoy", cat: "apparel", ask: 30});
   await mkListing("gSigned", {sellerId: seller.uid, title: "QA Glove", brand: "FootJoy", cat: "accessories", ask: 20});
   await mkListing("gSigned2", {sellerId: seller.uid, title: "QA Towel", brand: "Titleist", cat: "accessories", ask: 18});
@@ -315,7 +315,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     let n = 0;
     for (const [zip, city, state] of W) {
       const id = "gW" + zip;
-      await mkListing(id, {sellerId: seller.uid, title: "QA Ping Putter " + zip, brand: "Ping", cat: "clubs", ask: 80});
+      await mkListing(id, {sellerId: seller.uid, title: "QA Live-rate item " + zip, brand: "Ping", cat: "other", ask: 80});
       const ip = {"x-test-ip": "198.51.100." + (120 + n++)};
       const [lo, hi] = WALLET_RATES[zip].map((x) => Math.round(Number(x) * 100));
       const full = {name: "Wallet Buyer", address: {line1: "12 Elm St", city, state, postal_code: zip, country: "US"}};
@@ -332,20 +332,20 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
       if (zip === "60448") {
         await realFetch(`http://127.0.0.1:${PORT}/__stub/confirm`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pi: pay.body.paymentIntentId})});
         const ow = (await db.doc("orders/" + pay.body.paymentIntentId).get()).data();
-        check("wallet order: shipping split is the street-address rate the buyer paid", ow && ow.shippingCarrierCents === hi && ow.shippingParcelKey === "clubs:single", ow && {c: ow.shippingCarrierCents});
+        check("wallet order: shipping split is the street-address rate the buyer paid", ow && ow.shippingCarrierCents === hi && ow.shippingParcelKey === "default", ow && {c: ow.shippingCarrierCents});
         const ac = ow && ow.buyerAgeConfirm;
         check("order logs the 18+/Terms confirmation: wording version, text, Pay-tap time", ac && ac.version === "co-2026-12-19" &&
           /18 or older and agree to the Terms/.test(ac.text) && ac.how === "pay_tap" && ac.at && Math.abs(ac.at.toMillis() - Date.now()) < 120000, ac);
       }
     }
     // A saved quote only counts for the place it priced: a different ZIP at Pay → full-address quote.
-    await mkListing("gWx", {sellerId: seller.uid, title: "QA Ping Putter X", brand: "Ping", cat: "clubs", ask: 80});
+    await mkListing("gWx", {sellerId: seller.uid, title: "QA Live-rate item X", brand: "Ping", cat: "other", ask: 80});
     const ipx = {"x-test-ip": "198.51.100.130"};
     const sx = await cpi({guest: true, quoteOnly: true, walletQuote: true, listingId: "gWx", shippingAware: true, shipTo: {address: {city: "Mokena", state: "IL", postal_code: "60448", country: "US"}}}, ipx);
     const px = await cpi({guest: true, listingId: "gWx", email: "wx@example.test", age18: true, shippingAware: true, walletQuoteId: sx.body.walletQuoteId,
       shipTo: {name: "Wallet Buyer", address: {line1: "1 Pike St", city: "Seattle", state: "WA", postal_code: "98104", country: "US"}}}, ipx);
     check("wallet: another ZIP at Pay is priced from the real address", px.status === 200 && px.body.shippingCents === 912, px.body);
-    await mkListing("gWy", {sellerId: seller.uid, title: "QA Ping Putter Y", brand: "Ping", cat: "clubs", ask: 80});
+    await mkListing("gWy", {sellerId: seller.uid, title: "QA Live-rate item Y", brand: "Ping", cat: "other", ask: 80});
     const bad = await cpi({guest: true, quoteOnly: true, walletQuote: true, listingId: "gWy", shippingAware: true, shipTo: {address: {city: "Toronto", state: "ON", postal_code: "M5V", country: "CA"}}}, ipx);
     check("wallet: non-US destination refused in the sheet", bad.status === 400, bad.body);
   }
@@ -474,13 +474,14 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   const r4 = await cpi({guest: true, listingId: "gDriver", email: "Existing.Buyer@example.test", age18: true, shippingAware: true,
     shipTo: {name: "Existing Buyer", address: {line1: "9 Oak Ave", city: "Denver", state: "CO", postal_code: "80202", country: "US"}}}, {"x-test-ip": "198.51.100.44"});
   // 2026-11-21: $300 item > $100 → shipping protection 1.25% = $3.75 rides the shipping line.
-  check("live-rate guest: priced from address at create (300 + 14.20 + 3.75 protection)", r4.status === 200 && r4.body.amountCents === 31795 &&
-    r4.body.carrierCents === 1420 && r4.body.protectionCents === 375 && r4.body.shippingCents === 1795 && !r4.body.shippingPending, r4.body);
+  // 2026-12-21: a driver ships flat ($10) + protection 1.25% = $3.75.
+  check("flat club guest: driver priced at create (300 + 10.00 flat + 3.75 protection)", r4.status === 200 && r4.body.amountCents === 31375 &&
+    r4.body.carrierCents === 1000 && r4.body.protectionCents === 375 && r4.body.shippingCents === 1375 && r4.body.shippingMethod === "flat" && !r4.body.shippingPending, r4.body);
   await realFetch(`http://127.0.0.1:${PORT}/__stub/confirm`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pi: r4.body.paymentIntentId})});
   const o4 = (await db.doc("orders/" + r4.body.paymentIntentId).get()).data();
   check("existing email: order stays on the guest id until the tap", o4 && G.isGuestBuyerId(o4.buyerId) && o4.buyerId !== existing.uid, o4 && o4.buyerId);
-  check("order keeps the shipping split + quoted box", o4 && o4.shippingCarrierCents === 1420 && o4.shippingProtectionCents === 375 &&
-    o4.insuredValueCents === 30000 && o4.shippingParcelKey === "clubs:single", o4 && {c: o4.shippingCarrierCents, p: o4.shippingProtectionCents, k: o4.shippingParcelKey});
+  check("order keeps the shipping split + the box the label uses", o4 && o4.shippingCarrierCents === 1000 && o4.shippingProtectionCents === 375 &&
+    o4.insuredValueCents === 30000 && o4.shippingParcelKey === "clubs:wood48", o4 && {c: o4.shippingCarrierCents, p: o4.shippingProtectionCents, k: o4.shippingParcelKey});
   MAIL.length = 0;
   await triggerCreated(fns.onOrderCreatedEmail, {orderId: r4.body.paymentIntentId}, o4);
   const m4 = MAIL.find((m) => [].concat(m.to).includes("existing.buyer@example.test"));
@@ -615,7 +616,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   // ZIP box; Ship to sits above email and card; the total says "+ shipping"
   // until the address is in, then the exact total, before any card is typed.
   {
-    await mkListing("gRealPrice", {sellerId: seller.uid, title: "QA Ping Putter RP", brand: "Ping", cat: "clubs", ask: 80});
+    await mkListing("gRealPrice", {sellerId: seller.uid, title: "QA Ping Putter RP", brand: "Ping", cat: "clubs", specCategory: "putter", specs: {headStyle: "Blade"}, ask: 80});
     const RP = await newCtx(M);
     await boot(RP.page, "?listing=gRealPrice");
     await RP.page.evaluate(() => { window.__stubAddrEmpty = true; window.__stubCardEmpty = true; });
@@ -630,17 +631,62 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
         zipShown: !!zip && zip.getBoundingClientRect().height > 0, addrAboveEmail: top("checkoutShipRow") < top("guestCoRows"), addrAboveCard: top("checkoutShipRow") < top("coCardLabel"),
         pay: t("payBtn").trim()};
     });
-    check("real price first: before the address — no From/≈ price, no ZIP box, total '$80.00 + shipping', Ship to above email and card, Pay asks for the address",
-      pre.ship === "Enter address below" && pre.total === "$80.00 + shipping" && !pre.from && !pre.zipShown && pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter shipping address", pre);
+    // 2026-12-21: a blade putter ships flat ($9), so the exact total shows before any address.
+    check("real price first: before the address — exact $9.00 shipping and $89.00 total, no From/≈, no ZIP box, Ship to above email and card, Pay shows the total",
+      pre.ship === "$9.00" && pre.total === "$89.00" && !pre.from && !pre.zipShown && pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter shipping address · $89.00", pre);
     await shot(RP.page, "F-guest-realprice-390-1-before-address");
     await RP.page.evaluate(() => window.__stubFillAddr());
-    await RP.page.waitForFunction(() => /^\$\d+\.\d\d$/.test((document.getElementById("checkoutTotal") || {}).textContent || ""), null, {timeout: 15000});
+    await RP.page.waitForFunction(() => /^Enter your email/.test((document.getElementById("payBtn") || {}).textContent || ""), null, {timeout: 15000});
     const post = await RP.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent, total: document.getElementById("checkoutTotal").textContent,
       cardOk: window.__guestCheckoutState().cardOk, pay: document.getElementById("payBtn").textContent.trim()}));
     const shipC = Math.round(Number(post.ship.replace(/[^0-9.]/g, "")) * 100), totC = Math.round(Number(post.total.replace(/[^0-9.]/g, "")) * 100);
-    check("real price first: address in → exact shipping and total (item + shipping) shown while the card is still empty", shipC > 0 && totC === 8000 + shipC && !post.cardOk && post.pay === "Enter your email · " + post.total, post);
+    check("real price first: address in → the same $9.00 / $89.00, card still empty, Pay moves on to email", shipC === 900 && totC === 8900 && !post.cardOk && post.pay === "Enter your email · " + post.total, post);
     await shot(RP.page, "F-guest-realprice-390-2-after-address");
     await RP.ctx.close();
+  }
+  // 2026-12-21 C: flat shipping for clubs and bags. The listing says the
+  // price, and checkout shows the exact total before any address is typed.
+  {
+    const C5 = [
+      ["cBlade", {title: "QA Scotty Cameron Newport 2", brand: "Titleist", cat: "clubs", specCategory: "putter", specs: {headStyle: "Blade"}, ask: 60}, 900, "blade putter"],
+      ["cMallet", {title: "QA Odyssey Ai-One 2-Ball", brand: "Odyssey", cat: "clubs", specCategory: "putter", specs: {headStyle: "Mallet"}, ask: 150}, 1000, "mallet putter"],
+      ["cDriver", {title: "QA Ping G430 Max Driver", brand: "Ping", cat: "clubs", specCategory: "driver", ask: 200}, 1000, "driver"],
+      ["cSetIrons", {title: "QA Titleist T200 Irons", brand: "Titleist", cat: "clubs", specCategory: "iron-set", specs: {setFrom: "4", setTo: "PW"}, ask: 350}, 1500, "7-iron set"],
+      ["cBagStand", {title: "QA Sun Mountain 4.5 LS Stand Bag", brand: "Sun Mountain", cat: "bags", ask: 90}, 3500, "bag"],
+    ];
+    for (const [id, l] of C5) await mkListing(id, {sellerId: seller.uid, ...l});
+    const usd = (c) => "$" + (c / 100).toFixed(2);
+    const UA = {
+      iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1",
+      android: "Mozilla/5.0 (Linux; Android 15; SM-S948U) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36",
+    };
+    const DEV = [["iphone-390", {...M, userAgent: UA.iphone}], ["android-chrome-390", {...M, userAgent: UA.android}], ["desktop-1280", {viewport: {width: 1280, height: 900}}]];
+    for (const [dev, opts] of DEV) {
+      for (const [id, l, flat, what] of C5) {
+        const item = Math.round(l.ask * 100);
+        const prot = item > 10000 ? Math.ceil(item * 125 / 10000) : 0;
+        const total = item + flat + prot;
+        const X = await newCtx(opts);
+        await boot(X.page, "?listing=" + id);
+        await X.page.waitForFunction(() => /\$\d+\.\d\d shipping/.test((document.getElementById("detailShipNote") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
+        const note = await X.page.evaluate(() => ((document.getElementById("detailShipNote") || {}).textContent || "").trim());
+        const want = "+ " + usd(flat) + " shipping" + (prot ? " + " + usd(prot) + " protection" : "");
+        check(`C ${dev} ${what}: listing says "${want}"`, note.startsWith(want) && !/from|≈|ZIP/i.test(note), note);
+        await shot(X.page, `C-${dev}-${id}-1-listing`);
+        await X.page.evaluate(() => { window.__stubAddrEmpty = true; window.__stubCardEmpty = true; });
+        await X.page.click("#detailBuyNowBtn");
+        await X.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
+        await X.page.waitForFunction(() => /^\$\d/.test((document.getElementById("checkoutShipPrice") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
+        const co = await X.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent.trim(), total: document.getElementById("checkoutTotal").textContent.trim(),
+          pay: document.getElementById("payBtn").textContent.trim(), addr: window.__guestCheckoutState().addrComplete}));
+        // The Shipping line is the flat rate; protection has its own line (unchanged).
+        check(`C ${dev} ${what}: checkout before any address — shipping ${usd(flat)}, total ${usd(total)}, on the Pay button too`,
+          co.ship === usd(flat) && co.total === usd(total) && !co.addr && co.pay === "Enter shipping address · " + usd(total), co);
+        await shot(X.page, `C-${dev}-${id}-2-checkout`);
+        check(`C ${dev} ${what}: no page errors`, X.errors.length === 0, X.errors);
+        await X.ctx.close();
+      }
+    }
   }
   // 2026-12-21 small fixes. (a) Sign In while a listing is open goes through
   // the sign-in prompt and reopens the listing once signed in. (b) A link to a

@@ -57,6 +57,18 @@
     const tier = (w.FLAT_SHIPPING_DOLLARS_BY_CAT || {})[String(p.cat || '').toLowerCase()];
     if (Number.isFinite(tier)) { el.innerHTML = '+ $' + tier + ' shipping' + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; return; }
     if (!isLive(p) || typeof p.id !== 'string') { el.innerHTML = 'Shipping calculated at checkout · ' + LINK; return; }
+    // 2026-12-21: clubs and bags ship at one flat price per box. The server
+    // knows the box; ask it, and show the same number checkout charges.
+    el.innerHTML = '<span class="ship-est-wait">Shipping …</span> · ' + LINK;
+    fetchEstimate(p.id, '').then((e) => {
+      if (my !== seq || !el.isConnected) return;
+      if (e && e.flat && Number.isFinite(e.shippingCents)) {
+        el.innerHTML = '+ ' + esc(usd(e.shippingCents)) + ' shipping' + (Number(e.protectionCents) > 0 ? ' + ' + esc(usd(e.protectionCents)) + ' protection' : '') + ' · ' + LINK;
+      } else mountZipEstimate(p, el, my);
+    }).catch(() => { if (my === seq && el.isConnected) mountZipEstimate(p, el, my); });
+  }
+  /** Live-rate estimate by ZIP (before flat club and bag prices). */
+  function mountZipEstimate(p, el, my) {
     el.innerHTML = '<div class="ship-est-out" role="status" aria-live="polite"></div>' +
       '<form class="ship-est"><label for="shipEstZip">Shipping estimate</label><input id="shipEstZip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="ZIP code" /><button type="submit">Estimate</button></form>' + LINK;
     const form = el.querySelector('form'), input = el.querySelector('input'), out = el.querySelector('.ship-est-out'), btn = el.querySelector('button');

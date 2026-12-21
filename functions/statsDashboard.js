@@ -20,6 +20,7 @@ const D = require("./lib/dailyDigestCore");
 const vault = require("./lib/listingVault");
 const SE = require("./lib/statsEvents");
 const {isTestListingDoc, isTestUserDoc} = require("./lib/testAccounts");
+const SPx = require("./lib/shippingParcels");
 
 const DAYS = {"today": 1, "7d": 7, "30d": 30};
 const CACHE_MS = {"today": 20e3, "7d": 2 * 60e3, "30d": 10 * 60e3};
@@ -173,6 +174,61 @@ async function loadFeed(db, now, team, use) {
   return {feed: mergeFeed({listings, orders, events, info, team}), recentOrders};
 }
 
+// ── Shipping costs (2026-12-21) ─────────────────────────────────────────
+// Clubs and bags went to flat shipping; TeeBox pays when a label costs more
+// than the buyer paid. One row per label from shippingLabelDeltas (written
+// on every label buy). Live labels only in the totals; test labels counted.
+const SHIP_WEEKS = 12;
+/** Monday (Central) of the week a time falls in, as YYYY-MM-DD; pure. */
+function weekOf(msAt) {
+  const d = new Date(D.ctDate(msAt) + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+/** Label rows → weekly totals, per-box breakdown and the latest labels; pure. */
+function shippingCosts(rows) {
+  const live = rows.filter((r) => r.env === "live");
+  const charged = (r) => n(r.quotedCents);
+  const add = (m, k, r) => {
+    const x = m.get(k) || {labels: 0, chargedCents: 0, actualCents: 0, overageCents: 0, overLabels: 0, maxActualCents: 0, flat: new Map()};
+    x.labels++; x.chargedCents += charged(r); x.actualCents += n(r.actualCents); x.overageCents += n(r.overageCents);
+    if (n(r.overageCents) > 0) x.overLabels++;
+    x.maxActualCents = Math.max(x.maxActualCents, n(r.actualCents));
+    if (r.flatCents != null) x.flat.set(r.flatCents, (x.flat.get(r.flatCents) || 0) + 1);
+    m.set(k, x);
+  };
+  const weeks = new Map(); const boxes = new Map();
+  for (const r of live) { add(weeks, weekOf(r.at), r); add(boxes, String(r.parcelKey || "unknown"), r); }
+  const out = ([k, x]) => {
+    const flat = [...x.flat.entries()].sort((a, b) => b[1] - a[1]);
+    return {key: k, labels: x.labels, chargedCents: x.chargedCents, actualCents: x.actualCents, overageCents: x.overageCents,
+      overLabels: x.overLabels, maxActualCents: x.maxActualCents, flatCents: flat.length ? flat[0][0] : null};
+  };
+  return {
+    weeks: [...weeks.entries()].sort((a, b) => b[0] < a[0] ? -1 : 1).map(out).map((w) => ({...w, week: w.key})),
+    boxes: [...boxes.entries()].sort((a, b) => b[1].overageCents - a[1].overageCents || b[1].labels - a[1].labels).map(out)
+        .map((b) => ({...b, box: SPx.boxName(b.key)})),
+    labels: live.sort((a, b) => b.at - a.at).slice(0, 50).map((r) => ({orderId: String(r.orderId || r.id || ""), at: r.at, method: r.shippingMethod || "",
+      box: SPx.boxName(r.parcelKey), flatCents: r.flatCents == null ? null : n(r.flatCents), chargedCents: charged(r),
+      actualCents: n(r.actualCents), overageCents: n(r.overageCents != null ? r.overageCents : Math.max(0, n(r.deltaCents)))})),
+    testLabels: rows.length - live.length,
+  };
+}
+async function loadShipping(db, now, use) {
+  const since = new Date(new Date(weekOf(now) + "T12:00:00Z").getTime() - (SHIP_WEEKS - 1) * 7 * 864e5);
+  const s = await db.collection("shippingLabelDeltas").where("createdAt", ">=", since)
+      .select("createdAt", "orderId", "env", "parcelKey", "shippingMethod", "quotedCents", "quotedCarrierCents", "actualCents", "deltaCents", "overageCents", "flatCents")
+      .limit(5000).get();
+  use(s.size || 1);
+  return shippingCosts(s.docs.map((d) => {
+    const r = d.data();
+    // Labels bought before 2026-12-21 have no overageCents or flatCents: the
+    // positive delta, and the carrier part of a flat charge.
+    const flatCents = r.flatCents != null ? r.flatCents : (r.shippingMethod === "flat" && r.quotedCarrierCents != null ? r.quotedCarrierCents : null);
+    return {...r, id: d.id, at: ms(r.createdAt), flatCents, overageCents: r.overageCents != null ? r.overageCents : Math.max(0, n(r.deltaCents))};
+  }));
+}
+
 /** The whole answer for one request. `deps` keeps it testable. */
 async function run(data, {db, auth, now = Date.now()}) {
   let reads = 0;
@@ -184,6 +240,10 @@ async function run(data, {db, auth, now = Date.now()}) {
       return s.docs.map((d) => { const m = d.data(); return {date: m.date, money: m.money, supply: m.supply, demand: m.demand, health: m.health, top: m.top || []}; });
     });
     return {reads, body: {days}};
+  }
+  if (data && data.view === "shipping") {
+    const body = await cached("shipping", 5 * 60e3, now, () => loadShipping(db, now, use));
+    return {reads, body: {...body, at: now, thisWeek: weekOf(now)}};
   }
   const range = Object.prototype.hasOwnProperty.call(DAYS, String(data && data.range)) ? data.range : "today";
   const team = await cached("team", 10 * 60e3, now, () => loadTeam(db, auth, use));
@@ -200,4 +260,4 @@ exports.statsDashboard = onCall({region: "us-central1", memory: "256MiB", timeou
   logger.info("statsDashboard", {view: (req.data || {}).view || "stats", range: r.body.range || null, reads: r.reads});
   return r.body;
 });
-exports._internal = {allowed, summarize, mergeFeed, run, memo};
+exports._internal = {allowed, summarize, mergeFeed, run, memo, shippingCosts, weekOf};
