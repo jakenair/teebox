@@ -3325,6 +3325,9 @@ window.tbEvent = function (name, surface) {
   .btn-full.green:disabled { background: var(--gray-300); color: var(--gray-700); cursor: not-allowed; }
   /* 2026-12-21: blocked Pay looks disabled but still takes the tap (logged + explained). */
   .btn-full.green.is-blocked { background: var(--gray-300); color: var(--gray-700); cursor: not-allowed; }
+  .dead-link-note { position: fixed; left: 12px; right: 12px; margin: 0 auto; top: calc(env(safe-area-inset-top, 0px) + 72px); z-index: 480; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    max-width: 480px; padding: 10px 8px 10px 14px; border-radius: 12px; background: #1c1c18; color: #fff; font-size: 14px; line-height: 1.35; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+  .dead-link-note button { flex: 0 0 auto; border: 0; background: transparent; color: #fff; font-size: 20px; line-height: 1; padding: 4px 8px; cursor: pointer; }
   .co-pay-hint { margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; background: #fdf3e6; color: #7a4a12; font-size: 14px; line-height: 1.35; text-align: center; }
 
   /* Checkout modal: fit the viewport. The base .modal has no max-height +
@@ -9274,6 +9277,33 @@ window.tbEvent = function (name, surface) {
         try { window.showToast && window.showToast('This listing is no longer available.'); } catch (_e) {}
       }
     });
+  }, { once: true });
+  // 2026-12-21: a ?listing= link to something sold, removed or hidden used to
+  // land on the home page with no word. Once the catalog is in, if that
+  // listing's sheet hasn't opened within a few seconds (and never did), say so.
+  window.addEventListener('teebox-listings-loaded', function () {
+    var bd = document.getElementById('detailBackdrop'), g = document.getElementById('detailGallery');
+    var seen = false, n = 0;
+    var tick = setInterval(function () {
+      if (FL.taken || FL.state === 'painted' || (bd && bd.classList.contains('open') && g && g.dataset.listingId === String(FL.id))) seen = true;
+      if (seen || ++n >= 24) {
+        clearInterval(tick);
+        if (seen || FL.deadNoticed) return;
+        FL.deadNoticed = true;
+        try { window.coEvent && window.coEvent('listing_link_dead', { listingId: String(FL.id) }); } catch (_e) {}
+        // A banner, not a toast: the app's own toast fires ~1 s in, often
+        // behind the loading splash, so buyers never saw it.
+        try {
+          var note = document.createElement('div');
+          note.className = 'dead-link-note'; note.setAttribute('role', 'status');
+          note.innerHTML = '<span>That listing is no longer available. Here’s what’s new.</span><button type="button" aria-label="Dismiss">×</button>';
+          var bye = function () { if (note.parentNode) note.parentNode.removeChild(note); };
+          note.querySelector('button').addEventListener('click', bye);
+          document.body.appendChild(note);
+          setTimeout(bye, 10000);
+        } catch (_e) {}
+      }
+    }, 250);
   }, { once: true });
 })();
 </script>

@@ -905,6 +905,35 @@
   }
   if (!bind()) document.addEventListener('DOMContentLoaded', bind);
 
+  // 2026-12-21: Sign In while looking at a listing brings the buyer back to
+  // it. The header/drawer Sign In normally goes to the full sign-in screen and
+  // the listing is lost; with a listing open, sign-in goes through requireAuth,
+  // which reopens the listing once signed in. Capture phase, so it doesn't
+  // depend on which script registered the show-auth action.
+  // On desktop the open sheet covers the header, so a buyer closes the listing
+  // first: the last listing closed in the past 10 minutes counts too.
+  let lastListing = null;
+  (function watchSheet() {
+    const bd = $('detailBackdrop'), g = $('detailGallery');
+    if (!bd || !g || typeof MutationObserver !== 'function') { if (!bd) document.addEventListener('DOMContentLoaded', watchSheet, { once: true }); return; }
+    let openId = null;
+    new MutationObserver(() => {
+      if (bd.classList.contains('open')) openId = g.dataset.listingId || openId;
+      else if (openId) { lastListing = { id: openId, at: Date.now() }; openId = null; }
+    }).observe(bd, { attributes: true, attributeFilter: ['class'] });
+  })();
+  document.addEventListener('click', (ev) => {
+    const t = ev.target && ev.target.closest && ev.target.closest('[data-action="show-auth"]');
+    if (!t || window.CURRENT_USER || typeof window.requireAuth !== 'function') return;
+    const bd = $('detailBackdrop'), g = $('detailGallery');
+    const id = (bd && bd.classList.contains('open') && g && g.dataset.listingId) ||
+      (lastListing && Date.now() - lastListing.at < 600000 ? lastListing.id : null);
+    if (!id) return;
+    ev.preventDefault(); ev.stopPropagation();
+    window.coEvent && window.coEvent('signin_from_listing', { listingId: String(id) });
+    window.requireAuth('to continue', () => { if (window.openDetailModal) window.openDetailModal(id); });
+  }, true);
+
   // Test hook (no behaviour): lets the local e2e read state.
   window.__guestCheckoutState = () => (G ? { mounted: G.mounted, emailOk: G.emailOk, cardOk: G.cardOk, addrComplete: G.addrComplete, quote: G.quote, express: !!G.ece, xShip: G.xShip || null, walletQuoteId: G.walletQuoteId || null } : null);
 })();

@@ -642,6 +642,43 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     await shot(RP.page, "F-guest-realprice-390-2-after-address");
     await RP.ctx.close();
   }
+  // 2026-12-21 small fixes. (a) Sign In while a listing is open goes through
+  // the sign-in prompt and reopens the listing once signed in. (b) A link to a
+  // listing that no longer exists says so instead of a silent home page.
+  {
+    const SI = await newCtx({viewport: {width: 1280, height: 900}});
+    const siUser = await mkUser("return.buyer@example.test", {}, {displayName: "Return Buyer"});
+    await boot(SI.page, "?listing=gHat");
+    await SI.page.evaluate(() => { window.__ph = []; window.posthog = new Proxy({ capture: (n, p) => window.__ph.push([n, p]), get_distinct_id: () => "ph_test" }, { get: (t, k) => (k in t ? t[k] : () => {}) }); });
+    await SI.page.waitForFunction(() => { const b = document.getElementById("detailBackdrop"), g = document.getElementById("detailGallery"); return b && b.classList.contains("open") && g && g.dataset.listingId === "gHat"; }, null, {timeout: 15000});
+    await SI.page.evaluate(() => window.closeDetailModalDirect && window.closeDetailModalDirect());
+    await SI.page.waitForTimeout(400);
+    await SI.page.click("#navSignInBtn");
+    await SI.page.waitForTimeout(500);
+    const pr = await SI.page.evaluate(() => ({prompt: document.getElementById("signInPromptBackdrop").classList.contains("open") || document.getElementById("authSheetBackdrop").classList.contains("open"),
+      authScreen: !!(document.getElementById("authScreen") && getComputedStyle(document.getElementById("authScreen")).display !== "none" && document.getElementById("authScreen").offsetHeight > 0),
+      ev: window.__ph.filter(([n]) => n === "signin_from_listing").map(([, p]) => p.listingId)}));
+    check("sign-in from a just-closed listing: the sign-in sheet opens over the page, logged with the listing", pr.prompt && pr.ev[0] === "gHat", pr);
+    await shot(SI.page, "F-signin-from-listing-1280");
+    await SI.page.evaluate(async () => { for (let i = 0; i < 50 && !window.__emuSignIn; i++) await new Promise((r) => setTimeout(r, 100)); });
+    const tok = await admin.auth().createCustomToken(siUser.uid);
+    await SI.page.evaluate(async (t) => { await window.signInWithCustomToken(window.__tbAuthForTest || (await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js")).getAuth(), t); }, tok);
+    await SI.page.waitForFunction(() => window.CURRENT_USER, null, {timeout: 15000});
+    const back = await SI.page.waitForFunction(() => { const b = document.getElementById("detailBackdrop"), g = document.getElementById("detailGallery"); return b && b.classList.contains("open") && g && g.dataset.listingId === "gHat"; }, null, {timeout: 10000}).then(() => true, () => false);
+    check("sign-in from a listing: once signed in, the buyer is back on that listing", back);
+    await SI.ctx.close();
+
+    const DL = await newCtx(M);
+    await boot(DL.page, "?listing=gGoneDead01");
+    const dead = await DL.page.waitForFunction(() => { const n = document.querySelector(".dead-link-note"); return !!n && n.offsetHeight > 0 && /no longer available/.test(n.textContent); }, null, {timeout: 20000}).then(() => true, () => false);
+    check("dead listing link: an on-screen 'That listing is no longer available' banner instead of a silent home page", dead);
+    await shot(DL.page, "F-dead-link-390");
+    const alive = await newCtx(M);
+    await boot(alive.page, "?listing=gHat");
+    await alive.page.waitForTimeout(8000);
+    check("live listing link: no 'no longer available' banner", !(await alive.page.evaluate(() => !!document.querySelector(".dead-link-note"))));
+    await DL.ctx.close(); await alive.ctx.close();
+  }
   // 2026-12-21: Pay is never a silent no-op. Card left empty: Pay looks
   // disabled and says why; a tap logs pay_blocked (card_incomplete), shows the
   // reason above Pay, and calls no payment server. Filling the card enables Pay.
