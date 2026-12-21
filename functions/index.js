@@ -116,10 +116,8 @@ const SCHEDULED_BATCH = {
   memory: "512MiB",
   timeoutSeconds: 300,
 };
-// Stripe recurring Price ID for the Pro Seller plan ($14.99/mo). Set via
-// `firebase functions:secrets:set STRIPE_PRO_PRICE_ID` after creating the
-// Product + Price in the Stripe Dashboard.
-const stripeProPriceId = defineSecret("STRIPE_PRO_PRICE_ID");
+// Pro Seller price: found at checkout by lookup key teebox_pro_monthly_v1
+// (lib/subscription.js), not a price-ID secret (2026-12-21).
 
 // Tier-based platform fees. Free sellers pay 8.5%; Pro Seller subscribers
 // ($14.99/mo) pay 3%. Break-even is ~$385/mo of GMV. Keep these in sync
@@ -1392,7 +1390,9 @@ const {
   handleSubscriptionDeleted,
   findUserByStripeCustomer,
   mirrorTierToProfile,
+  PRO_LOOKUP_KEY,
 } = require("./lib/subscription");
+const PRO_PRICE_CENTS = 1999; // $19.99/mo (founder 2026-12-21)
 
 // Local twin of lib/subscription.findUserByMetadataFallback — we need
 // it here for the invoice.* + charge.refunded handlers below, which
@@ -6335,36 +6335,36 @@ exports.revokeMySession = onCall(USER_CALLABLE, async (request) => {
 //     Billing → Customer portal.
 // ─────────────────────────────────────────────────────────────
 exports.createSubscriptionCheckout = onCall(
-  {secrets: [stripeSecret, stripeProPriceId]},
+  {secrets: [stripeSecret]},
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign in required.");
     }
-    // Pro signup DISABLED (founder ruling 2026-08-25): the 3% rate was a
-    // guaranteed per-sale loss and has been repriced to the standard rate (lib/fees.js, 8.5% since 2026-08-27);
-    // selling the subscription in this state would charge $14.99/mo for
-    // nothing. Zero subscribers existed at disable time. The client maps
-    // "not configured" to a friendly "not available yet" toast. Re-enable
-    // only with the perks-based re-launch (see follow-up in
-    // .internal-docs/FEE_STRUCTURE1_2026-08-25.md).
-    throw new HttpsError(
-      "failed-precondition",
-      "Pro plan is not configured for new signups right now.",
-    );
-    // eslint-disable-next-line no-unreachable
-    const priceId = stripeProPriceId.value();
-    // M1: validate the price-ID shape — catches placeholder strings or
-    // mis-pasted values that would otherwise surface as opaque Stripe
-    // errors at session.create.
-    if (!priceId || !/^price_[A-Za-z0-9]{10,}$/.test(priceId)) {
+    // 2026-12-21: Pro re-launched at $19.99/mo, 6% fee (lib/fees.js). The
+    // price is found by its lookup key (teebox_pro_monthly_v1), so a new
+    // Stripe price only needs the key moved, never a redeploy. The price must
+    // be active, USD, monthly and $19.99, or checkout refuses.
+    const uid = request.auth.uid;
+    const db = admin.firestore();
+    const stripeClient = stripe(stripeSecret.value());
+    let priceId = null;
+    try {
+      const found = await stripeClient.prices.list(
+          {lookup_keys: [PRO_LOOKUP_KEY], active: true, limit: 1});
+      const p = found.data[0];
+      if (p && p.currency === "usd" && p.unit_amount === PRO_PRICE_CENTS &&
+          p.recurring && p.recurring.interval === "month" &&
+          p.recurring.interval_count === 1) priceId = p.id;
+      else logger.error("Pro price lookup: missing or wrong shape", {id: p && p.id});
+    } catch (e) {
+      logger.error("Pro price lookup failed", {message: e && e.message});
+    }
+    if (!priceId) {
       throw new HttpsError(
         "failed-precondition",
         "Pro plan is not configured yet. Try again soon.",
       );
     }
-    const uid = request.auth.uid;
-    const db = admin.firestore();
-    const stripeClient = stripe(stripeSecret.value());
     const userRef = db.collection("users").doc(uid);
     const userSnap = await userRef.get();
     const user = userSnap.exists ? userSnap.data() : {};
