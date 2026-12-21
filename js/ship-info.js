@@ -101,12 +101,10 @@
     $id('coTopLabel').textContent = x ? 'Total' : 'Estimated total';
     $id('coTopTotal').textContent = total;
     $id('coTopSub').textContent = ship ? 'Includes ' + ship + ' shipping' + (!x && e && !e.lowest ? ' to ' + e.zip : '') : (co.live ? 'Plus shipping' : '');
-    form.hidden = !co.live || !!x;
-    if (!x && e) {
-      const s = $id('checkoutShipPrice'), t = $id('checkoutTotal');
-      if (s) s.textContent = (e.lowest ? 'From ' : '≈ ') + usd(e.totalCents);
-      if (t) t.textContent = total;
-    }
+    // 2026-12-21: one location field (the address) and no "From"/"≈" price in
+    // checkout. Until the address is in, the summary says "+ shipping"; the
+    // exact number replaces it. The ZIP box stays hidden.
+    form.hidden = true;
   }
   async function coFetch(zip) {
     const mine = co; if (!mine) return;
@@ -134,7 +132,6 @@
       if (!co.live && Number.isFinite(tier) && co.itemCents <= 10000) co.exact = { amountCents: co.itemCents + tier * 100, shippingCents: tier * 100 };
       const ih = $id('guestIabHint'); if (ih) ih.hidden = !(w.tbInAppBrowser && w.tbInAppBrowser());
       coPaint();
-      if (co.live) coFetch(z);
     },
     /** The server priced it, or (null) the address is incomplete again. */
     price(d) {

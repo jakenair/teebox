@@ -176,7 +176,7 @@ window.Stripe = function () {
               }
               host.innerHTML = '<div class="stub-' + type + '" style="border:1px solid #d9d9d9;border-radius:10px;padding:12px;font:14px system-ui;color:#444">' +
                 (type === 'payment' ? 'Card  4242 4242 4242 4242   12/30   123   (Stripe test stub)' : 'Pat Buyer<br>2 Elm St<br>Denver, CO 80202') + '</div>';
-              if (type === 'address') setTimeout(() => fire('change', { complete: true, value: el.value }), 300);
+              if (type === 'address') { window.__stubFillAddr = () => fire('change', { complete: true, value: el.value }); if (!window.__stubAddrEmpty) setTimeout(window.__stubFillAddr, 300); }
               if (type === 'payment') setTimeout(() => window.__stubLoadError ? fire('loaderror', { error: { type: 'api_error', code: 'stub_load_failed' } }) : fire('ready', {}), 150);
               // The buyer filling the card (2026-12-21: Pay waits for it). __stubCardEmpty leaves it empty;
               // __stubFillCard() fills it later.
@@ -610,6 +610,37 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     const e = await LE.page.evaluate(() => (window.__ph.find(([n]) => n === "payment_form_error") || [null, null])[1]);
     check("events: a payment form that fails to load logs payment_form_error with the reason and listing", e && e.path === "guest" && e.stage === "load" && e.reason === "stub_load_failed" && e.listingId === "gHat", e);
     await LE.ctx.close();
+  }
+  // 2026-12-21: real price first. Clubs (live rate): no "From" price and no
+  // ZIP box; Ship to sits above email and card; the total says "+ shipping"
+  // until the address is in, then the exact total, before any card is typed.
+  {
+    await mkListing("gRealPrice", {sellerId: seller.uid, title: "QA Ping Putter RP", brand: "Ping", cat: "clubs", ask: 80});
+    const RP = await newCtx(M);
+    await boot(RP.page, "?listing=gRealPrice");
+    await RP.page.evaluate(() => { window.__stubAddrEmpty = true; window.__stubCardEmpty = true; });
+    await RP.page.click("#detailBuyNowBtn");
+    await RP.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
+    await RP.page.waitForTimeout(1200);
+    const pre = await RP.page.evaluate(() => {
+      const t = (id) => (document.getElementById(id) || {}).textContent || "";
+      const top = (id) => document.getElementById(id).getBoundingClientRect().top;
+      const zip = document.getElementById("coTopZip");
+      return {ship: t("checkoutShipPrice"), total: t("checkoutTotal"), from: /From|≈/.test(document.querySelector(".co-sum").textContent),
+        zipShown: !!zip && zip.getBoundingClientRect().height > 0, addrAboveEmail: top("checkoutShipRow") < top("guestCoRows"), addrAboveCard: top("checkoutShipRow") < top("coCardLabel"),
+        pay: t("payBtn").trim()};
+    });
+    check("real price first: before the address — no From/≈ price, no ZIP box, total '$80.00 + shipping', Ship to above email and card, Pay asks for the address",
+      pre.ship === "Enter address below" && pre.total === "$80.00 + shipping" && !pre.from && !pre.zipShown && pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter shipping address", pre);
+    await shot(RP.page, "F-guest-realprice-390-1-before-address");
+    await RP.page.evaluate(() => window.__stubFillAddr());
+    await RP.page.waitForFunction(() => /^\$\d+\.\d\d$/.test((document.getElementById("checkoutTotal") || {}).textContent || ""), null, {timeout: 15000});
+    const post = await RP.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent, total: document.getElementById("checkoutTotal").textContent,
+      cardOk: window.__guestCheckoutState().cardOk, pay: document.getElementById("payBtn").textContent.trim()}));
+    const shipC = Math.round(Number(post.ship.replace(/[^0-9.]/g, "")) * 100), totC = Math.round(Number(post.total.replace(/[^0-9.]/g, "")) * 100);
+    check("real price first: address in → exact shipping and total (item + shipping) shown while the card is still empty", shipC > 0 && totC === 8000 + shipC && !post.cardOk && post.pay === "Enter your email", post);
+    await shot(RP.page, "F-guest-realprice-390-2-after-address");
+    await RP.ctx.close();
   }
   // 2026-12-21: Pay is never a silent no-op. Card left empty: Pay looks
   // disabled and says why; a tap logs pay_blocked (card_incomplete), shows the

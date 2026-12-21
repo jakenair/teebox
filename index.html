@@ -3437,6 +3437,7 @@ window.tbEvent = function (name, surface) {
   @media (max-width: 600px) {
     .co-v2 .co-top-zip label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     .co-v2 .co-top-zip { display: flex; gap: 8px; }
+    .co-v2 .co-top-zip[hidden] { display: none; } /* 2026-12-21: one location field (the address) */
     .co-v2 .co-top-zip input { flex: 1 1 auto; width: auto; min-width: 0; }
   }
   .co-done .modal-body { padding: 24px 20px calc(20px + env(safe-area-inset-bottom, 0px)); }
@@ -9830,6 +9831,16 @@ window.tbEvent = function (name, surface) {
         <div class="co-or"><span>or pay with card</span></div>
       </div>
 
+      <!-- 2026-12-21: Ship-to first (before email and card) so the exact total
+           shows before any card field. Stripe Address Element (with address autocomplete). privacy.html
+           promises we collect shipping addresses; handlePaymentSucceeded reads
+           pi.shipping. -->
+      <div class="modal-input-row co-field" id="checkoutShipRow">
+        <div class="co-label">Ship to</div>
+        <div class="co-slot co-slot-addr"><div id="address-element" style="min-height:48px;"></div></div>
+        <div id="coAddrError" class="co-field-error" role="alert" aria-live="polite"></div>
+      </div>
+
       <!-- r421 guest checkout (web only): email (Stripe Link-aware) instead of
            a sign-up wall. Hidden for signed-in buyers and in the iOS app. -->
       <div class="modal-input-row guest-co-rows co-field" id="guestCoRows" hidden>
@@ -9850,14 +9861,6 @@ window.tbEvent = function (name, surface) {
         <div id="card-errors" class="co-field-error" role="alert" aria-live="polite"></div>
       </div>
 
-      <!-- Stripe Address Element (with address autocomplete). privacy.html
-           promises we collect shipping addresses; handlePaymentSucceeded reads
-           pi.shipping. -->
-      <div class="modal-input-row co-field" id="checkoutShipRow">
-        <div class="co-label">Ship to</div>
-        <div class="co-slot co-slot-addr"><div id="address-element" style="min-height:48px;"></div></div>
-        <div id="coAddrError" class="co-field-error" role="alert" aria-live="polite"></div>
-      </div>
     </div>
     <div class="modal-footer co-foot">
       <!-- 2026-12-19: 18+ and Terms, confirmed by paying (no checkbox). The

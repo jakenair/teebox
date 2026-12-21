@@ -335,10 +335,12 @@
     if (!G) return;
     const q = G.quote || {};
     const shipEl = $('checkoutShipPrice');
-    if (shipEl) shipEl.textContent = q.shippingPending ? (G.addrComplete ? 'Calculating…' : 'Enter address') : fmtC(q.shippingCents || 0);
+    // 2026-12-21: never a "From" price. Until the address is priced the total
+    // reads "$X + shipping"; then the exact number.
+    if (shipEl) shipEl.textContent = q.shippingPending ? (G.addrComplete ? 'Calculating…' : 'Enter address below') : (q.shippingCents > 0 ? fmtC(q.shippingCents) : 'Free');
     if (window.renderShipBreakdown) window.renderShipBreakdown(q.shippingPending ? null : q, fmtC);
     const totalEl = $('checkoutTotal');
-    if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = fmtC(q.itemCents + (q.shippingPending ? 0 : (q.shippingCents || 0)));
+    if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = q.shippingPending ? fmtC(q.itemCents) + ' + shipping' : fmtC(q.itemCents + (q.shippingCents || 0));
     if (window.TBShip && Number.isFinite(q.itemCents)) window.TBShip.checkout.price(q.shippingPending ? null : { amountCents: q.itemCents + (q.shippingCents || 0), shippingCents: q.shippingCents });
     updatePayButton();
   }
@@ -363,9 +365,10 @@
   function blockReason() {
     const q = G.quote || {};
     if (!G.mounted) return 'loading';
-    if (!G.emailOk) return 'email_incomplete';
+    // Same order as the form (2026-12-21): address, email, card.
     if (!G.addrComplete) return 'address_incomplete';
     if (q.shippingPending || G.quoting) return 'quoting';
+    if (!G.emailOk) return 'email_incomplete';
     if (!G.cardOk) return 'card_incomplete';
     return '';
   }
