@@ -153,12 +153,17 @@ const BUNDLE_TITLE = /\b(wedges|irons|putters|drivers|hybrids|(?<!tiger )woods|c
 // a single iron even when the title also says "Irons" or "Set" (2026-12-21).
 const ONE_IRON = /\b(?:[1-9]|one|two|three|four|five|six|seven|eight|nine)\s*-?\s*iron\b/gi;
 const oneNamedIron = (l) => l.specCategory === "single-iron" && (String(l.title || "").match(ONE_IRON) || []).length === 1;
+// Two numbered clubs named in the title ("4 Iron and 5 Iron", "3 Wood & 5 Wood")
+// = a 2-3 club bundle, even with no bundle word (founder 2026-12-21).
+const NAMED_CLUB = /\b(?:[1-9]|one|two|three|four|five|six|seven|eight|nine)\s*-?\s*(?:iron|wood|hybrid|rescue)\b/gi;
+const namesTwoClubs = (l) => (String(l.title || "").match(NAMED_CLUB) || []).length >= 2;
 const THIN_PUTTER = /^(blade|mid-mallet)$/i;
 
 /** Slim box key for a listing that is one club, or null (bundle, or too long). */
 function slimBoxFor(listing) {
   const l = listing || {};
-  if (!SINGLE_CLUB_SPECS.includes(l.specCategory) || (BUNDLE_TITLE.test(String(l.title || "")) && !oneNamedIron(l))) return null;
+  if (!SINGLE_CLUB_SPECS.includes(l.specCategory) || namesTwoClubs(l) ||
+      (BUNDLE_TITLE.test(String(l.title || "")) && !oneNamedIron(l))) return null;
   const len = clubLengthIn(l);
   if (len && len > 47) return null;
   const thin = l.specCategory === "single-iron" || l.specCategory === "wedge" ||
