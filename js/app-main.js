@@ -15833,6 +15833,152 @@ try {
 A['open-shop-dashboard']     = () => { A['close-mobile-nav'](); if (!window.requireAuth('to start selling on TeeBox', () => openShopDashboard())) return; openShopDashboard(); };
 // Web only (the page isn't in the app bundle; the row is hidden there too).
 A['open-connected-tools']    = () => { window.location.href = '/settings/tools/'; };
+// ── 2026-12-21: Pro Seller ($19.99/mo, 6% fee, $1.70 minimum, never above
+// the standard 8.5%). Self-contained: Upgrade (Stripe Checkout, price found
+// by lookup key teebox_pro_monthly_v1 on the server), Manage subscription
+// (Stripe Customer portal), the My Shop card with the seller's real last-30-
+// day savings (proSavingsEstimate), and the PRO pill in every empty
+// .seller-pro-slot whose seller has profiles/{uid}.isPro (written only by the
+// subscription webhook). Web only: Apple 3.1.1 forbids an in-app link to a
+// Stripe-billed subscription, so in the iOS app none of this shows or runs.
+(function tbPro() {
+  const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const money = (c) => '$' + (Math.max(0, Math.round(Number(c) || 0)) / 100).toFixed(2);
+  const callFn = async (name, data) => {
+    const { getFunctions, httpsCallable } =
+      await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js");
+    const res = await httpsCallable(getFunctions(), name)(data || {});
+    return (res && res.data) || {};
+  };
+  let busy = false;
+  const withBusy = async (el, text, fn) => {
+    if (busy) return;
+    busy = true;
+    const btn = el && el.tagName === 'BUTTON' ? el : null;
+    const label = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = text; }
+    try { await fn(); } finally {
+      // A successful call navigates away; this only runs when it didn't.
+      busy = false;
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
+  };
+  A['open-pro-upgrade'] = () => {
+    if (NATIVE) return;
+    if (!window.requireAuth('to upgrade to Pro', () => A['open-pro-upgrade']())) return;
+    openInfo('proUpgradeBackdrop');
+  };
+  A['upgrade-to-pro'] = (el) => {
+    if (NATIVE) return;
+    if (!window.requireAuth('to upgrade to Pro')) return;
+    return withBusy(el, 'Opening secure checkout…', async () => {
+      try {
+        const d = await callFn('createSubscriptionCheckout');
+        if (!d.url) throw new Error('no-url');
+        window.location.href = d.url;
+        await new Promise(() => {}); // keep the button busy while the page leaves
+      } catch (e) {
+        if (String((e && e.code) || '').includes('already-exists')) {
+          showToast('You’re already on Pro. Opening Manage subscription.', 'info');
+          busy = false; A['manage-subscription']();
+        } else {
+          showToast('Couldn’t open checkout. Try again in a minute.', 'error');
+        }
+      }
+    });
+  };
+  A['manage-subscription'] = (el) => {
+    if (NATIVE) return;
+    if (!window.requireAuth('to manage your subscription')) return;
+    return withBusy(el, 'Opening…', async () => {
+      try {
+        const d = await callFn('createBillingPortalSession');
+        if (!d.url) throw new Error('no-url');
+        window.location.href = d.url;
+        await new Promise(() => {});
+      } catch (_e) {
+        showToast('Couldn’t open your subscription. Try again in a minute.', 'error');
+      }
+    });
+  };
+  // My Shop card (#proUpgradeCard, index.html). Rendered each time My Shop opens.
+  async function renderProCard() {
+    const host = document.getElementById('proUpgradeCard');
+    if (!host) return;
+    if (NATIVE || !window.CURRENT_USER) { host.innerHTML = ''; return; }
+    let d;
+    try { d = await callFn('proSavingsEstimate'); } catch (_e) { host.innerHTML = ''; return; }
+    if (d.tier === 'pro') {
+      host.innerHTML = '<div class="pro-tier-banner pro"><div class="pro-tier-banner-info">' +
+        '<strong><span class="pro-pill sm">PRO</span> Pro Seller</strong>' +
+        '<span>6% seller fee on every sale' + (d.savingsCents > 0 ? '. Saved you ' + money(d.savingsCents) + ' in the last 30 days.' : '.') + '</span></div>' +
+        '<button class="pro-tier-banner-cta" data-action="manage-subscription" type="button">Manage subscription</button></div>';
+      return;
+    }
+    const line = d.count > 0
+      ? 'Your last 30 days: ' + d.count + ' sale' + (d.count === 1 ? '' : 's') + ', ' + money(d.salesCents) +
+        '. Fees were ' + money(d.standardFeeCents) + ' at 8.5%; on Pro they’d be ' + money(d.proFeeCents) +
+        ' (6%, $1.70 minimum). That’s ' + money(d.savingsCents) + ' saved against $19.99 a month.'
+      : 'Pay 6% instead of 8.5% on every sale ($1.70 minimum, never more than standard). $19.99 a month, cancel anytime.';
+    host.innerHTML = '<div class="pro-tier-banner free"><div class="pro-tier-banner-info">' +
+      '<strong>Upgrade to Pro</strong><span>' + line + '</span></div>' +
+      '<button class="pro-tier-banner-cta" data-action="open-pro-upgrade" type="button">See Pro</button></div>';
+  }
+  const dash = document.getElementById('shopDashboard');
+  if (dash && !NATIVE) {
+    let wasOpen = false;
+    new MutationObserver(() => {
+      const open = dash.classList.contains('open');
+      if (open && !wasOpen) renderProCard();
+      wasOpen = open;
+    }).observe(dash, { attributes: true, attributeFilter: ['class'] });
+  }
+  // PRO pill: fill empty .seller-pro-slot[data-seller-id] for Pro sellers.
+  // One public profile read per seller per page load.
+  const isPro = new Map();
+  async function proFor(uid) {
+    if (!isPro.has(uid)) {
+      isPro.set(uid, (async () => {
+        try {
+          const { getFirestore, doc, getDoc } =
+            await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+          const s = await getDoc(doc(getFirestore(), 'profiles', uid));
+          return !!(s.exists() && s.data().isPro === true);
+        } catch (_e) { return false; }
+      })());
+    }
+    return isPro.get(uid);
+  }
+  let pillTimer = null;
+  function fillPills() {
+    pillTimer = null;
+    document.querySelectorAll('.seller-pro-slot[data-seller-id]:empty:not([data-pro-checked])').forEach((slot) => {
+      slot.dataset.proChecked = '1';
+      const uid = slot.dataset.sellerId;
+      if (!uid) return;
+      proFor(uid).then((yes) => {
+        if (yes && !slot.firstChild) slot.innerHTML = '<span class="pro-pill sm" title="Pro Seller">PRO</span>';
+      });
+    });
+  }
+  try {
+    new MutationObserver(() => { if (!pillTimer) pillTimer = setTimeout(fillPills, 250); })
+      .observe(document.body, { childList: true, subtree: true });
+  } catch (_e) {}
+  window.addEventListener('load', fillPills, { once: true });
+  // Back from Stripe Checkout / the portal.
+  try {
+    const q = new URLSearchParams(location.search);
+    const ret = q.get('checkout') === 'pro_success' ? 'pro' : (q.get('checkout') === 'pro_cancel' ? 'cancel' : null);
+    if (ret) {
+      q.delete('checkout');
+      history.replaceState(history.state, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+      setTimeout(() => showToast(ret === 'pro'
+        ? 'Welcome to Pro. Your 6% fee starts with your next sale.'
+        : 'No charge made. Pro is there whenever you want it.', ret === 'pro' ? 'success' : 'info'), 800);
+    }
+  } catch (_e) {}
+})();
 A['open-inbox']              =() => { if (!window.requireAuth('to view your messages', () => openInbox())) return; openInbox(); };
 A['sign-out']                = () => signOut();
 A['handle-sell']             = () => handleSellClick();
