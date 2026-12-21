@@ -57,6 +57,45 @@ function isStaleEvent(docData, eventCreatedSec) {
   const ev = Number(eventCreatedSec || 0);
   return last > 0 && ev > 0 && ev < last;
 }
+// ── Stripe API 2025-03-31 (basil) and later, incl. our 2026-03-25 /
+// 2026-04-22 dahlia (2026-12-21) ─────────────────────────────────────────
+// invoice.subscription → invoice.parent.subscription_details.subscription;
+// charge.invoice is gone (a charge reaches its invoice via invoicePayments);
+// subscription.current_period_end → subscription.items.data[].current_period_end.
+// Each helper also accepts the old shape.
+const idOf = (v) => (v && typeof v === "object" ? v.id : v) || null;
+/** Subscription id an invoice was raised for, or null; pure. */
+function invoiceSubscriptionId(invoice) {
+  if (!invoice) return null;
+  const pd = invoice.parent && invoice.parent.subscription_details;
+  return idOf(pd && pd.subscription) || idOf(invoice.subscription) || null;
+}
+/** Current period end (seconds) of a subscription, or null; pure. */
+function subscriptionPeriodEndSec(sub) {
+  const items = (sub && sub.items && Array.isArray(sub.items.data)) ? sub.items.data : [];
+  const ends = items.map((it) => Number(it && it.current_period_end) || 0).filter((n) => n > 0);
+  if (ends.length) return Math.max(...ends);
+  return Number(sub && sub.current_period_end) || null;
+}
+/**
+ * The subscription a refunded charge paid for, or null. An order payment
+ * (marketplace PaymentIntent) has no invoice, so it always returns null and
+ * an order refund can never touch Pro.
+ */
+async function subscriptionIdForCharge(stripeClient, charge) {
+  if (!charge) return null;
+  let invoiceId = idOf(charge.invoice); // pre-basil payloads
+  const pi = idOf(charge.payment_intent);
+  if (!invoiceId && pi) {
+    const list = await stripeClient.invoicePayments.list(
+        {payment: {type: "payment_intent", payment_intent: pi}, limit: 1});
+    invoiceId = idOf(list && list.data && list.data[0] && list.data[0].invoice);
+  }
+  if (!invoiceId) return null;
+  const invoice = await stripeClient.invoices.retrieve(invoiceId);
+  return invoiceSubscriptionId(invoice);
+}
+
 const PRO_INACTIVE_STATUSES = new Set([
   "canceled", "unpaid", "incomplete_expired",
 ]);
@@ -159,10 +198,9 @@ async function handleSubscriptionUpsert(sub, eventCreatedSec) {
   };
   if (PRO_ACTIVE_STATUSES.has(status)) {
     update.tier = "pro";
-    if (sub.current_period_end) {
-      update.proCurrentPeriodEnd = admin.firestore.Timestamp.fromMillis(
-        sub.current_period_end * 1000,
-      );
+    const periodEnd = subscriptionPeriodEndSec(sub);
+    if (periodEnd) {
+      update.proCurrentPeriodEnd = admin.firestore.Timestamp.fromMillis(periodEnd * 1000);
     }
     if (sub.cancel_at_period_end) {
       update.proCancelAtPeriodEnd = true;
@@ -233,7 +271,50 @@ async function handleSubscriptionDeleted(sub, eventCreatedSec) {
   logger.info(`Subscription ${sub.id} canceled for ${userDoc.id}`);
 }
 
+/**
+ * A refunded Pro subscription charge ends Pro now (a Dashboard refund does
+ * not fire customer.subscription.deleted). Only a full refund of the Pro
+ * subscription we recorded (or a Pro-price subscription) counts; a partial
+ * refund is logged and left alone. Moved here from index.js 2026-12-21.
+ */
+async function handleSubscriptionChargeRefunded(charge, subscriptionId, eventCreatedSec) {
+  if (!charge || !subscriptionId) return;
+  const userDoc = await findUserByStripeCustomer(idOf(charge.customer));
+  if (!userDoc) {
+    const err = new Error(`charge.refunded for unknown customer ${idOf(charge.customer)}`);
+    err.transient = true;
+    throw err;
+  }
+  const docData = (typeof userDoc.data === "function") ? (userDoc.data() || {}) : (userDoc.data || {});
+  if (docData.proSubscriptionId && docData.proSubscriptionId !== subscriptionId) {
+    logger.info(`charge.refunded for ${subscriptionId} on ${userDoc.id}: not the Pro subscription`);
+    return;
+  }
+  if (charge.refunded !== true) {
+    logger.info(`charge.refunded (partial) for ${userDoc.id}: Pro unchanged`);
+    return;
+  }
+  await userDoc.ref.set({
+    tier: "free",
+    proSubscriptionStatus: "refunded",
+    proSubscriptionRefundedAt: admin.firestore.FieldValue.serverTimestamp(),
+    proSubscriptionUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(Number(eventCreatedSec) > 0 ? {proSubscriptionEventAt: Number(eventCreatedSec)} : {}),
+  }, {merge: true});
+  await mirrorTierToProfile(userDoc.id, false);
+  try {
+    await admin.auth().revokeRefreshTokens(userDoc.id);
+  } catch (e) {
+    logger.warn(`revokeRefreshTokens after refund failed for ${userDoc.id}: ${e.message}`);
+  }
+  logger.info(`charge.refunded → downgraded ${userDoc.id} to free`);
+}
+
 module.exports = {
+  invoiceSubscriptionId,
+  subscriptionPeriodEndSec,
+  subscriptionIdForCharge,
+  handleSubscriptionChargeRefunded,
   PRO_LOOKUP_KEY,
   isProSubscription,
   isStaleEvent,

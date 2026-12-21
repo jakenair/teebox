@@ -1273,11 +1273,11 @@ exports.stripeWebhook = onRequest(
           break;
         // H5: Pro subscription payment failure (after Smart Retries window).
         case "invoice.payment_failed": {
+          // 2026-12-21: subscription id via invoice.parent (API dahlia).
           const invoice = event.data.object;
-          if (invoice && invoice.subscription) {
-            const sub = await stripeClient.subscriptions.retrieve(
-              invoice.subscription,
-            );
+          const subId = invoiceSubscriptionId(invoice);
+          if (subId) {
+            const sub = await stripeClient.subscriptions.retrieve(subId);
             await handlePaymentFailed(invoice, sub, event.created);
           }
           break;
@@ -1285,7 +1285,7 @@ exports.stripeWebhook = onRequest(
         // H6: 3DS / SCA challenge required on a renewal.
         case "invoice.payment_action_required": {
           const invoice = event.data.object;
-          if (invoice && invoice.subscription) {
+          if (invoiceSubscriptionId(invoice)) {
             await handlePaymentActionRequired(invoice, event.created);
           }
           break;
@@ -1294,15 +1294,12 @@ exports.stripeWebhook = onRequest(
         // We discriminate marketplace charges (handled by refundOrder
         // callable) from subscription-invoice charges via charge.invoice.
         case "charge.refunded": {
+          // 2026-12-21: API dahlia has no charge.invoice; the charge's
+          // PaymentIntent leads to its invoice (invoicePayments). Order
+          // payments have no invoice, so an order refund never ends Pro.
           const charge = event.data.object;
-          if (charge && charge.invoice) {
-            const invoice = await stripeClient.invoices.retrieve(
-              charge.invoice,
-            );
-            if (invoice && invoice.subscription) {
-              await handleSubscriptionChargeRefunded(charge, event.created);
-            }
-          }
+          const subId = await subscriptionIdForCharge(stripeClient, charge);
+          if (subId) await handleSubscriptionChargeRefunded(charge, subId, event.created);
           break;
         }
         default:
@@ -1391,6 +1388,9 @@ const {
   findUserByStripeCustomer,
   mirrorTierToProfile,
   PRO_LOOKUP_KEY,
+  invoiceSubscriptionId,
+  subscriptionIdForCharge,
+  handleSubscriptionChargeRefunded,
 } = require("./lib/subscription");
 const PRO_PRICE_CENTS = 1999; // $19.99/mo (founder 2026-12-21)
 
@@ -1487,39 +1487,7 @@ async function handlePaymentActionRequired(invoice, _eventCreatedSec) {
   logger.info(`invoice.payment_action_required → flagged ${userDoc.id}`);
 }
 
-// H7: charge.refunded for subscription invoices. A refund issued from
-// the Stripe Dashboard (or by support) won't fire customer.subscription.
-// deleted, so without this handler the user keeps the Pro tier despite
-// having their money back. We discriminate marketplace charges in the
-// outer switch (charge.invoice must be set and invoice.subscription
-// must be set).
-async function handleSubscriptionChargeRefunded(charge, _eventCreatedSec) {
-  if (!charge) return;
-  let userDoc = await findUserByStripeCustomer(charge.customer);
-  if (!userDoc) {
-    const err = new Error(
-      `charge.refunded for unknown customer ${charge.customer}`,
-    );
-    err.transient = true;
-    throw err;
-  }
-  await userDoc.ref.set({
-    tier: "free",
-    proSubscriptionStatus: "refunded",
-    proSubscriptionRefundedAt:
-      admin.firestore.FieldValue.serverTimestamp(),
-    proSubscriptionUpdatedAt:
-      admin.firestore.FieldValue.serverTimestamp(),
-  }, {merge: true});
-  await mirrorTierToProfile(userDoc.id, false);
-  try {
-    await admin.auth().revokeRefreshTokens(userDoc.id);
-  } catch (e) {
-    logger.warn(
-      `revokeRefreshTokens after refund failed for ${userDoc.id}: ${e.message}`);
-  }
-  logger.info(`charge.refunded → downgraded ${userDoc.id} to free`);
-}
+// H7: charge.refunded for a Pro charge: lib/subscription.js handleSubscriptionChargeRefunded.
 
 async function syncConnectAccountStatus(account) {
   if (!account || !account.id) return;
