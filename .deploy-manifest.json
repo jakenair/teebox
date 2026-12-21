@@ -106,14 +106,24 @@
     "region": "us-central1"
   },
   "capiPurchaseOnOrderCreated": {
-    "sha": "8cf029e1b1bd1621752e5e46b45da3bfc3a98744",
-    "at": "2026-12-17",
-    "region": "us-central1"
+    "sha": "2826f2a2d749357a6e0005f59dec619e939b5809",
+    "at": "2026-12-21",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "META_CAPI_TOKEN"
+      ]
+    }
   },
   "capiRelay": {
-    "sha": "71ed009925d94fb5bfbe7b5a1380119a230d017b",
+    "sha": "2826f2a2d749357a6e0005f59dec619e939b5809",
     "at": "2026-12-21",
-    "region": "us-central1"
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "META_CAPI_TOKEN"
+      ]
+    }
   },
   "checkEmailUsage": {
     "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
