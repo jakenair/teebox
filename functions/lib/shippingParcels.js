@@ -146,13 +146,19 @@ function clubLengthIn(l) {
 
 // More than one club in a listing that picked "Single club or small bundle".
 // Title only: descriptions say "set" about hosels and grips.
-const BUNDLE_TITLE = /\b(wedges|irons|putters|drivers|hybrids|(?<!tiger )woods|clubs|pair|bundle|lot of|set of|\w+ set)\b|\b[2-9]\s*(?:x|pc|pcs|piece|clubs?)\b|\b\d{2}\s*°?\s*[/,&+]\s*\d{2}\b/i;
+// 2026-12-21: the "50/56" pair pattern takes wedge lofts only (40-64°), so a
+// loft/bounce ("54°/12°") or a model name ("Hindsight 20/20") isn't a pair.
+const BUNDLE_TITLE = /\b(wedges|irons|putters|drivers|hybrids|(?<!tiger )woods|clubs|pair|bundle|lot of|set of|\w+ set)\b|\b[2-9]\s*(?:x|pc|pcs|piece|clubs?)\b|\b(?:4\d|5\d|6[0-4])\s*°?\s*[/,&+]\s*(?:4\d|5\d|6[0-4])\b(?!\s*°?\s*bounce)/i;
+// One numbered iron named once ("Mashie 4 Iron", "2 Iron ... Matched Set"):
+// a single iron even when the title also says "Irons" or "Set" (2026-12-21).
+const ONE_IRON = /\b(?:[1-9]|one|two|three|four|five|six|seven|eight|nine)\s*-?\s*iron\b/gi;
+const oneNamedIron = (l) => l.specCategory === "single-iron" && (String(l.title || "").match(ONE_IRON) || []).length === 1;
 const THIN_PUTTER = /^(blade|mid-mallet)$/i;
 
 /** Slim box key for a listing that is one club, or null (bundle, or too long). */
 function slimBoxFor(listing) {
   const l = listing || {};
-  if (!SINGLE_CLUB_SPECS.includes(l.specCategory) || BUNDLE_TITLE.test(String(l.title || ""))) return null;
+  if (!SINGLE_CLUB_SPECS.includes(l.specCategory) || (BUNDLE_TITLE.test(String(l.title || "")) && !oneNamedIron(l))) return null;
   const len = clubLengthIn(l);
   if (len && len > 47) return null;
   const thin = l.specCategory === "single-iron" || l.specCategory === "wedge" ||
