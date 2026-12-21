@@ -39,15 +39,38 @@ async function isOurs(db, who) {
   } catch (_e) { return false; }
 }
 
+/** The tab's checkout steps for this session (statsEvents by sid); retried briefly for the write in flight. */
+async function sessionEvents(db, sid, tries = 3, waitMs = 1500) {
+  for (let i = 0; i < tries; i++) {
+    const s = await db.collection(require("./lib/statsEvents").COLLECTION).where("sid", "==", sid).limit(60).get();
+    const ev = s.docs.map((x) => { const e = x.data(); return {...e, atMs: e.at && e.at.toMillis ? e.at.toMillis() : 0}; });
+    if (ev.some((e) => e.type === "checkout_sheet_shown") || i === tries - 1) return ev;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+  return [];
+}
+
 /** One capture. Returns a short status; never says whether an address is known. */
-async function saveOne(db, {auth, data, now = Date.now()}) {
+async function saveOne(db, {auth, data, ip = "", app = "", now = Date.now(), waitMs = 1500, events = sessionEvents}) {
   const d = data || {};
   const listingId = String(d.listingId || "");
   if (!CR.LISTING_RE.test(listingId)) throw new HttpsError("invalid-argument", "Bad listing.");
+  const sid = String(d.sid || "");
+  if (!CR.SID_RE.test(sid)) throw new HttpsError("invalid-argument", "Bad session.");
   if (!(await remindersOn(db))) return {ok: false, reason: "off"};
   const signedIn = !!(auth && auth.uid);
   const email = signedIn ? CR.norm(auth.token && auth.token.email) : CR.norm(d.email);
   if (!CR.validEmail(email)) return {ok: false, reason: "no_email"};
+  // Rate limits (same store and helper as guest checkout's), per IP then per address.
+  const G = require("./lib/guestCheckout");
+  const FV = admin.firestore.FieldValue;
+  for (const [k, rule] of [["cr:ip:" + (ip || "unknown") + ":hour", CR.LIMITS.ipHour], ["cr:email:" + email + ":hour", CR.LIMITS.emailHour]]) {
+    const r = await G.guestRateLimit(db, FV, k, rule, now);
+    if (!r.ok) return {ok: false, reason: "rate_limited"};
+  }
+  // A real checkout for this listing, opened in this tab in the last 3 hours.
+  const sess = CR.sessionCheck(await events(db, sid, 3, waitMs), {listingId, now});
+  if (sess !== "ok") return {ok: false, reason: sess === "internal" ? "internal" : "no_session"};
   if (require("./lib/email").allTestRecipients(email)) return {ok: false, reason: "test"};
   if (signedIn && await isOurs(db, {uid: auth.uid, email, claims: auth.token})) return {ok: false, reason: "internal"};
   const ls = await db.doc(`listings/${listingId}`).get();
@@ -61,6 +84,7 @@ async function saveOne(db, {auth, data, now = Date.now()}) {
     const prev = await tx.get(ref);
     const fields = CR.capture(prev.exists ? prev.data() : null, {email, uid: signedIn ? auth.uid : null, listingId, source: signedIn ? "signed_in" : "guest", now});
     if (!fields) return {ok: true, reason: "kept"};
+    fields.appCheck = app === "VALID" ? "valid" : "missing"; // recorded, not enforced (only ~15% of live calls carry a token)
     if (pending.size >= MAX_PENDING_PER_ADDRESS) return {ok: false, reason: "limit"};
     tx.set(ref, {...fields, createdAt: admin.firestore.FieldValue.serverTimestamp()});
     return {ok: true, reason: "saved"};
@@ -68,8 +92,10 @@ async function saveOne(db, {auth, data, now = Date.now()}) {
 }
 
 exports.saveCartReminder = onCall({region: "us-central1", memory: "256MiB", timeoutSeconds: 20, maxInstances: 5}, async (req) => {
-  const r = await saveOne(admin.firestore(), {auth: req.auth, data: req.data});
-  logger.info("saveCartReminder", {reason: r.reason, guest: !req.auth});
+  const ip = require("./banEvasion").extractClientIp(req.rawRequest) || "";
+  const app = req.app ? "VALID" : "MISSING";
+  const r = await saveOne(admin.firestore(), {auth: req.auth, data: req.data, ip, app});
+  logger.info("saveCartReminder", {reason: r.reason, guest: !req.auth, appCheck: app});
   return {ok: r.ok};
 });
 
@@ -97,6 +123,8 @@ async function processOne(db, doc, {now = Date.now(), send = sendEmail} = {}) {
   const lastSentMs = Math.max(0, ...mine.docs.filter((d) => d.id !== doc.id).map((d) => Number(d.data().lastSentMs || 0)));
   const acct = await accountFor(db, r);
   const optedOut = (opt.exists && (opt.data() || {})[CR.CATEGORY] === false) || CR.accountOptedOut(acct, now);
+  const old = acct && acct.lifecycleEmailsSent && acct.lifecycleEmailsSent.abandonedCart;
+  r.oldCartEmailMs = old && old.toMillis ? old.toMillis() : 0;
   const why = CR.skipReason({r, listing, boughtSince: await boughtSince(db, r), lastSentMs, optedOut, now});
   if (why === "daily_cap") { await doc.ref.update({nextMs: lastSentMs + CR.PER_PERSON_GAP_MS + 60e3}); return "deferred"; }
   if (why) { await doc.ref.update({status: why, nextMs: null, settledMs: now}); return why; }

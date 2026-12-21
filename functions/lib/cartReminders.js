@@ -17,7 +17,11 @@ const FIRST_MS = 2 * 3600e3;
 const SECOND_MS = 24 * 3600e3;
 const PER_PERSON_GAP_MS = 24 * 3600e3 - 10 * 60e3; // "1 a day", with slack for the 15-min tick
 const REPEAT_AFTER_MS = 30 * 864e5; // the same item can start a new cycle after 30 days
-const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[A-Za-z]{2,24}$/;
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,24}$/;
+const SID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const SESSION_MAX_AGE_MS = 3 * 3600e3; // the checkout must have opened in the last 3 hours
+// Abuse limits for the unauthenticated save (founder 2026-12-21).
+const LIMITS = {ipHour: {max: 5, windowMs: 3600e3}, emailHour: {max: 5, windowMs: 3600e3}};
 const LISTING_RE = /^[A-Za-z0-9_-]{6,64}$/;
 
 const norm = (e) => String(e || "").trim().toLowerCase();
@@ -26,6 +30,18 @@ const addrHash = (e) => crypto.createHash("sha256").update(norm(e)).digest("hex"
 /** Same key as lib/bounceHandling.addrKey: one key per address. */
 const addrKey = (e) => "addr_" + addrHash(e);
 const docId = (email, listingId) => crypto.createHash("sha256").update(norm(email) + "|" + String(listingId)).digest("hex").slice(0, 40);
+
+/**
+ * Did this tab really open checkout for this listing recently? From our own
+ * checkout steps (statsEvents, written by capiRelay from the checkout sheet):
+ * "ok", "internal" (our own / test session), or "none"; pure.
+ */
+function sessionCheck(events, {listingId, now}) {
+  const hit = (events || []).filter((e) => e && e.type === "checkout_sheet_shown" && String(e.listingId) === String(listingId) &&
+    Number(e.atMs) > now - SESSION_MAX_AGE_MS && Number(e.atMs) <= now + 60e3);
+  if (!hit.length) return "none";
+  return hit.every((e) => e.internal === true) ? "internal" : "ok";
+}
 
 /**
  * What to do with a new capture, given the doc already there (or null); pure.
@@ -46,6 +62,7 @@ function skipReason({r, listing, boughtSince, lastSentMs, optedOut, now}) {
   if (listing.status !== "active" || listing.hidden || listing.unavailable || listing.isTest || listing.isTestListing) return "listing_unavailable";
   if (Number(listing.quantitySold || 0) >= Math.max(1, Number(listing.quantity || 1))) return "listing_unavailable";
   if (lastSentMs && now - lastSentMs < PER_PERSON_GAP_MS) return "daily_cap";
+  if (r.oldCartEmailMs && now - r.oldCartEmailMs < 7 * 864e5) return "old_cart_email"; // the paused watchlist email, if it ever runs again
   if (r.sent >= 2) return "done";
   return "";
 }
@@ -111,5 +128,5 @@ ${photo ? `<tr><td style="padding:16px 24px 0"><a href="${esc(url)}"><img src="$
   return {subject, html, text, url};
 }
 
-module.exports = {COLLECTION, OPT_OUTS, CATEGORY, FROM, REPLY_TO, accountOptedOut, FIRST_MS, SECOND_MS, PER_PERSON_GAP_MS, REPEAT_AFTER_MS, LISTING_RE,
+module.exports = {SID_RE, SESSION_MAX_AGE_MS, LIMITS, sessionCheck, COLLECTION, OPT_OUTS, CATEGORY, FROM, REPLY_TO, accountOptedOut, FIRST_MS, SECOND_MS, PER_PERSON_GAP_MS, REPEAT_AFTER_MS, LISTING_RE,
   norm, validEmail, addrKey, docId, capture, skipReason, afterSend, emailContent};

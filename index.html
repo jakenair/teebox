@@ -10855,7 +10855,11 @@ window.tbSaveCartReminder = function (listingId, email) {
     const send = (n) => {
       if (!window.firebaseAuth) { if (n > 0) setTimeout(() => send(n - 1), 250); return; }
       import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js")
-        .then(({ getFunctions, httpsCallable }) => httpsCallable(getFunctions(), 'saveCartReminder')(Object.assign({ listingId: id }, window.CURRENT_USER ? {} : { email: who })))
+        .then(({ getFunctions, httpsCallable }) => {
+          let sid = '';
+          try { sid = (sessionStorage.getItem('teebox.sid') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64); } catch (_e) {}
+          return httpsCallable(getFunctions(), 'saveCartReminder')(Object.assign({ listingId: id, sid }, window.CURRENT_USER ? {} : { email: who }));
+        })
         .catch(() => {});
     };
     send(40);
