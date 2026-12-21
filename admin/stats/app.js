@@ -1,8 +1,8 @@
 // The Admin section's screens. Loaded by index.html only for team accounts;
 // every number comes from a function that checks the caller: statsDashboard
 // (Live stats, Daily metrics) or adminTools (the rest, in tools.js).
-import { screens } from '/admin/stats/tools.js?v=r509';
-import { social } from '/admin/stats/social.js?v=r509';
+import { screens } from '/admin/stats/tools.js?v=r510';
+import { social } from '/admin/stats/social.js?v=r510';
 
 const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.flat().forEach((k) => k != null && n.append(k)); return n; };
 const num = (v) => v == null ? '–' : Number(v).toLocaleString('en-US');
@@ -132,7 +132,7 @@ const TABS = [['stats', 'Live stats'], ['daily', 'Daily metrics'], ['shipping', 
 
 export function start(call, api, recent, fn) {
   document.title = 'Admin · TeeBox';
-  for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r509']) document.head.append(el('link', { rel: 'stylesheet', href }));
+  for (const href of ['https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@400;500;600&display=swap', '/admin/stats/app.css?v=r510']) document.head.append(el('link', { rel: 'stylesheet', href }));
   document.documentElement.style.background = '#faf8f3';
   // #users/<id> is one account; the rest are the tabs.
   const where = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: TABS.some(([k]) => k === v) ? v : 'stats', id: v === 'users' && id ? decodeURIComponent(id) : '' }; };
