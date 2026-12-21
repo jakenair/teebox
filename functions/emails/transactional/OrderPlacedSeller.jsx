@@ -21,6 +21,11 @@ function OrderPlacedSeller({order = {}, seller = {}, listing = {}, shippoEnabled
     ? order.platformFeeCents
     : itemVal - numOr(order.sellerPayoutCents);
   const fee = feeCents > 0 ? `−${formatUsd(feeCents)}` : "—";
+  // 2026-12-21: a Pro fee (6%, or the $1.70 minimum, when below standard;
+  // lib/fees.js) is labelled as such. Everything else keeps the old label.
+  const stdFee = Math.round(itemVal * 0.085);
+  const feeLabel = feeCents !== stdFee && feeCents === Math.round(itemVal * 0.06) ? "TeeBox Pro fee · 6%"
+    : feeCents !== stdFee && feeCents === 170 ? "TeeBox Pro fee · $1.70 minimum" : "TeeBox fee · 8.5%";
   const dashboardUrl = `https://teeboxmarket.com/orders/${orderId}`;
   const helpUrl = "https://teeboxmarket.com/support.html#shipping";
 
@@ -48,7 +53,7 @@ function OrderPlacedSeller({order = {}, seller = {}, listing = {}, shippoEnabled
 
       <Receipt>
         <ReceiptRow label="Sale price" value={sale} />
-        <ReceiptRow label="TeeBox fee · 8.5%" value={fee} negative />
+        <ReceiptRow label={feeLabel} value={fee} negative />
         <ReceiptRow label="Your payout" value={payout} strong />
       </Receipt>
 

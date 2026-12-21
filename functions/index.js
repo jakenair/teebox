@@ -8823,6 +8823,8 @@ Object.assign(exports, require("./abandonedCartTrigger"));
   exports.saveCartReminder = cr.saveCartReminder;
   exports.sendCartReminders = cr.sendCartReminders;
 }
+// 2026-12-21: Pro upgrade card numbers (last 30 days, 8.5% vs 6%).
+exports.proSavingsEstimate = require("./proSavings").proSavingsEstimate;
 
 // Missing email producers per EMAIL_TRIGGER_AUDIT.md sections #23, #24,
 // #26, #27. Wires a Stripe Connect webhook (payout.paid → payouts/{id}),

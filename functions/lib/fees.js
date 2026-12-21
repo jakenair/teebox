@@ -48,7 +48,37 @@ function computeFees(priceCents, tier) {
   return {tier: normalizedTier, feeRate, platformFeeCents, sellerPayoutCents, standardFeeCents};
 }
 
+/**
+ * What Pro would have saved on a seller's recent sales (2026-12-21). Paid,
+ * live orders in the window only; refunded/cancelled/test orders are left
+ * out. Fees are on the item price (itemCents), never shipping, the same base
+ * createPaymentIntent uses. Pure: orders are plain objects with
+ * {itemCents|unitPriceCents|amountCents, status, livemode, createdAtMs}.
+ */
+const PRO_MONTHLY_CENTS = 1999;
+const COUNTED_STATUSES = ["paid", "shipped", "delivered", "completed", "label_created", "in_transit"];
+function proSavingsFromOrders(orders, nowMs, days = 30) {
+  const since = nowMs - days * 86400000;
+  let salesCents = 0; let count = 0; let standardFeeCents = 0; let proFeeCents = 0;
+  for (const o of orders || []) {
+    if (!o || o.livemode === false) continue;
+    if (!COUNTED_STATUSES.includes(String(o.status || ""))) continue;
+    if (!(Number(o.createdAtMs) >= since && Number(o.createdAtMs) <= nowMs)) continue;
+    const item = Math.round(Number(o.itemCents ?? o.unitPriceCents ?? o.amountCents) || 0);
+    if (item <= 0) continue;
+    count += 1;
+    salesCents += item;
+    standardFeeCents += computeFees(item, "free").platformFeeCents;
+    proFeeCents += computeFees(item, "pro").platformFeeCents;
+  }
+  const savingsCents = standardFeeCents - proFeeCents;
+  return {days, count, salesCents, standardFeeCents, proFeeCents, savingsCents,
+    subscriptionCents: PRO_MONTHLY_CENTS, netCents: savingsCents - PRO_MONTHLY_CENTS};
+}
+
 module.exports = {
+  proSavingsFromOrders,
+  PRO_MONTHLY_CENTS,
   computeFees,
   PLATFORM_FEE_PERCENT,
   PLATFORM_FEE_PERCENT_PRO,
