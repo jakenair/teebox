@@ -151,7 +151,36 @@ test("flat categories get protection too; live categories return null", async ()
   assert.equal(shoes.protectionCents, 225);
   assert.equal(shoes.shippingCents, 1625);
   assert.equal(shoes.parcelKey, "shoes");
-  assert.equal(await SI.flatQuoteForListing(db, {cat: "clubs"}, 18000), null);
+  assert.equal(await SI.flatQuoteForListing(db, {cat: "other"}, 18000), null);
+  SP._resetConfigCache();
+});
+
+test("2026-12-21 flat club and bag prices, by box", async () => {
+  const F = (l) => SI.flatShippingCentsFor(l);
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Scotty Cameron Newport 2", specs: {headStyle: "blade"}}), 900);
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Odyssey 2-Ball", specs: {headStyle: "mallet"}}), 900, "mallet putter: wood box, putter price");
+  assert.equal(F({cat: "clubs", specCategory: "single-iron", title: "Titleist T100 7 iron"}), 900);
+  assert.equal(F({cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56"}), 900);
+  assert.equal(F({cat: "clubs", specCategory: "driver", title: "TaylorMade Qi10 driver"}), 1000);
+  assert.equal(F({cat: "clubs", specCategory: "fairway", title: "Ping G430 3 wood"}), 1000);
+  assert.equal(F({cat: "clubs", specCategory: "hybrid", title: "Callaway Apex hybrid"}), 1000);
+  assert.equal(F({cat: "clubs", specCategory: "wedge", title: "Vokey wedges 52/56/60"}), 1500, "2-3 club bundle");
+  assert.equal(F({cat: "clubs", specCategory: "iron-set", specs: {setFrom: "5", setTo: "PW"}}), 1500, "6 irons = partial");
+  assert.equal(F({cat: "clubs", specCategory: "iron-set", specs: {setFrom: "3", setTo: "LW"}}), 2500, "11 irons = full");
+  assert.equal(F({cat: "clubs", title: "Complete set with bag"}), 2500);
+  assert.equal(F({cat: "bags", title: "Ping Hoofer"}), 3500);
+  assert.equal(F({cat: "shoes"}), 1400, "old flat tiers unchanged");
+  assert.equal(F({cat: "other"}), null);
+  SP._resetConfigCache();
+  const db = {doc: () => ({get: async () => ({exists: false})})};
+  const q = await SI.flatQuoteForListing(db, {cat: "clubs", specCategory: "driver", title: "Qi10"}, 30000);
+  assert.equal(q.method, "flat");
+  assert.equal(q.carrierCents, 1000);
+  assert.equal(q.protectionCents, 375, "protection still added over $100");
+  assert.equal(q.shippingCents, 1375);
+  assert.equal(q.parcelKey, "clubs:wood48", "the label still uses the real box");
+  const cheap = await SI.carrierQuoteForListing(db, {cat: "clubs", specCategory: "putter", title: "Anser", sellerId: "x"}, null);
+  assert.equal(cheap.shippingCents, 900, "no seller address or carrier call needed");
   SP._resetConfigCache();
 });
 
@@ -171,6 +200,16 @@ test("label delta: quoted = shipping line, actual = label (incl. insurance)", ()
   assert.equal(d.deltaCents, 756);
   assert.equal(d.protectionCents, 500);
   assert.equal(d.service, "ups_ground");
+  assert.equal(d.overageCents, 756);
+  assert.equal(d.flatCents, null, "live order");
+  const flat = SI.labelDeltaDoc({orderId: "pi_3", env: "live", parcelKey: "clubs:wood48",
+    order: {shippingCents: 1000, shippingCarrierCents: 1000, shippingMethod: "flat"}, rate: {amount: "14.43"}});
+  assert.equal(flat.flatCents, 1000);
+  assert.equal(flat.overageCents, 443);
+  const under = SI.labelDeltaDoc({orderId: "pi_4", env: "live",
+    order: {shippingCents: 900, shippingCarrierCents: 900, shippingMethod: "flat"}, rate: {amount: "6.32"}});
+  assert.equal(under.overageCents, 0);
+  assert.equal(under.deltaCents, -268);
   const legacy = SI.labelDeltaDoc({orderId: "pi_2", env: "live", order: {}, rate: {amount: "9.00"}});
   assert.equal(legacy.quotedCents, 0);
   assert.equal(legacy.quotedCarrierCents, null);
@@ -188,10 +227,15 @@ test("quoteShippingCents sends the box dims + weight for the listing", async () 
     ]})};
   };
   try {
-    const q = await SI.quoteShippingCents("shippo_test_x", {cat: "clubs", specs: {shipBox: "partial"}}, {}, {});
-    assert.deepEqual(sent.parcels, [SP.parcelForKey("clubs:partial48")]);
+    // Only a box with no flat price is rated live now (2026-12-21).
+    const q = await SI.quoteShippingCents("shippo_test_x", {cat: "other"}, {}, {});
+    assert.deepEqual(sent.parcels, [SP.parcelForKey("default")]);
     assert.equal(q.cents, 3410);
-    assert.equal(q.parcelKey, "clubs:partial48");
+    assert.equal(q.parcelKey, "default");
+    const club = await SI.quoteShippingCents("k", {cat: "clubs", specs: {shipBox: "partial"}}, {}, {});
+    assert.equal(club.method, "flat");
+    assert.equal(club.cents, 1500);
+    assert.equal(club.parcelKey, "clubs:partial48");
     assert.equal(q.estimatedDays, 5);
     const flat = await SI.quoteShippingCents("k", {cat: "apparel"}, {}, {});
     assert.equal(flat.method, "flat");

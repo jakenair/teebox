@@ -53,6 +53,14 @@ async function estimate(db, a, quote) {
   const itemCents = SI.listingItemCents(l, 1);
   const parcelKey = SP.parcelForListing(l).key;
   const cfg = await SP.getShippingConfig(db);
+  // 2026-12-21: clubs and bags ship flat by box. The same price checkout
+  // charges, with no ZIP and no carrier call.
+  const flat = SI.flatShippingCentsFor(l);
+  if (Number.isFinite(flat)) {
+    const fp = SP.protectionFor(itemCents, cfg);
+    return {zip: "", lowest: false, flat: true, shippingCents: flat, protectionCents: fp.protectionCents,
+      totalCents: flat + fp.protectionCents, ...deliveryWindow(null, a.nowMs)};
+  }
   const seller = await db.collection("users").doc(String(l.sellerId || "_")).get();
   const fromAddr = SI.normalizeAddress((seller.exists ? seller.data() : {}).shippingFrom) || {};
   const fromZip = String(fromAddr.zip || "").slice(0, 5);

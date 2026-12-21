@@ -130,7 +130,6 @@ const {PLATFORM_FEE_PERCENT, PLATFORM_FEE_PERCENT_PRO} = require("./lib/fees");
 // Structure 2 (founder ruling 2026-09-04): buyer-paid shipping. Flat tiers
 // live in shippoIntegration.js next to the live-rate quote engine so the
 // checkout charge and getShippingQuote can never disagree on a price.
-const {FLAT_SHIPPING_CENTS} = require("./shippoIntegration")._internal;
 // r421 guest checkout: same secret name the shippo callables declare; a
 // second defineSecret of one name is the documented way to share it.
 const SHIPPO_KEY_FOR_GUEST = defineSecret("SHIPPO_API_KEY");
@@ -921,7 +920,7 @@ exports.createPaymentIntent = onRequest(
       // is retained by the platform (application_fee_amount = fee +
       // shipping) to fund the prepaid label. Flat categories are priced
       // right here from the category alone — no address needed. Live-rate
-      // categories (clubs, bags — absent from FLAT_SHIPPING_CENTS) are
+      // categories (none since 2026-12-21: clubs and bags went flat) are
       // created item-only with shippingPending and re-priced by
       // updateCheckoutShipping once the buyer's address is complete: the
       // PI exists before the address is typed (the AddressElement lives
@@ -930,7 +929,6 @@ exports.createPaymentIntent = onRequest(
       // matches the label flow, which buys one label per order.
       // MUST stay below the charges gate above: the gate's 409 fires
       // before any shipping logic (MONEY_GATE_RUNBOOK sends no address).
-      const listingCat = String(reservation.cat || "").toLowerCase();
       let shippingCents = 0;
       let shippingMethod = "legacy";
       let shippingPending = false;
@@ -962,9 +960,9 @@ exports.createPaymentIntent = onRequest(
         shippingMethod = guestShip.method;
         shipQ = guestShip.q || null;
       } else if (shippingAware === true) {
-        const flatQ = Number.isFinite(FLAT_SHIPPING_CENTS[listingCat]) ?
-          await require("./shippoIntegration")._internal.flatQuoteForListing(db, shipListing, reservation.priceCents) :
-          null;
+        // 2026-12-21: clubs and bags are flat too, priced by box, so this
+        // asks the listing (box) rather than the category.
+        const flatQ = await require("./shippoIntegration")._internal.flatQuoteForListing(db, shipListing, reservation.priceCents);
         if (flatQ) {
           shippingCents = flatQ.shippingCents;
           shippingMethod = "flat";

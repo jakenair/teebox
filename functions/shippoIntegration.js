@@ -86,8 +86,43 @@ const FLAT_SHIPPING_CENTS = {
   accessories: 1200,  // $12
   balls: 1200,        // $12
   shoes: 1400,        // $14
-  // clubs, bags → live rate (not listed)
+  // clubs, bags → flat by box, flatShippingCentsFor below (2026-12-21)
 };
+
+// 2026-12-21 (founder ruling): clubs and bags also ship at one flat price,
+// shown on the listing before checkout, so the buyer never sees shipping go
+// up at the address step. TeeBox pays any label that costs more; every
+// label is logged in shippingLabelDeltas with its overage.
+const CLUB_FLAT_CENTS = {
+  short: 900, // one putter, iron or wedge
+  long: 1000, // one driver, fairway wood or hybrid
+  bundle: 1500, // 2-3 clubs (48 x 8 x 8 box)
+  partial: 1500, // 4-7 clubs
+  full: 2500, // 8+ clubs
+};
+const BAG_FLAT_CENTS = 3500;
+const SHORT_CLUBS = ["putter", "single-iron", "wedge"];
+
+/**
+ * The flat shipping price for a listing, in cents, or null for a live rate.
+ * Clubs are priced by the box the label will use (lib/shippingParcels.js).
+ * @param {Object} listing {cat, specCategory, specs, title, desc}
+ * @return {number|null}
+ */
+function flatShippingCentsFor(listing) {
+  const cat = String((listing && listing.cat) || "").toLowerCase();
+  if (Number.isFinite(FLAT_SHIPPING_CENTS[cat])) return FLAT_SHIPPING_CENTS[cat];
+  if (cat === "bags") return BAG_FLAT_CENTS;
+  if (cat !== "clubs") return null;
+  const key = SP.parcelForListing(listing).key;
+  if (key === SP.PARTIAL_KEY || key === "clubs:partial") return CLUB_FLAT_CENTS.partial;
+  if (key === "clubs:full") return CLUB_FLAT_CENTS.full;
+  if (key === "clubs:single") return CLUB_FLAT_CENTS.bundle;
+  if (key.startsWith("clubs:") && SP.SLIM_BOXES[key.slice(6)]) {
+    return SHORT_CLUBS.includes(listing.specCategory) ? CLUB_FLAT_CENTS.short : CLUB_FLAT_CENTS.long;
+  }
+  return null; // a box we don't know: live rate, as before
+}
 
 // Returns {cents, method:'flat'|'live', carrier, service, parcelKey} or
 // {error}. Flat categories are resolved with zero Shippo calls; live
@@ -95,9 +130,8 @@ const FLAT_SHIPPING_CENTS = {
 // (dims AND weight) comes from the listing: clubs by box type.
 // `cents` is the carrier rate only; protection is added by the caller.
 async function quoteShippingCents(apiKey, listing, fromAddress, toAddress, cfg) {
-  const cat = String((listing && listing.cat) || "").toLowerCase();
   const {key: parcelKey, parcel} = SP.parcelForListing(listing);
-  const flat = FLAT_SHIPPING_CENTS[cat];
+  const flat = flatShippingCentsFor(listing);
   if (Number.isFinite(flat)) {
     return {cents: flat, method: "flat", carrier: null, service: null, parcelKey};
   }
@@ -351,7 +385,13 @@ function addressIsComplete(a) {
 function labelDeltaDoc({orderId, order, rate, parcelKey, env, carrier}) {
   const quotedCents = Math.round(Number(order.shippingCents) || 0);
   const actualCents = Math.round(Number(rate.amount || 0) * 100);
+  const delta = actualCents - quotedCents;
   return {
+    // 2026-12-21: what TeeBox paid over the buyer's shipping (0 when the
+    // label cost less), so /admin/stats can total it by week.
+    overageCents: Math.max(0, delta),
+    flatCents: order.shippingMethod === "flat" && Number.isFinite(Number(order.shippingCarrierCents)) ?
+      Math.round(Number(order.shippingCarrierCents)) : null,
     orderId,
     sellerId: order.sellerId || null,
     listingId: order.listingId || null,
@@ -362,7 +402,7 @@ function labelDeltaDoc({orderId, order, rate, parcelKey, env, carrier}) {
       Math.round(Number(order.shippingCarrierCents)) : null,
     protectionCents: Math.round(Number(order.shippingProtectionCents) || 0),
     actualCents,
-    deltaCents: actualCents - quotedCents,
+    deltaCents: delta,
     carrier: carrier || null,
     service: (rate.servicelevel && rate.servicelevel.token) || null,
     env,
@@ -936,7 +976,7 @@ function withProtection(q, itemCents, cfg) {
 // Returns null for live-rate categories.
 async function flatQuoteForListing(db, listing, itemCents) {
   const cat = String((listing && listing.cat) || "").toLowerCase();
-  const flat = FLAT_SHIPPING_CENTS[cat];
+  const flat = flatShippingCentsFor(listing);
   if (!Number.isFinite(flat)) return null;
   return withProtection({shippingCents: flat, method: "flat", carrier: null, service: null,
     category: cat, parcelKey: SP.parcelForListing(listing).key}, itemCents, await SP.getShippingConfig(db));
@@ -946,7 +986,7 @@ async function carrierQuoteForListing(db, listing, toAddr) {
   const cat = String(listing.cat || "").toLowerCase();
 
   // Flat categories: no seller address / Shippo call needed.
-  const flat = FLAT_SHIPPING_CENTS[cat];
+  const flat = flatShippingCentsFor(listing);
   if (Number.isFinite(flat)) {
     return {shippingCents: flat, method: "flat",
       carrier: null, service: null, category: cat,
@@ -1207,6 +1247,9 @@ module.exports._internal = {
   // Shared with createPaymentIntent (index.js) so the checkout charge and
   // the quote engine can never disagree on a flat tier.
   FLAT_SHIPPING_CENTS,
+  CLUB_FLAT_CENTS,
+  BAG_FLAT_CENTS,
+  flatShippingCentsFor,
   // r421: guest checkout quotes live-rate items at PaymentIntent create.
   quoteForListing,
   // 2026-11-21: flat price + protection for createPaymentIntent; metadata
