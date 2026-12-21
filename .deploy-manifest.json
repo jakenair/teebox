@@ -170,7 +170,7 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "5edf248a5f26b999a58b2606ab4dbabfaafd8d32",
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
     "at": "2026-12-21",
     "region": "us-central1"
   },
@@ -190,8 +190,9 @@
     "region": "us-central1"
   },
   "createSubscriptionCheckout": {
-    "at": "2026-08-27",
-    "sha": "57dc61d14a11724c23c729c453b763861cf1f185"
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
+    "at": "2026-12-21",
+    "region": "us-central1"
   },
   "dailyActivityDigest": {
     "sha": "25dca7fa8c3be7b6d4d5f793318f880449416da1",
@@ -516,8 +517,8 @@
     "region": "us-central1"
   },
   "onOrderCreatedEmail": {
-    "sha": "1b2d33cde95f7f5e0e0b0c50f82dc4f8e7904ab4",
-    "at": "2026-12-17",
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
+    "at": "2026-12-21",
     "region": "us-central1"
   },
   "onOrderLabelEmail": {
@@ -587,34 +588,34 @@
     "region": "us-central1"
   },
   "proCanceledEmail": {
-    "at": "2026-05-29",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
+    "at": "2026-12-21",
+    "region": "us-central1"
   },
   "proDowngradedEmail": {
-    "at": "2026-05-29",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
+    "at": "2026-12-21",
+    "region": "us-central1"
   },
   "proPaymentFailedEmail": {
-    "at": "2026-05-29",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
+    "at": "2026-12-21",
+    "region": "us-central1"
   },
   "proPaymentRetryEmail": {
-    "at": "2026-05-29",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
+    "at": "2026-12-21",
+    "region": "us-central1"
   },
   "proRenewalReminderScheduled": {
-    "at": "2026-09-29",
-    "region": "us-central1",
-    "sha": "83ad6a6a0666990058040ee315aac917fbce1ddb"
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
+    "at": "2026-12-21",
+    "region": "us-central1"
   },
   "proWelcomeEmail": {
-    "at": "2026-05-29",
-    "note": "reconciled 2026-08-25: gcloud updateTime disagreed with the recorded entry (raw deploy outside deploy-fn.sh); SHA unknown — drift check falls back to timestamp mode for this fn",
-    "sha": null
+    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
+    "at": "2026-12-21",
+    "region": "us-central1"
   },
   "publishShipFromHeld": {
     "sha": "8d6b3b3c2bc8c29570e1fff41b6804641f33147c",
@@ -1024,8 +1025,8 @@
     "region": "us-central1"
   },
   "stripeWebhook": {
-    "sha": "21c988eaaf042c0a29ac1d39793da8eb7ff5538b",
-    "at": "2026-12-19",
+    "sha": "a3aa1aaa2d0de2072792c18473ffa838922fb304",
+    "at": "2026-12-21",
     "region": "us-central1"
   },
   "suggestListingPrice": {
