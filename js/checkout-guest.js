@@ -250,10 +250,45 @@
       // Still here: the in-app browser refused or ignored the switch.
       hoEvent('fallback_used', { ho, listingId: String(p.id), reason: 'no_switch' });
       chromeWhy = 'no_switch';
-      setTimeout(() => window.openCheckout(p.id, n, { __tapped: true, __noHandoff: true, __icId: ic }), restored ? 600 : 0);
+      setTimeout(async () => {
+        if (!(await sellerReadyOrNotify(p.id))) return;
+        window.openCheckout(p.id, n, { __tapped: true, __noHandoff: true, __icId: ic });
+      }, restored ? 600 : 0);
     }, 2500);
     return true;
   };
+  // The Buy handler's seller-ready check, for checkouts the hand-off opens
+  // (Chrome, the no-Chrome fallback, a refused switch): the handler skipped it
+  // to keep the switch inside the tap. Same server read and 2.5 s limit; if
+  // the seller can't take payment, the Buy button switches to the normal
+  // "Seller is finishing setup" flow instead of opening checkout. A failed or
+  // slow read goes on to checkout (createPaymentIntent refuses safely).
+  async function sellerReadyOrNotify(id) {
+    const p = (window.PRODUCTS || []).find((x) => String(x.id) === String(id));
+    if (!p || !p.sellerId || (window.CURRENT_USER && window.CURRENT_USER.uid === p.sellerId)) return true;
+    let notReady = false;
+    try {
+      const { getFirestore, doc, getDocFromServer } = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js');
+      const ps = await Promise.race([getDocFromServer(doc(getFirestore(), 'profiles', String(p.sellerId))),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2500))]);
+      notReady = !!(ps && ps.exists() && ps.data().chargesReady !== true);
+    } catch (_e) { notReady = false; }
+    if (!notReady) return true;
+    hoEvent('pay_blocked', { listingId: String(id), reason: 'seller_not_ready' });
+    try { const c = window.PROFILE_CACHE && window.PROFILE_CACHE.get(p.sellerId); if (c && c.data) c.data.chargesReady = false; } catch (_e) {}
+    const bb = $('detailBuyNowBtn');
+    if (bb) {
+      bb.dataset.notifySetup = '1';
+      bb.classList.add('is-notify-setup');
+      bb.textContent = 'Seller is finishing setup — tap to get notified';
+      // The listing must be showing for the notify flow; it is on the landing.
+      const d = $('detailBackdrop');
+      if (d && d.classList.contains('open')) bb.click();
+    }
+    return false;
+  }
+  window.__tbSellerReadyOrNotify = sellerReadyOrNotify; // test hook
+
   // Only our own router entry (history.state.tbIdx), never off the site.
   function restoreListing() {
     try {
@@ -292,7 +327,7 @@
         (window.CURRENT_USER || window.tbGuestCheckoutEligible()) &&
         !!(detail && detail.classList.contains('open'));
       if (ready) {
-        window.openCheckout(id, qty, { __tapped: true, __handoff: true, __icId: ic });
+        sellerReadyOrNotify(id).then((ok) => { if (ok) window.openCheckout(id, qty, { __tapped: true, __handoff: true, __icId: ic }); });
         return;
       }
       if (Date.now() - t0 < 15000) setTimeout(wait, 250);

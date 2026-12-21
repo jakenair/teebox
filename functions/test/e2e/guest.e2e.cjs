@@ -882,6 +882,19 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("F: in Chrome the checkout opens by itself, no Chrome card, handoff_success logged", fcc.open && !fcc.card && fcc.stat.some(([n]) => n === "handoff_success"), {open: fcc.open, card: fcc.card, stat: fcc.stat});
   await shot(HC.page, "F9-chrome-landing-390");
 
+  // Chrome landing for a seller who can't take payment: no checkout, the
+  // normal "Seller is finishing setup" button (the Buy handler's check, run here).
+  const HU = await newCtx({...M, userAgent: UAS.Chrome});
+  await boot(HU.page, "?listing=gUnready&co=1&tb_ho=ho_e2eunready1&tb_ic=ic_gUnready_e2e3");
+  await HU.page.waitForTimeout(5000);
+  const fu = await HU.page.evaluate(() => ({
+    open: document.getElementById("checkoutBackdrop").classList.contains("open"),
+    btn: (document.getElementById("detailBuyNowBtn") || {}).textContent || "",
+    notify: (document.getElementById("detailBuyNowBtn") || {dataset: {}}).dataset.notifySetup === "1",
+  }));
+  check("F: Chrome landing, seller not ready: no checkout, the normal 'finishing setup' button", !fu.open && fu.notify && /finishing setup/.test(fu.btn), fu);
+  await shot(HU.page, "F9-chrome-unready-390");
+
   // iPhone Facebook: unchanged (Safari link, no Chrome card).
   const HI = await newCtx({...M, userAgent: UAS.Facebook});
   await boot(HI.page, "?listing=gHat");
@@ -897,7 +910,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   const fd = await fView(HD.page);
   check("F: desktop: no card, no intent", fd.open && !fd.card && !fd.intent, fd);
 
-  const allErr = Object.entries({Z, Zt, A, B, C, D, E, F, I, IG, W, O, HA, HN, HC, HI, HD}).flatMap(([k, x]) => x.errors.map((m) => k + ": " + m)).filter((m) => !/ResizeObserver|Failed to fetch|NetworkError|net::/.test(m));
+  const allErr = Object.entries({Z, Zt, A, B, C, D, E, F, I, IG, W, O, HA, HN, HC, HU, HI, HD}).flatMap(([k, x]) => x.errors.map((m) => k + ": " + m)).filter((m) => !/ResizeObserver|Failed to fetch|NetworkError|net::/.test(m));
   check("no page errors", allErr.length === 0, allErr.slice(0, 5));
   await browser.close();
   const failed = results.filter((r) => !r.ok);
