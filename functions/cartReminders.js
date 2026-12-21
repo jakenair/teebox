@@ -89,9 +89,13 @@ async function processOne(db, doc, {now = Date.now(), send = sendEmail} = {}) {
   const n = Number(r.sent || 0) + 1;
   // Accounts: the usual uid token (their emailPrefs). Guests: their address key.
   const unsubUrl = makeUnsubscribeUrl({uid: r.uid || r.emailKey, category: CATEGORIES.ABANDONED_CART});
-  let shipCents = null;
-  try { shipCents = require("./shippoIntegration")._internal.flatShippingCentsFor(listing); } catch (_e) { shipCents = null; }
-  const c = CR.emailContent({n, listing, listingId: r.listingId, shipCents, unsubUrl, postal: [COMPANY_NAME, COMPANY_ADDRESS].filter(Boolean).join(", ")});
+  // Checkout's own flat quote (carrier + protection); null for live-rate items.
+  let shipCents = null; let protCents = 0;
+  try {
+    const q = await require("./shippoIntegration")._internal.flatQuoteForListing(db, listing, Math.round(Number(listing.ask || 0) * 100));
+    if (q) { shipCents = q.carrierCents; protCents = q.protectionCents || 0; }
+  } catch (_e) { shipCents = null; }
+  const c = CR.emailContent({n, listing, listingId: r.listingId, shipCents, protCents, unsubUrl, postal: [COMPANY_NAME, COMPANY_ADDRESS].filter(Boolean).join(", ")});
   const res = await send({to: r.email, subject: c.subject, html: c.html, text: c.text, category: CATEGORIES.ABANDONED_CART,
     uid: r.uid || undefined, template: `CartReminder${n}`, idempotencyKey: `cart-reminder-${doc.id}-${n}`,
     tags: [{name: "reminder", value: String(n)}],

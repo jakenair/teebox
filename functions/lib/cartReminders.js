@@ -59,10 +59,13 @@ const usd = (c) => "$" + (c / 100).toLocaleString("en-US", {minimumFractionDigit
 const shortTitle = (t) => { const s = String(t || "your item").replace(/\s+/g, " ").trim(); return s.length > 60 ? s.slice(0, 57).trimEnd() + "…" : s; };
 
 /** Subject, html and text for reminder n (1 or 2); pure. */
-function emailContent({n, listing, listingId, shipCents, unsubUrl, postal = ""}) {
+function emailContent({n, listing, listingId, shipCents, protCents = 0, unsubUrl, postal = ""}) {
   const title = shortTitle(listing.title);
   const priceCents = Math.round(Number(listing.ask || 0) * 100);
-  const priceLine = priceCents > 0 ? usd(priceCents) + (shipCents != null ? ` + ${usd(shipCents)} shipping` : " + shipping") : "";
+  // The same numbers checkout shows: item + flat shipping (+ protection over $100) = total.
+  const prot = Number(protCents) > 0 ? ` + ${usd(protCents)} protection` : "";
+  const priceLine = priceCents <= 0 ? "" : shipCents != null ?
+    `${usd(priceCents)} + ${usd(shipCents)} shipping${prot} = ${usd(priceCents + shipCents + (Number(protCents) || 0))}` : `${usd(priceCents)} + shipping`;
   // checkout=1: the page opens this item's checkout on arrival (js/checkout-guest.js).
   const url = `https://teeboxmarket.com/?listing=${encodeURIComponent(listingId)}&checkout=1&utm_source=email&utm_medium=cart_reminder&utm_campaign=r${n}`;
   // The original photo (JPEG): the resized copies are WebP, which Outlook can't show.

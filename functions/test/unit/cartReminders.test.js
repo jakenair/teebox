@@ -40,9 +40,9 @@ describe("cart reminders v1", () => {
     assert.strictEqual(CR.afterSend({sent: 0, createdMs: now - 23 * H}, now).nextMs, now + 6 * H);
   });
   it("email: subject, price + flat shipping, link back, unsubscribe and postal address", () => {
-    const c = CR.emailContent({n: 1, listing: active, listingId: "it4ha2x1MSmGUYkavVTN", shipCents: 1000, unsubUrl: "https://teeboxmarket.com/unsubscribe.html?t=abc", postal: "TeeBox, 1 Main St"});
+    const c = CR.emailContent({n: 1, listing: active, listingId: "it4ha2x1MSmGUYkavVTN", shipCents: 1000, protCents: 248, unsubUrl: "https://teeboxmarket.com/unsubscribe.html?t=abc", postal: "TeeBox, 1 Main St"});
     assert.strictEqual(c.subject, "Still thinking about the Honma T World TW747 455 Driver 10.5* R?");
-    assert.ok(c.html.includes("$198.00 + $10.00 shipping"));
+    assert.ok(c.html.includes("$198.00 + $10.00 shipping + $2.48 protection = $210.48"), c.text);
     assert.ok(c.url.startsWith("https://teeboxmarket.com/?listing=it4ha2x1MSmGUYkavVTN&checkout=1&utm_source=email&utm_medium=cart_reminder&utm_campaign=r1"));
     assert.ok(c.html.includes("unsubscribe.html?t=abc") && c.text.includes("unsubscribe.html?t=abc"));
     assert.ok(c.html.includes("TeeBox, 1 Main St"));
