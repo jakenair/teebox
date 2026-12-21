@@ -212,10 +212,11 @@ dialog textarea { margin-bottom: 4px; }
 
 /* 2026-12-21: daily checkout funnel */
 .fc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; }
-.fc-head h2 { margin: 0; flex: 1 1 auto; }
-.fc-head select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d9d4c7; background: #fff; }
+.fc-head h2 { margin: 0; flex: 1 1 auto; width: auto; }
+.fc-head select { flex: 0 0 auto; width: auto; max-width: 160px; font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d9d4c7; background: #fff; }
 .fc-int { font-size: 13px; color: #555; display: inline-flex; align-items: center; gap: 4px; }
 .fc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-top: 14px; }
 .fc-col h3 { font-size: 13px; margin: 0 0 6px; color: #333; }
 .fc-list { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
 .fc-list li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid #eee8db; }
+.fc > .note { margin-top: 14px; }
