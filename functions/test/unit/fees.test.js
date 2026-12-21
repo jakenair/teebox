@@ -8,6 +8,7 @@ const {
   computeFees,
   PLATFORM_FEE_PERCENT,
   PLATFORM_FEE_PERCENT_PRO,
+  PRO_MIN_FEE_CENTS,
 } = require("../../lib/fees");
 
 test("free tier charges 8.5%", () => {
@@ -18,12 +19,27 @@ test("free tier charges 8.5%", () => {
   assert.equal(r.sellerPayoutCents, 9150);
 });
 
-test("pro tier charges 8.5% — flattened to standard 2026-08-27, tier plumbing intact", () => {
+test("pro tier: 6%, $1.70 minimum, never above Standard (2026-12-21)", () => {
   const r = computeFees(10000, "pro");
   assert.equal(r.tier, "pro");
-  assert.equal(r.feeRate, 0.085);
-  assert.equal(r.platformFeeCents, 850);
-  assert.equal(r.sellerPayoutCents, 9150);
+  assert.equal(r.feeRate, 0.06);
+  assert.equal(r.platformFeeCents, 600);
+  assert.equal(r.sellerPayoutCents, 9400);
+  assert.equal(r.standardFeeCents, 850);
+  // the approved margin table
+  assert.equal(computeFees(2000, "pro").platformFeeCents, 170); // $20: minimum = Standard
+  assert.equal(computeFees(2833, "pro").platformFeeCents, 170); // minimum (Standard 241)
+  assert.equal(computeFees(5000, "pro").platformFeeCents, 300);
+  assert.equal(computeFees(25000, "pro").platformFeeCents, 1500);
+  // the minimum never pushes a small order above Standard
+  assert.equal(computeFees(100, "pro").platformFeeCents, 9);
+  assert.equal(computeFees(1500, "pro").platformFeeCents, 128);
+});
+
+test("pro is never above Standard, at every price", () => {
+  for (let price = 0; price <= 100000; price++) {
+    assert.ok(computeFees(price, "pro").platformFeeCents <= computeFees(price, "free").platformFeeCents, `price=${price}`);
+  }
 });
 
 test("missing / unknown tier defaults to free (8.5%) — no client-fabricated discount", () => {
@@ -32,9 +48,8 @@ test("missing / unknown tier defaults to free (8.5%) — no client-fabricated di
     assert.equal(r.tier, "free", `tier=${JSON.stringify(t)} should be free`);
     assert.equal(r.platformFeeCents, 850);
   }
-  // The exact lowercase "pro" string still resolves the pro tier — same
-  // rate since the 2026-08-25 repricing, distinct tier label preserved.
-  assert.equal(computeFees(10000, "pro").platformFeeCents, 850);
+  // Only the exact lowercase "pro" (server-written by the webhook) is Pro.
+  assert.equal(computeFees(10000, "pro").platformFeeCents, 600);
   assert.equal(computeFees(10000, "pro").tier, "pro");
 });
 
@@ -76,12 +91,13 @@ test("non-integer / garbage price is coerced to a safe integer", () => {
 });
 
 test("large amount stays exact (no float drift)", () => {
-  const r = computeFees(1000000, "pro"); // $10,000 sale, pro (8.5% since 2026-08-27)
-  assert.equal(r.platformFeeCents, 85000);
-  assert.equal(r.sellerPayoutCents, 915000);
+  const r = computeFees(1000000, "pro"); // $10,000 sale, pro 6%
+  assert.equal(r.platformFeeCents, 60000);
+  assert.equal(r.sellerPayoutCents, 940000);
 });
 
 test("exported constants match the documented rates", () => {
   assert.equal(PLATFORM_FEE_PERCENT, 0.085);
-  assert.equal(PLATFORM_FEE_PERCENT_PRO, 0.085);
+  assert.equal(PLATFORM_FEE_PERCENT_PRO, 0.06);
+  assert.equal(PRO_MIN_FEE_CENTS, 170);
 });

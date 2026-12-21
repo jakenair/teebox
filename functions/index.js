@@ -126,7 +126,7 @@ const stripeProPriceId = defineSecret("STRIPE_PRO_PRICE_ID");
 // with the marketing copy in the Pro upgrade modal in index.html.
 // Fee constants from lib/fees.js. computeFees() wiring is deferred to its own
 // dedicated money-math deploy (see createPaymentIntent) — inline for now.
-const {PLATFORM_FEE_PERCENT, PLATFORM_FEE_PERCENT_PRO} = require("./lib/fees");
+const {computeFees} = require("./lib/fees");
 // Structure 2 (founder ruling 2026-09-04): buyer-paid shipping. Flat tiers
 // live in shippoIntegration.js next to the live-rate quote engine so the
 // checkout charge and getShippingQuote can never disagree on a price.
@@ -783,12 +783,10 @@ exports.createPaymentIntent = onRequest(
       // own dedicated money-math deploy (keeps this list-first deploy
       // logging-only so the money-gate result is unambiguous). Behavior here is
       // identical to lib/fees.js (which is unit-tested) — inline for now.
+      // 2026-12-21: Pro = 6%, $1.70 minimum, never above Standard (lib/fees.js).
       const sellerTier = sellerData.tier === "pro" ? "pro" : "free";
-      const feeRate = sellerTier === "pro"
-        ? PLATFORM_FEE_PERCENT_PRO
-        : PLATFORM_FEE_PERCENT;
-      const platformFeeCents = Math.round(reservation.priceCents * feeRate);
-      const sellerPayoutCents = reservation.priceCents - platformFeeCents;
+      const {platformFeeCents, sellerPayoutCents} =
+          computeFees(reservation.priceCents, sellerTier);
 
       // Roll back the reservation: revert status if we flipped it, clear
       // pending pointers, and decrement quantityReserved by exactly the
@@ -1046,7 +1044,8 @@ exports.createPaymentIntent = onRequest(
               quantity: String(reservation.qty),
               unitPriceCents: String(reservation.unitPriceCents),
               sellerTier,
-              feeRateBps: String(Math.round(feeRate * 10000)),
+              feeRateBps: String(reservation.priceCents > 0 ?
+                Math.round(platformFeeCents / reservation.priceCents * 10000) : 0),
               // Structure 2: item vs shipping split. shippingPending="1"
               // marks a live-rate PI awaiting its updateCheckoutShipping
               // re-price — it must never reach payment in that state (the

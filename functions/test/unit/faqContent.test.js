@@ -37,7 +37,7 @@ test("every #anchor the FAQ links to exists on its page", () => {
 test("fee in the FAQ matches the fee the server charges", () => {
   const {PLATFORM_FEE_PERCENT, PLATFORM_FEE_PERCENT_PRO} = require("../../lib/fees");
   const pct = `${+(PLATFORM_FEE_PERCENT * 100).toFixed(2)}%`;
-  assert.equal(PLATFORM_FEE_PERCENT_PRO, PLATFORM_FEE_PERCENT);
+  assert.ok(PLATFORM_FEE_PERCENT_PRO < PLATFORM_FEE_PERCENT); // Pro (opt-in, $19.99/mo) is lower; the FAQ states the standard fee
   assert.ok(item("seller-fee").a.includes(pct), "FAQ fee " + pct);
   assert.doesNotMatch(all, /(?<![\d.])(6\.5|3|5)\s?%/, "no old fee numbers");
 });

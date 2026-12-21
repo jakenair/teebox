@@ -17,7 +17,10 @@ const PLATFORM_FEE_PERCENT = 0.085;
 // so nobody is grandfathered. The tier plumbing (server-written `tier`,
 // webhook, rules whitelist) is kept intact for a future perks-based
 // re-launch; signup is disabled in createSubscriptionCheckout.
-const PLATFORM_FEE_PERCENT_PRO = 0.085;
+// Pro Seller ($19.99/mo, founder 2026-12-21): 6% of the item, at least $1.70
+// an order, and never more than the Standard fee on the same order.
+const PLATFORM_FEE_PERCENT_PRO = 0.06;
+const PRO_MIN_FEE_CENTS = 170;
 
 /**
  * Compute the platform fee + seller payout for a sale.
@@ -29,19 +32,25 @@ const PLATFORM_FEE_PERCENT_PRO = 0.085;
 function computeFees(priceCents, tier) {
   const cents = Math.max(0, Math.round(Number(priceCents) || 0));
   const normalizedTier = tier === "pro" ? "pro" : "free";
-  const feeRate = normalizedTier === "pro"
-    ? PLATFORM_FEE_PERCENT_PRO
-    : PLATFORM_FEE_PERCENT;
+  const standardFeeCents = Math.round(cents * PLATFORM_FEE_PERCENT);
   // Match the historical inline behavior exactly: Math.round on the fee, payout
   // is the remainder. Rounding the fee (not the payout) keeps the platform fee
   // the rounded value and guarantees fee + payout === price (no lost cent).
-  const platformFeeCents = Math.round(cents * feeRate);
+  let platformFeeCents = standardFeeCents;
+  let feeRate = PLATFORM_FEE_PERCENT;
+  if (normalizedTier === "pro") {
+    feeRate = PLATFORM_FEE_PERCENT_PRO;
+    const pro = Math.max(Math.round(cents * PLATFORM_FEE_PERCENT_PRO), PRO_MIN_FEE_CENTS);
+    platformFeeCents = Math.min(pro, standardFeeCents); // never above Standard
+  }
+  platformFeeCents = Math.min(Math.max(0, platformFeeCents), cents);
   const sellerPayoutCents = cents - platformFeeCents;
-  return {tier: normalizedTier, feeRate, platformFeeCents, sellerPayoutCents};
+  return {tier: normalizedTier, feeRate, platformFeeCents, sellerPayoutCents, standardFeeCents};
 }
 
 module.exports = {
   computeFees,
   PLATFORM_FEE_PERCENT,
   PLATFORM_FEE_PERCENT_PRO,
+  PRO_MIN_FEE_CENTS,
 };
