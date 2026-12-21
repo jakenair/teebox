@@ -174,9 +174,8 @@ dialog textarea { margin-bottom: 4px; }
 .sx-ph h2 { margin: 0; }
 .sx-ph .note { margin: 0; }
 .sx-dot { width: 30px; height: 30px; border-radius: 9px; flex: none; }
-.sx-dot.instagram { background: radial-gradient(circle at 30% 110%, #fdcb52 0 25%, #fd5949 45%, #d6249f 65%, #285aeb 95%); }
-.sx-dot.facebook { background: #1877f2; }
-.sx-dot.tiktok { background: #000; box-shadow: inset 3px 0 0 #25f4ee, inset -3px 0 0 #fe2c55; }
+.sx-logo { display: block; border-radius: 0; }
+.sx-logo svg { display: block; width: 100%; height: 100%; }
 .sx-big { font: 700 2.1rem/1.1 var(--display); font-variant-numeric: lining-nums; }
 .sx-dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0 6px; }
 .sx-dl dd { font-variant-numeric: tabular-nums; }
