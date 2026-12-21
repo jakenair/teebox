@@ -65,6 +65,11 @@ const CATEGORIES = Object.freeze({
   PRICE_DROP: "priceDrops",
   ABANDONED_DRAFT: "abandonedDraft",
   ABANDONED_CART: "abandonedCart",
+  // 2026-12-21: cart reminder after a real checkout (functions/cartReminders.js).
+  // Not marketing (founder ruling: no opt-in needed) and not transactional:
+  // suppression list, emailSuppressed and emailPrefs.cartReminder all apply,
+  // plus explicit marketing opt-outs checked by the sender; always unsubscribable.
+  CART_REMINDER: "cartReminder",
   REVIEW_REQUEST: "reviewRequests",
   WIN_BACK: "winBack",
   WEEKLY_DIGEST: "weeklyDigest",

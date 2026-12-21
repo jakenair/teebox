@@ -9,7 +9,10 @@
 const crypto = require("crypto");
 
 const COLLECTION = "cartReminders";
-const OPT_OUTS = "emailOptOuts"; // addr_<hash> → {abandonedCart: false}, guest unsubscribes
+const OPT_OUTS = "emailOptOuts"; // addr_<hash> → {cartReminder: false}, guest unsubscribes
+const CATEGORY = "cartReminder"; // lib/email CATEGORIES.CART_REMINDER
+const FROM = "TeeBox <hello@mail.teeboxmarket.com>";
+const REPLY_TO = "jakenair@teeboxmarket.com"; // founder 2026-12-21: buyers can reply with questions
 const FIRST_MS = 2 * 3600e3;
 const SECOND_MS = 24 * 3600e3;
 const PER_PERSON_GAP_MS = 24 * 3600e3 - 10 * 60e3; // "1 a day", with slack for the 15-min tick
@@ -45,6 +48,27 @@ function skipReason({r, listing, boughtSince, lastSentMs, optedOut, now}) {
   if (lastSentMs && now - lastSentMs < PER_PERSON_GAP_MS) return "daily_cap";
   if (r.sent >= 2) return "done";
   return "";
+}
+
+/**
+ * An account that explicitly said no; pure. Not opting in is not a no
+ * (founder 2026-12-21): a default-off consent record (signup box unticked,
+ * migration) still gets reminders. A no is: marketing switched off in
+ * settings, a per-email opt-out of cart emails, a marketing pause, or
+ * emailSuppressed.
+ */
+function accountOptedOut(u, now) {
+  if (!u) return false;
+  const prefs = u.emailPrefs || {};
+  const mc = u.marketingConsent;
+  if (u.emailSuppressed === true || prefs[CATEGORY] === false) return true;
+  if (mc && mc.granted === false && mc.source === "prefs_toggle") return true;
+  // abandonedCart=false is also written by the default-off cascade; it is a
+  // real opt-out only when it doesn't come from consent being off.
+  if (prefs.abandonedCart === false && (!mc || mc.granted === true)) return true;
+  const p = u.marketingPausedUntil;
+  const pMs = p && typeof p.toMillis === "function" ? p.toMillis() : (typeof p === "number" ? p : 0);
+  return !!(pMs && pMs > now);
 }
 
 /** The doc after a reminder went out (or was put off by the daily cap); pure. */
@@ -87,5 +111,5 @@ ${photo ? `<tr><td style="padding:16px 24px 0"><a href="${esc(url)}"><img src="$
   return {subject, html, text, url};
 }
 
-module.exports = {COLLECTION, OPT_OUTS, FIRST_MS, SECOND_MS, PER_PERSON_GAP_MS, REPEAT_AFTER_MS, LISTING_RE,
+module.exports = {COLLECTION, OPT_OUTS, CATEGORY, FROM, REPLY_TO, accountOptedOut, FIRST_MS, SECOND_MS, PER_PERSON_GAP_MS, REPEAT_AFTER_MS, LISTING_RE,
   norm, validEmail, addrKey, docId, capture, skipReason, afterSend, emailContent};

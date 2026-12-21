@@ -13,9 +13,21 @@ const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {logger} = require("firebase-functions");
 const admin = require("firebase-admin");
 const CR = require("./lib/cartReminders");
-const {sendEmail, CATEGORIES, RESEND_API_KEY, UNSUBSCRIBE_SECRET, makeUnsubscribeUrl, COMPANY_NAME, COMPANY_ADDRESS} = require("./lib/email");
+const {sendEmail, RESEND_API_KEY, UNSUBSCRIBE_SECRET, makeUnsubscribeUrl, COMPANY_NAME, COMPANY_ADDRESS} = require("./lib/email");
 
 const PER_RUN = 60;
+/** The live switch: config/features.cartReminders === true (one Firestore write turns it on or off). */
+async function remindersOn(db) {
+  try { return (await db.doc("config/features").get()).get("cartReminders") === true; } catch (_e) { return false; }
+}
+/** users/{uid} for an account uid, or for the account that owns a guest's email. */
+async function accountFor(db, r) {
+  let uid = r.uid;
+  if (!uid) { try { uid = (await admin.auth().getUserByEmail(r.email)).uid; } catch (_e) { uid = null; } }
+  if (!uid) return null;
+  const s = await db.doc(`users/${uid}`).get();
+  return s.exists ? {uid, ...s.data()} : {uid};
+}
 const MAX_PENDING_PER_ADDRESS = 5;
 
 async function isOurs(db, who) {
@@ -32,6 +44,7 @@ async function saveOne(db, {auth, data, now = Date.now()}) {
   const d = data || {};
   const listingId = String(d.listingId || "");
   if (!CR.LISTING_RE.test(listingId)) throw new HttpsError("invalid-argument", "Bad listing.");
+  if (!(await remindersOn(db))) return {ok: false, reason: "off"};
   const signedIn = !!(auth && auth.uid);
   const email = signedIn ? CR.norm(auth.token && auth.token.email) : CR.norm(d.email);
   if (!CR.validEmail(email)) return {ok: false, reason: "no_email"};
@@ -82,13 +95,17 @@ async function processOne(db, doc, {now = Date.now(), send = sendEmail} = {}) {
   ]);
   const listing = ls.exists ? ls.data() : null;
   const lastSentMs = Math.max(0, ...mine.docs.filter((d) => d.id !== doc.id).map((d) => Number(d.data().lastSentMs || 0)));
-  const optedOut = opt.exists && (opt.data() || {})[CATEGORIES.ABANDONED_CART] === false;
+  const acct = await accountFor(db, r);
+  const optedOut = (opt.exists && (opt.data() || {})[CR.CATEGORY] === false) || CR.accountOptedOut(acct, now);
   const why = CR.skipReason({r, listing, boughtSince: await boughtSince(db, r), lastSentMs, optedOut, now});
   if (why === "daily_cap") { await doc.ref.update({nextMs: lastSentMs + CR.PER_PERSON_GAP_MS + 60e3}); return "deferred"; }
   if (why) { await doc.ref.update({status: why, nextMs: null, settledMs: now}); return why; }
   const n = Number(r.sent || 0) + 1;
   // Accounts: the usual uid token (their emailPrefs). Guests: their address key.
-  const unsubUrl = makeUnsubscribeUrl({uid: r.uid || r.emailKey, category: CATEGORIES.ABANDONED_CART});
+  // Accounts (including a guest whose email has one): the uid token, which
+  // sets emailPrefs.cartReminder. Others: the address key → emailOptOuts.
+  const unsubUid = (acct && acct.uid) || r.emailKey;
+  const unsubUrl = makeUnsubscribeUrl({uid: unsubUid, category: CR.CATEGORY});
   // Checkout's own flat quote (carrier + protection); null for live-rate items.
   let shipCents = null; let protCents = 0;
   try {
@@ -96,10 +113,10 @@ async function processOne(db, doc, {now = Date.now(), send = sendEmail} = {}) {
     if (q) { shipCents = q.carrierCents; protCents = q.protectionCents || 0; }
   } catch (_e) { shipCents = null; }
   const c = CR.emailContent({n, listing, listingId: r.listingId, shipCents, protCents, unsubUrl, postal: [COMPANY_NAME, COMPANY_ADDRESS].filter(Boolean).join(", ")});
-  const res = await send({to: r.email, subject: c.subject, html: c.html, text: c.text, category: CATEGORIES.ABANDONED_CART,
-    uid: r.uid || undefined, template: `CartReminder${n}`, idempotencyKey: `cart-reminder-${doc.id}-${n}`,
-    tags: [{name: "reminder", value: String(n)}],
-    headers: r.uid ? {} : {"List-Unsubscribe": `<${unsubUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}});
+  const res = await send({to: r.email, subject: c.subject, html: c.html, text: c.text, category: CR.CATEGORY,
+    uid: (acct && acct.uid) || undefined, template: `CartReminder${n}`, idempotencyKey: `cart-reminder-${doc.id}-${n}`,
+    from: CR.FROM, replyTo: CR.REPLY_TO, tags: [{name: "reminder", value: String(n)}],
+    headers: acct && acct.uid ? {} : {"List-Unsubscribe": `<${unsubUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}});
   if (res && res.sent) { await doc.ref.update({...CR.afterSend(r, now), [`resendIds.r${n}`]: res.id || null}); return "sent"; }
   // Refused by lib/email (suppressed, opted out, no consent, test address): stop for good.
   if (res && res.skipped) { await doc.ref.update({status: "skipped_" + String(res.reason || "unknown").replace(/[^a-z_-]/gi, "").slice(0, 30), nextMs: null, settledMs: now}); return "skipped"; }
@@ -111,6 +128,7 @@ exports.sendCartReminders = onSchedule({schedule: "every 15 minutes", timeZone: 
   memory: "256MiB", timeoutSeconds: 300, secrets: [RESEND_API_KEY, UNSUBSCRIBE_SECRET]}, async () => {
   const db = admin.firestore();
   const now = Date.now();
+  if (!(await remindersOn(db))) { logger.info("sendCartReminders: off"); return; }
   const due = await db.collection(CR.COLLECTION).where("status", "==", "pending").where("nextMs", "<=", now).orderBy("nextMs").limit(PER_RUN).get();
   const tally = {};
   for (const d of due.docs) {

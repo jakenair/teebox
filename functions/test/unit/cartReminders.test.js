@@ -51,6 +51,27 @@ describe("cart reminders v1", () => {
     assert.ok(!c2.html.includes("<b>x</b>") && c2.html.includes("&lt;b&gt;x&lt;/b&gt;"));
     assert.ok(c2.html.includes("$198.00 + shipping"));
   });
+  it("account opt-outs: explicit no only; never opting in is not a no", () => {
+    const O = (u) => CR.accountOptedOut(u, now);
+    assert.strictEqual(O(null), false);
+    assert.strictEqual(O({}), false);
+    // default-off records (unticked at signup, migration) still get reminders
+    assert.strictEqual(O({marketingConsent: {granted: false, source: "signup"}, emailPrefs: {abandonedCart: false}}), false);
+    assert.strictEqual(O({marketingConsent: {granted: false, source: "migration_default_off"}, emailPrefs: {abandonedCart: false}}), false);
+    // explicit no
+    assert.strictEqual(O({marketingConsent: {granted: false, source: "prefs_toggle"}}), true);
+    assert.strictEqual(O({emailPrefs: {cartReminder: false}}), true);
+    assert.strictEqual(O({marketingConsent: {granted: true}, emailPrefs: {abandonedCart: false}}), true);
+    assert.strictEqual(O({emailPrefs: {abandonedCart: false}}), true);
+    assert.strictEqual(O({emailSuppressed: true}), true);
+    assert.strictEqual(O({marketingPausedUntil: now + 3600e3}), true);
+    assert.strictEqual(O({marketingPausedUntil: now - 3600e3}), false);
+  });
+  it("sends from hello@ with replies to the founder, under its own category", () => {
+    assert.strictEqual(CR.FROM, "TeeBox <hello@mail.teeboxmarket.com>");
+    assert.strictEqual(CR.REPLY_TO, "jakenair@teeboxmarket.com");
+    assert.strictEqual(CR.CATEGORY, require("../../lib/email").CATEGORIES.CART_REMINDER);
+  });
   it("validates emails", () => {
     assert.ok(CR.validEmail("a.b+c@mail.example.com"));
     for (const e of ["", "nope", "a@b", "a b@c.com", "x@y.c"]) assert.ok(!CR.validEmail(e), e);
