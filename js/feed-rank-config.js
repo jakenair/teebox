@@ -8,14 +8,15 @@
 // No ML. The math lives in js/feed-rank.js; nothing in there needs editing to
 // change how the feed behaves.
 window.TB_FEED_CONFIG = {
-  version: 'fy2-2026-12-16',
+  version: 'fy3-2026-12-22',
 
   weights: {
     fresh: 1.0,       // new listings start high and decay (see freshHalfLifeDays)
     affinity: 2.5,    // signed-in only: matches the buyer's categories/brands/price/flex
     popularity: 0.6,  // likes (watchlistCount), log-scaled
     quality: 1.0,     // penalties only: overpriced, stale, no brand (see quality)
-    explore: 3.0,     // seeded random: rotates the whole catalog between visits
+    explore: 1.5,     // seeded random: rotates the catalog between visits (was 3.0 before appeal)
+    appeal: 4.0,      // 2026-12-22: best-looking, best-quality gear first (see appeal)
     seen: 1.0,        // penalty for listings this device already scrolled past a lot
   },
 
@@ -37,6 +38,21 @@ window.TB_FEED_CONFIG = {
     // Stale: older than staleDays with zero likes.
     staleDays: 45,
     stalePenalty: 0.4,
+  },
+
+  // Appeal (2026-12-22, Jake: "the best quality and most attractive items at
+  // the top"). 0..1 = condition + premium brand + price tier + photo count.
+  // The shares add to 1. A brand counts when the listing's brand or title
+  // contains one of `brands` (lower case).
+  appeal: {
+    shares: { condition: 0.25, brand: 0.25, price: 0.4, photos: 0.1 },
+    condition: { 'new with tags': 1, 'new': 1, 'like new': 0.9, 'very good': 0.7, 'good': 0.35, 'fair': 0 },
+    priceForFull: 500,   // ask at or above this gets full price credit (log scale)
+    photosForFull: 4,
+    brands: ['scotty cameron', 'bettinardi', 'l.a.b.', 'lab golf', 'pxg', 'miura', 'titleist', 'taylormade',
+      'callaway', 'ping', 'mizuno', 'srixon', 'cobra', 'odyssey', 'toulon', 'evnroll', 'honma', 'epon', 'vokey',
+      'cleveland', 'footjoy', 'peter millar', 'holderness', 'vessel', 'sun mountain', 'jones', 'stitch', 'g/fore',
+      'malbon', 'greyson', 'rlx', 'ralph lauren', 'travismathew', 'lululemon', 'nike', 'adidas', 'bushnell'],
   },
 
   // How much each kind of match counts inside `affinity` (normalized 0..1).
@@ -73,8 +89,9 @@ window.TB_FEED_CONFIG = {
   // Discovery: these card positions (0 = first card) go to listings that
   // would otherwise rank below `fromRank`, least-seen first, rotating every
   // visit. Guarantees older listings get seen. [] turns it off. The rules
+  // (2026-12-22: moved out of the first two rows of five; was [4, 10, 16, 22].)
   // above still apply to them.
-  discovery: { slots: [4, 10, 16, 22], fromRank: 24 },
+  discovery: { slots: [9, 14, 19, 24], fromRank: 24 },
 
   // Exposure: each time a card is actually seen (>= 50% on screen for 0.6s)
   // it drops on this device from the NEXT visit on, so a returning visitor

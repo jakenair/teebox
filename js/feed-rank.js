@@ -202,6 +202,20 @@
     return {pen, why};
   }
 
+  // 2026-12-22: 0..1, higher = better-looking, better-quality gear (cfg.appeal).
+  function appeal(p, cfg) {
+    const A = cfg.appeal; if (!A) return 0;
+    const S = A.shares || {};
+    const condMap = A.condition || {}; const c = lc(p.condition || p.cond);
+    const cond = Object.prototype.hasOwnProperty.call(condMap, c) ? Number(condMap[c]) || 0 : 0.3;
+    const hay = lc(p.brand) + ' ' + lc(p.title || p.name);
+    const brand = (A.brands || []).some((b) => hay.indexOf(b) >= 0) ? 1 : 0;
+    const price = Math.min(1, Math.log1p(askOf(p)) / Math.log1p(Math.max(1, A.priceForFull || 500)));
+    const nPhotos = Array.isArray(p.photos) ? p.photos.length : (Array.isArray(p.imgs) ? p.imgs.length : (p.img || p.photo ? 1 : 0));
+    const photos = Math.min(1, nPhotos / Math.max(1, A.photosForFull || 4));
+    return (S.condition || 0) * cond + (S.brand || 0) * brand + (S.price || 0) * price + (S.photos || 0) * photos;
+  }
+
   function score(p, ctx) {
     const cfg = ctx.cfg, W = cfg.weights || {};
     const created = toMs(p.createdAt);
@@ -222,10 +236,11 @@
       affinity: (W.affinity || 0) * aff,
       popularity: (W.popularity || 0) * pop,
       explore: (W.explore || 0) * explore,
+      appeal: (W.appeal || 0) * appeal(p, cfg),
       quality: -(W.quality || 0) * q.pen,
       seen: -(W.seen || 0) * seen,
     };
-    const total = parts.fresh + parts.affinity + parts.popularity + parts.explore + parts.quality + parts.seen;
+    const total = parts.fresh + parts.affinity + parts.popularity + parts.explore + parts.appeal + parts.quality + parts.seen;
     return {score: total, parts, why: q.why};
   }
 
