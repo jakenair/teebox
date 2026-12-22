@@ -53,6 +53,9 @@ const CATEGORY_PARCELS = {
   shoes: {length: "14", width: "10", height: "5", weight: "3"},
   balls: {length: "12", width: "8", height: "4", weight: "3"},
   bags: {length: "38", width: "14", height: "12", weight: "12"},
+  // A bare shaft ships in the wood box (founder 2026-12-21); it used to fall
+  // through to the 12 x 8 x 4 default, which no shaft fits.
+  shafts: {length: "48", width: "6", height: "6", weight: "2"},
 };
 
 // Default parcel: 12 x 8 x 4, 2 lb (unknown category).
@@ -226,7 +229,8 @@ function boxName(key) {
   if (k === PARTIAL_KEY) return boxName("clubs:partial");
   if (k.startsWith("clubs:") && SLIM_BOXES[k.slice(6)]) return SLIM_BOXES[k.slice(6)].short;
   const names = {bags: "Bag box", shoes: "Shoe box", apparel: "Apparel mailer",
-    accessories: "Accessories box", headcovers: "Headcover box", balls: "Ball box", default: "Small box"};
+    accessories: "Accessories box", headcovers: "Headcover box", balls: "Ball box", shafts: "Shaft box",
+    default: "Small box"};
   return names[k] || "Box";
 }
 

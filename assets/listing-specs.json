@@ -75,7 +75,8 @@
             "A",
             "R",
             "S",
-            "X"
+            "X",
+            "Not stated"
           ],
           "req": true
         },
@@ -169,7 +170,8 @@
             "A",
             "R",
             "S",
-            "X"
+            "X",
+            "Not stated"
           ],
           "req": true
         },
@@ -271,7 +273,8 @@
             "A",
             "R",
             "S",
-            "X"
+            "X",
+            "Not stated"
           ],
           "req": true
         },
@@ -377,7 +380,8 @@
             "A",
             "R",
             "S",
-            "X"
+            "X",
+            "Not stated"
           ],
           "req": true
         },
@@ -479,7 +483,8 @@
             "A",
             "R",
             "S",
-            "X"
+            "X",
+            "Not stated"
           ],
           "req": true
         },
@@ -598,6 +603,7 @@
             "R",
             "S",
             "X",
+            "Not stated",
             "Wedge"
           ],
           "req": true
@@ -665,7 +671,8 @@
             "37\"",
             "37.5\"",
             "38\"",
-            "49\""
+            "49\"",
+            "Other"
           ],
           "req": true
         },
@@ -753,7 +760,8 @@
             "R",
             "S",
             "X",
-            "TX"
+            "TX",
+            "Not stated"
           ],
           "req": true
         },

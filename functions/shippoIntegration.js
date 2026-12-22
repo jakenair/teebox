@@ -86,6 +86,7 @@ const FLAT_SHIPPING_CENTS = {
   accessories: 1200,  // $12
   balls: 1200,        // $12
   shoes: 1400,        // $14
+  shafts: 1000,       // $10  same as one driver in the wood box (founder 2026-12-21)
   // clubs, bags → flat by box, flatShippingCentsFor below (2026-12-21)
 };
 

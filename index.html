@@ -4702,6 +4702,10 @@ window.tbEvent = function (name, surface) {
   .card-seller-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .card-seller-avatar img.avatar-img { opacity: 0; transition: opacity .35s ease; animation: avatarReveal 0s linear 2s forwards; }
   .card-seller-avatar img.avatar-img.avatar-loaded { opacity: 1; animation: none; }
+  /* A loaded photo sits on off-white, not the green initials gradient, so a
+     transparent-PNG logo stays readable (2026-12-21). Initials keep the green. */
+  .profile-avatar:has(img.avatar-loaded), .chat-header-avatar:has(img.avatar-loaded),
+  .seller-id-avatar:has(img.avatar-loaded), .card-seller-avatar:has(img.avatar-loaded) { background: #FAF7F0; }
   .card-seller-name { font-size: 12px; font-weight: 600; color: var(--gray-700); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card-seller:hover .card-seller-name { text-decoration: underline; color: var(--green-700); }
   .chat-header-title { display: block; font-family: var(--font-display); font-size: 1.05rem; font-weight: 700; color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
