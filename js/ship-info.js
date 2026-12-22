@@ -224,7 +224,7 @@
     'clubs:iron42': [42, 4, 4, 2], 'clubs:iron48': [48, 4, 4, 3], 'clubs:wood48': [48, 6, 6, 4],
     'clubs:single': [48, 8, 8, 7], 'clubs:partial': [48, 10, 8, 12], 'clubs:partial48': [48, 8, 6, 9], 'clubs:full': [48, 14, 10, 22],
     bags: [38, 14, 12, 12], shoes: [14, 10, 5, 3], apparel: [12, 10, 1, 1], headcovers: [12, 10, 4, 1],
-    balls: [12, 8, 4, 3], accessories: [12, 10, 4, 2],
+    balls: [12, 8, 4, 3], accessories: [12, 10, 4, 2], shafts: [48, 6, 6, 2],
   };
   function maxBoxLine(key) {
     const b = BOXES[String(key || '')];
@@ -239,6 +239,7 @@
     apparel: ['Fold it flat with tags inside.', 'Seal it in a plastic bag to keep it dry.', 'Use a poly mailer about 12 × 10 in and press the air out.'],
     headcovers: ['Stuff it with paper so it keeps its shape.', 'Seal it in a plastic bag.', 'Use a small box or mailer up to 12 × 10 × 4 in.'],
     balls: ['Keep them in the sleeve or box, or bag loose balls together.', 'Add paper so they don’t rattle.', 'Use a box up to 12 × 8 × 4 in and 3 lb. Tape the bottom twice.'],
+    shafts: ['Wrap the tip and the butt end in bubble wrap.', 'Put the shaft in a tube or a long box so it can’t bend.', 'Use a box no larger than 48 × 6 × 6 in. Tape both ends.'],
     accessories: ['Wrap anything that can scratch or break.', 'Fill the empty space with paper.', 'Use a box up to 12 × 10 × 4 in and 2 lb.'],
   };
   function packingHtml(cat) {

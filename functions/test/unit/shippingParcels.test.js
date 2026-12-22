@@ -26,7 +26,9 @@ test("every category resolves to a parcel with all four numbers", () => {
   }
   assert.equal(SP.parcelForListing({cat: "clubs"}).key, "clubs:single");
   assert.equal(SP.parcelForListing({cat: "Bags"}).key, "bags");
-  assert.equal(SP.parcelForListing({cat: "shafts"}).key, "default", "shafts still have no box of their own (flagged)");
+  assert.equal(SP.parcelForListing({cat: "shafts"}).key, "shafts", "a bare shaft ships in its own 48 x 6 x 6 box (2026-12-21)");
+  assert.equal(SP.describeParcel(SP.parcelForKey("shafts")), "48 × 6 × 6 in, up to 2 lb");
+  assert.equal(require("../../shippoIntegration")._internal.flatShippingCentsFor({cat: "shafts"}), 1000);
 });
 
 test("classifier: seller pick wins", () => {
