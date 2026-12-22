@@ -7588,6 +7588,7 @@ const SHIP_PARCEL_HINTS = {
   accessories: { name: 'Accessories box', dims: '12 × 10 × 4 in, up to 2 lb' },
   headcovers: { name: 'Headcover box', dims: '12 × 10 × 4 in, up to 1 lb' },
   balls: { name: 'Ball box', dims: '12 × 8 × 4 in, up to 3 lb' },
+  shafts: { name: 'Shaft box', dims: '48 × 6 × 6 in, up to 2 lb' },
 };
 function soldBoxHint(o, listing) {
   let key = o && o.shippingParcelKey;
