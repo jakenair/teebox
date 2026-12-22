@@ -448,7 +448,8 @@
             "7",
             "8",
             "9",
-            "PW"
+            "PW",
+            "Not stated"
           ],
           "req": true
         },
@@ -683,7 +684,8 @@
           "options": [
             "Blade",
             "Mid-mallet",
-            "Mallet"
+            "Mallet",
+            "Not stated"
           ],
           "req": true
         },
@@ -746,7 +748,8 @@
             "Hybrid",
             "Iron",
             "Wedge",
-            "Putter"
+            "Putter",
+            "Not stated"
           ],
           "req": true
         },
@@ -937,7 +940,8 @@
             "13.5",
             "14",
             "14.5",
-            "15"
+            "15",
+            "Other"
           ],
           "req": true
         }
