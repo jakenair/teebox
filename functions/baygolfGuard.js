@@ -29,26 +29,52 @@ function visibleOther(x) {
 }
 
 // Other sellers' listings that the old app's newest-200 window no longer reaches.
-async function displaced(db) {
-  const win = await db.collection("listings").orderBy("createdAt", "desc").limit(WINDOW).get();
-  if (win.size < WINDOW) return {count: 0, ids: [], cutoff: null};
-  const cutoff = win.docs[win.size - 1].get("createdAt");
-  const inWin = new Set(win.docs.map((d) => d.id));
-  const older = await db.collection("listings")
-      .where("status", "in", ["active", "pending"]).where("createdAt", "<=", cutoff).get();
-  const ids = older.docs.filter((d) => !inWin.has(d.id) && visibleOther(d.data())).map((d) => d.id);
-  return {count: ids.length, ids, cutoff};
+//
+// 2026-12-23: this used to load every active listing older than the window, whole, on EVERY new
+// listing (about 4,300 documents after the Dec 21 import): the function ran out of its 256 MiB and
+// a 72-row upload queued hundreds of runs. Now:
+//   - a new listing (recentOnly) reads the newest WINDOW + CREATE_LOOKBACK listings, once. The
+//     listings a new one pushes out are the ones just past the window, so that is where it looks.
+//   - the hourly run still checks every older listing, a page at a time, keeping only the ids.
+// `win` (the window's own documents) is returned so the pick below needs no second read.
+const CREATE_LOOKBACK = 25;
+const PAGE = 500;
+async function displaced(db, {recentOnly = false} = {}) {
+  const snap = await db.collection("listings").orderBy("createdAt", "desc").limit(WINDOW + (recentOnly ? CREATE_LOOKBACK : 0)).get();
+  const win = snap.docs.slice(0, WINDOW);
+  if (win.length < WINDOW) return {count: 0, ids: [], cutoff: null, win};
+  const cutoff = win[win.length - 1].get("createdAt");
+  if (recentOnly) {
+    const ids = snap.docs.slice(WINDOW).filter((d) => visibleOther(d.data())).map((d) => d.id);
+    return {count: ids.length, ids, cutoff, win};
+  }
+  const inWin = new Set(win.map((d) => d.id));
+  const ids = [];
+  let after = null;
+  for (;;) {
+    let q = db.collection("listings").where("status", "in", ["active", "pending"]).where("createdAt", "<=", cutoff)
+        .orderBy("createdAt").orderBy("__name__").select("sellerId", "status", "photos", "ebaySourceItemId", "createdAt").limit(PAGE);
+    if (after) q = q.startAfter(after[0], after[1]);
+    const older = await q.get();
+    for (const d of older.docs) if (!inWin.has(d.id) && visibleOther(d.data())) ids.push(d.id);
+    if (older.size < PAGE) break;
+    const last = older.docs[older.size - 1];
+    after = [last.get("createdAt"), last.id];
+  }
+  return {count: ids.length, ids, cutoff, win};
 }
 
 // Oldest live listing that came from an import (never one the shop made by hand, never sold) AND sits
 // inside the old app's window (createdAt >= cutoff). Unpublishing one outside the window frees no slot, so
 // it would only hide the shop for nothing (12-09: imports can be dated below every other seller's listing).
-async function oldestImported(db, cutoff) {
+// 2026-12-23: taken from the window's documents (already read) instead of loading every active
+// listing of every imported shop: a listing inside the window is, by definition, one of those.
+async function oldestImported(db, cutoff, win) {
   const live = [];
-  for (const seller of EBAY_SELLERS) {
-    const snap = await db.collection("listings").where("sellerId", "==", seller.uid)
-        .where("status", "==", "active").get();
-    for (const doc of snap.docs) if (givesWay(doc.data())) live.push({doc, seller});
+  for (const doc of win || []) {
+    const x = doc.data();
+    const seller = ebaySeller(x.sellerId);
+    if (seller && x.status === "active" && givesWay(x)) live.push({doc, seller});
   }
   const cut = cutoff && cutoff.toMillis ? cutoff.toMillis() : null;
   const made = ({doc}) => doc.get("createdAt").toMillis();
@@ -62,14 +88,14 @@ async function oldestImported(db, cutoff) {
   return null;
 }
 
-async function runGuard(db, {trigger = "manual", FieldValue = admin.firestore.FieldValue} = {}) {
+async function runGuard(db, {trigger = "manual", FieldValue = admin.firestore.FieldValue, recentOnly = false} = {}) {
   const flag = (await db.doc("opsFlags/baygolfGuard").get()).data();
   if (flag && flag.enabled === false) return {skipped: "disabled"};
   const out = {trigger, unpublished: [], displacedBefore: 0, displacedAfter: 0, stuck: null};
-  let d = await displaced(db);
+  let d = await displaced(db, {recentOnly});
   out.displacedBefore = d.count;
   for (let i = 0; d.count > 0 && i < MAX_PER_RUN; i++) {
-    const pick = await oldestImported(db, d.cutoff);
+    const pick = await oldestImported(db, d.cutoff, d.win);
     if (!pick) { out.stuck = "no imported listing inside the old app's window (other sellers alone fill it)"; break; }
     const lref = pick.doc.ref;
     const moved = await db.runTransaction(async (tx) => {
@@ -87,7 +113,7 @@ async function runGuard(db, {trigger = "manual", FieldValue = admin.firestore.Fi
       await db.collection("baygolfGuardLog").add({at: FieldValue.serverTimestamp(), trigger, seller: pick.seller.key, listingId: lref.id,
         item: pick.row.get("item"), displacedIds: d.ids.slice(0, 20)});
     }
-    d = await displaced(db);
+    d = await displaced(db, {recentOnly});
   }
   out.displacedAfter = d.count;
   if (out.unpublished.length || out.stuck || out.displacedAfter) logger.info("baygolfGuard", out);
@@ -98,7 +124,7 @@ const baygolfGuardOnCreate = onDocumentCreated(
     {document: "listings/{listingId}", region: "us-central1", memory: "256MiB", timeoutSeconds: 120},
     async (event) => {
       if (!admin.apps.length) admin.initializeApp();
-      await runGuard(admin.firestore(), {trigger: `create:${event.params.listingId}`});
+      await runGuard(admin.firestore(), {trigger: `create:${event.params.listingId}`, recentOnly: true});
     });
 
 const baygolfGuardHourly = onSchedule(
