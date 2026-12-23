@@ -223,9 +223,43 @@ function parsePath(p) {
 let _cache = {at: 0, csv: "", rows: 0};
 
 /** objectPath -> generation for listing photos; empty on error (plain addresses). */
+// 2026-12-23: the plain getFiles() call asked Storage for the full record of
+// every photo file (about 117,000 after the Dec 21 import) in one go. The feed
+// stopped finishing inside its 60 s limit and the instance ran out of heap, so
+// TikTok got 503/504 for a day. Now: only the fields used, a page at a time,
+// and the seller folders read side by side.
+const LIST_PAGE = 1000;
+const LIST_PARALLEL = 8;
+const ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
+/** Every object under `prefix`, with only `fields` (e.g. "name,generation"). */
+async function listObjects(bucket, prefix, fields) {
+  const out = [];
+  let query = {prefix, autoPaginate: false, maxResults: LIST_PAGE, fields: `items(${fields}),nextPageToken`};
+  while (query) {
+    // The raw items: with a field list the File objects carry no metadata.
+    const [, next, resp] = await bucket.getFiles(query);
+    for (const it of (resp && resp.items) || []) out.push({name: it.name, metadata: it});
+    query = next || null;
+  }
+  return out;
+}
+/** The same, split by the first character after `prefix` and read LIST_PARALLEL at a time. */
+async function listObjectsWide(bucket, prefix, fields, list = listObjects) {
+  const parts = ID_CHARS.split("").map((c) => prefix + c);
+  const out = [];
+  let next = 0;
+  await Promise.all(Array.from({length: LIST_PARALLEL}, async () => {
+    while (next < parts.length) {
+      const part = parts[next++];
+      for (const f of await list(bucket, part, fields)) out.push(f);
+    }
+  }));
+  return out;
+}
+
 async function loadGenerations() {
   try {
-    const [files] = await admin.storage().bucket(BUCKET).getFiles({prefix: "listings/"});
+    const files = await listObjectsWide(admin.storage().bucket(BUCKET), "listings/", "name,generation");
     return new Map(files.map((f) => [f.name, String(f.metadata.generation || "")]));
   } catch (e) {
     logger.warn("tiktokCatalog: generations unavailable", {error: String(e && e.message || e)});
@@ -243,7 +277,7 @@ function staleCacheFiles(files, csv, now) {
 async function sweepCache(csv, now) {
   try {
     const bucket = admin.storage().bucket(BUCKET);
-    const [files] = await bucket.getFiles({prefix: CACHE_PREFIX});
+    const files = await listObjectsWide(bucket, CACHE_PREFIX, "name,timeCreated");
     const stale = staleCacheFiles(files.map((f) => ({name: f.name, createdMs: Date.parse(f.metadata.timeCreated) || now})), csv, now).slice(0, 200);
     await Promise.all(stale.map((n) => bucket.file(n).delete({ignoreNotFound: true})));
     if (stale.length) logger.info("tiktokCatalog: removed unused stored images", {count: stale.length});
@@ -255,14 +289,16 @@ async function sweepCache(csv, now) {
 async function serveCsv(req, res) {
   const now = Date.now();
   if (!_cache.csv || now - _cache.at > CACHE_SECONDS * 1000) {
+    const started = Date.now();
+    const generationsP = loadGenerations(); // the slow part: runs alongside the listing reads
     const listings = await F.loadListings();
     const [testSellers, blocks, generations] = await Promise.all([
-      F.loadTestSellers(), F.loadSellerBlocks(listings), loadGenerations()]);
+      F.loadTestSellers(), F.loadSellerBlocks(listings), generationsP]);
     const built = buildTikTokCsv(listings, {
       testSellers, blocks, now, bucketName: BUCKET, generations});
     await sweepCache(built.csv, now);
     _cache = {at: now, csv: built.csv, rows: built.rows};
-    logger.info("tiktokCatalog: rebuilt", {rows: built.rows, skipped: built.skipped,
+    logger.info("tiktokCatalog: rebuilt", {ms: Date.now() - started, photoFiles: generations.size, rows: built.rows, skipped: built.skipped,
       notReady: blocks.notReady.size, noShipFrom: blocks.noShipFrom.size});
   }
   res.set("Content-Type", "text/csv; charset=utf-8");
@@ -353,4 +389,5 @@ exports.tiktokCatalog = onRequest(
 exports._tiktok = {
   COLUMNS, REQUIRED, IMG_BASE, BUCKET, buildTikTokCsv, tiktokRow, cleanText, quoted, photoHash,
   listingObjectPath, imageUrl, imageKey, cachePath, staleCacheFiles, toFeedJpeg, parsePath,
+  listObjects, listObjectsWide, ID_CHARS,
 };

@@ -121,3 +121,24 @@ test("stored images: only unused ones older than 2 days are removed, never anyth
     {name: "listings/u1/abc/1.jpg", createdMs: old},
   ], csv, now), ["feed-cache/tiktok/gone/x.jpg"]);
 });
+
+// 2026-12-23: the photo listing is read a page at a time, with only the fields used.
+test("listObjects pages through with a field list and reads the raw items", async () => {
+  const {listObjects, listObjectsWide, ID_CHARS} = require("../../tiktokCatalog")._tiktok;
+  const calls = [];
+  const bucket = {getFiles: async (q) => {
+    calls.push(q);
+    const page = q.pageToken ? 2 : 1;
+    return [[{name: "x"}], page === 1 ? {...q, pageToken: "t2"} : null,
+      {items: [{name: `${q.prefix}file${page}.jpg`, generation: String(100 + page)}]}];
+  }};
+  const out = await listObjects(bucket, "listings/a", "name,generation");
+  assert.deepEqual(out.map((f) => [f.name, f.metadata.generation]), [["listings/afile1.jpg", "101"], ["listings/afile2.jpg", "102"]]);
+  assert.equal(calls[0].autoPaginate, false);
+  assert.equal(calls[0].fields, "items(name,generation),nextPageToken");
+  const seen = [];
+  const wide = await listObjectsWide(bucket, "listings/", "name", async (_b, prefix) => { seen.push(prefix); return [{name: prefix + "1", metadata: {}}]; });
+  assert.equal(wide.length, ID_CHARS.length);
+  assert.equal(new Set(seen).size, ID_CHARS.length, "each first character is read once");
+  assert.ok(seen.includes("listings/9") && seen.includes("listings/q"));
+});
