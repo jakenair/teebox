@@ -9185,6 +9185,8 @@ exports.baygolfGuardOnCreate = baygolfGuard.baygolfGuardOnCreate;
 exports.baygolfGuardHourly = baygolfGuard.baygolfGuardHourly;
 // 2026-12-09: eBay sync for the shops in lib/ebaySource (hot every 3 h, rest every 12 h; removes listings sold/ended on eBay).
 exports.baygolfEbaySync = require("./baygolfEbaySync").baygolfEbaySync;
+// 2026-12-23: hourly stock check for shops imported from a public Shopify list (Blake's). Report only until its flag says write.
+exports.blakeStockCheck = require("./blakeStockCheck").blakeStockCheck;
 
 // ─────────────────────────────────────────────────────────────
 // listingVaultSweep (scheduled, every 5 minutes)
