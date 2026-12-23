@@ -39,7 +39,10 @@ async function scanListingText(fields, uid) {
 }
 
 exports.bulkCreateListings = onCall(
-    {region: REGION, memory: "512MiB", timeoutSeconds: 120, concurrency: 20, maxInstances: 20,
+    // 2026-12-23: 512MiB ran out twice during one seller's 80-row upload (photo
+    // links are fetched and decoded in this function). 1GiB; deploy with
+    // scripts/deploy-fn.sh --memory=1Gi --cpu=1 bulkCreateListings.
+    {region: REGION, memory: "1GiB", cpu: 1, timeoutSeconds: 120, concurrency: 20, maxInstances: 20,
       secrets: [OPS_ALERT_WEBHOOK]},
     async (req) => {
       if (!req.auth) throw new HttpsError("unauthenticated", "Sign in to upload listings.");
@@ -48,7 +51,7 @@ exports.bulkCreateListings = onCall(
       const db = admin.firestore();
       const bucket = admin.storage().bucket("teebox-market.firebasestorage.app");
       try {
-        return await core.processBatch({
+        const result = await core.processBatch({
           db, auth: admin.auth(),
           FieldValue: admin.firestore.FieldValue, Timestamp: admin.firestore.Timestamp,
           scan: (fields) => scanListingText(fields, uid),
@@ -63,7 +66,10 @@ exports.bulkCreateListings = onCall(
           },
         }, {uid, uploadId: d.uploadId, rowsTotal: d.rowsTotal, fileName: d.fileName,
           aiAssist: d.aiAssist === true, rows: d.rows, dryRun: d.dryRun === true});
+        for (const r of core.rejectedRowsLog({uid, data: d, result})) logger.info("bulk upload: row refused", r);
+        return result;
       } catch (e) {
+        logger.warn("bulk upload: request refused", core.refusalLog({uid, data: d, error: e}));
         throw toHttps(e);
       }
     },

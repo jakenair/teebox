@@ -182,3 +182,21 @@ test("dry run validates with the server's own messages and creates nothing", asy
   assert.match(r.results[1].errors[0].message, /Condition must be one of/);
   assert.equal([...db.store.keys()].filter((k) => !k.startsWith("users/")).length, 0);
 });
+
+// 2026-12-23: five 400s with no reason in the logs.
+test("refusal logs carry ids, row numbers and field names, never what the seller typed", () => {
+  const data = {uploadId: "upload_abcdefghijkl", rowsTotal: 137, rows: [{rowNumber: 4, input: {title: "SECRET TITLE"}}, {rowNumber: "x"}, {rowNumber: 6}]};
+  const a = B.refusalLog({uid: "u1", data, error: new B.BulkError("failed-precondition", "Confirm the Seller Terms first.")});
+  assert.deepEqual(a, {uid: "u1", uploadId: "upload_abcdefghijkl", dryRun: false, rowNumbers: [4, 6], rowsTotal: 137,
+    code: "failed-precondition", reason: "Confirm the Seller Terms first."});
+  const b = B.refusalLog({uid: "u1", data: {uploadId: "<script>", rows: "nope"}, error: new Error("ECONNRESET 10.0.0.1 jake@example.com")});
+  assert.deepEqual([b.uploadId, b.rowNumbers, b.code, b.reason], [null, [], "internal", "unexpected error"]);
+  const rows = B.rejectedRowsLog({uid: "u1", data: {...data, dryRun: true}, result: {results: [
+    {rowNumber: 4, status: "invalid", errors: [{field: "spec:loft", message: "Loft must be one of: ..."}, {field: "category", message: "Unknown category \"SECRET TITLE\"."}]},
+    {rowNumber: 5, status: "ok"},
+    {rowNumber: 6, status: "failed", errors: [{field: "row", message: "Daily limit of 25 reached.", code: "daily-limit"}]}]}});
+  assert.deepEqual(rows, [
+    {uid: "u1", uploadId: "upload_abcdefghijkl", dryRun: true, rowNumber: 4, fields: ["spec:loft", "category"], codes: []},
+    {uid: "u1", uploadId: "upload_abcdefghijkl", dryRun: true, rowNumber: 6, fields: ["row"], codes: ["daily-limit"]}]);
+  assert.doesNotMatch(JSON.stringify([a, b, rows]), /SECRET|example\.com|10\.0\.0/);
+});

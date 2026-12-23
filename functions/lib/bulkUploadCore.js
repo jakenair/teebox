@@ -268,7 +268,31 @@ async function sweepPendingPhotos({db, FieldValue}, {olderThanMs, nowMs}) {
   return {swept, takenDown};
 }
 
+// What to log when a request or a row is refused (2026-12-23: five 400s with
+// no reason in the logs). Ids, row numbers, field names and our own fixed
+// messages only: never what the seller typed (validation messages can quote it).
+const rowNumbersOf = (rows) => (Array.isArray(rows) ? rows : []).slice(0, MAX_BATCH)
+    .map((r) => Number(r && r.rowNumber)).filter((n) => Number.isInteger(n) && n > 0 && n <= MAX_ROWS);
+const safeUploadId = (id) => (UPLOAD_ID_RE.test(String(id || "")) ? String(id) : null);
+function refusalLog({uid, data, error}) {
+  const d = data || {};
+  const known = error instanceof BulkError || error instanceof lc.ListingCreateError;
+  return {uid: uid || null, uploadId: safeUploadId(d.uploadId), dryRun: d.dryRun === true,
+    rowNumbers: rowNumbersOf(d.rows), rowsTotal: Number.isInteger(Number(d.rowsTotal)) ? Number(d.rowsTotal) : null,
+    code: known ? String(error.code) : "internal",
+    reason: known ? String(error.message).slice(0, 200) : "unexpected error"};
+}
+function rejectedRowsLog({uid, data, result}) {
+  const d = data || {};
+  return ((result && result.results) || []).filter((r) => r.status === "invalid" || r.status === "failed")
+      .map((r) => ({uid: uid || null, uploadId: safeUploadId(d.uploadId), dryRun: d.dryRun === true,
+        rowNumber: Number.isInteger(Number(r.rowNumber)) ? Number(r.rowNumber) : null,
+        fields: [...new Set((r.errors || []).map((e) => String(e.field || "row").slice(0, 40)))],
+        codes: [...new Set((r.errors || []).map((e) => e.code).filter(Boolean).map(String))]}));
+}
+
 module.exports = {
   processBatch, finishPhotos, sweepPendingPhotos, openUpload, screenRow, isOwnListingPhotoUrl,
+  refusalLog, rejectedRowsLog,
   BulkError, MAX_ROWS, MAX_BATCH, HOLD_SAMPLE,
 };

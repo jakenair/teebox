@@ -4,8 +4,9 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "abandonedDraftScheduler": {
-    "at": "2026-09-11",
-    "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
+    "region": "us-central1"
   },
   "adminTools": {
     "sha": "8291e7ed5d8debc8c265c7ee9dd6f3a56a7385ef",
@@ -96,8 +97,8 @@
     "note": "raw gcloud, topic teebox-budget-guard, env FUNCTION_SIGNATURE_TYPE=cloudevent GUARD_BUDGET_ID GUARD_EMAIL, RESEND_API_KEY"
   },
   "bulkCreateListings": {
-    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
-    "at": "2026-12-16",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "bulkPhotoSweep": {
@@ -280,8 +281,8 @@
     "region": "us-central1"
   },
   "finishBulkListings": {
-    "sha": "a6c8a9d6c34fd5beeae848c38dbd63fa7adba17f",
-    "at": "2026-12-16",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "freezeAccount": {
@@ -588,33 +589,33 @@
     "region": "us-central1"
   },
   "proCanceledEmail": {
-    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
-    "at": "2026-12-21",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "proDowngradedEmail": {
-    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
-    "at": "2026-12-21",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "proPaymentFailedEmail": {
-    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
-    "at": "2026-12-21",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "proPaymentRetryEmail": {
-    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
-    "at": "2026-12-21",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "proRenewalReminderScheduled": {
-    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
-    "at": "2026-12-21",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "proWelcomeEmail": {
-    "sha": "283d4d845790a819c418b531cb3e5082c5a024c6",
-    "at": "2026-12-21",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "publishShipFromHeld": {
@@ -773,8 +774,8 @@
     }
   },
   "reviewBulkUpload": {
-    "sha": "a3f4815441eede2aae4e2c20d86bacde5cecb162",
-    "at": "2026-12-03",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "reviewRequestScheduler": {
@@ -812,8 +813,8 @@
     "region": "us-central1"
   },
   "sellerApi": {
-    "sha": "6695017b3eccd946ef50b1994576ac33bb8c845e",
-    "at": "2026-12-17",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "sendBrandedPasswordReset": {
@@ -1104,8 +1105,8 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "welcomeOnFirstProfileWrite": {
-    "sha": "abd6ce9deefb39e83d81466de0f242f339b32d4f",
-    "at": "2026-12-08",
+    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "winBackScheduler": {
