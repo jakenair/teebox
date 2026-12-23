@@ -903,36 +903,70 @@ async function uploadFiles(listingId, files) {
   return urls;
 }
 
+// 2026-12-23: a batch whose request fails (a server crash, a dropped
+// connection) is sent again, never skipped. Sending a row twice is safe: the
+// server skips a row it already listed and finishes one it was part-way
+// through. Rows that still fail are shown with the reason and a button to try
+// them again. Smaller batches (5) keep each request short.
+const LIST_BATCH = 5, SEND_TRIES = 3, SEND_WAIT_MS = window.__tbBulkRetryWaitMs || [3000, 10000];
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const SEND_AGAIN = /internal|unavailable|deadline-exceeded|resource-exhausted|unknown|aborted|cancelled/;
+const sendAgain = (e) => !e || !e.code || SEND_AGAIN.test(String(e.code));
+async function sendBatch(chunk) {
+  let last;
+  for (let t = 0; t < SEND_TRIES; t++) {
+    if (t) await sleep(SEND_WAIT_MS[t - 1] || 10000);
+    try {
+      return (await call("bulkCreateListings")({ uploadId, rowsTotal: rows.length, fileName: ($("csvInput").files[0] || {}).name || "", aiAssist: $("aiToggle").checked, rows: chunk.map(payload) })).data;
+    } catch (e) { last = e; if (!sendAgain(e)) break; }
+  }
+  throw last;
+}
+// One result per row: a later try replaces the earlier result.
+function setResult(rec) {
+  const i = lastResults.findIndex((x) => x.row.rowNumber === rec.row.rowNumber);
+  if (i >= 0) lastResults[i] = rec; else lastResults.push(rec);
+}
+const canRetry = (x) => x.status === "failed" && x.again === true;
+
 $("goBtn").addEventListener("click", async () => {
   const list = rows.filter(ready);
   if (!list.length) return;
   $("goBtn").disabled = true; $("aiBtn").disabled = true; $("csvInput").disabled = true; $("photoInput").disabled = true;
   $("preset").disabled = true; $("fillBar").classList.add("hidden");
-  $("progressCard").classList.remove("hidden"); $("progressCard").scrollIntoView({ behavior: "smooth" });
   lastResults = rows.filter((r) => !ready(r)).map((r) => ({ row: r, status: "skipped", errors: rowProblems(r) }));
+  await listRows(list);
+});
+
+async function listRows(list) {
+  $("progressCard").classList.remove("hidden"); $("progressCard").scrollIntoView({ behavior: "smooth" });
+  $("doneRow").classList.add("hidden"); $("doneMsg").innerHTML = "";
   let done = 0, held = false;
   const step = () => { $("barFill").style.width = Math.round((done / list.length) * 100) + "%"; $("progressText").textContent = `${done} of ${list.length} rows processed`; };
   step();
-  for (let i = 0; i < list.length && !held; i += BATCH) {
-    const chunk = list.slice(i, i + BATCH);
+  for (let i = 0; i < list.length && !held; i += LIST_BATCH) {
+    const chunk = list.slice(i, i + LIST_BATCH);
     let res;
     try {
-      res = (await call("bulkCreateListings")({ uploadId, rowsTotal: rows.length, fileName: ($("csvInput").files[0] || {}).name || "", aiAssist: $("aiToggle").checked, rows: chunk.map(payload) })).data;
+      res = await sendBatch(chunk);
     } catch (e) {
-      for (const r of chunk) lastResults.push({ row: r, status: "failed", errors: [e.message || "Request failed"] });
+      const again = sendAgain(e);
+      const why = again ? `We couldn't finish this row after ${SEND_TRIES} tries (the server didn't answer). Nothing is lost: use "Try again" below.` : (e.message || "Request failed");
+      for (const r of chunk) setResult({ row: r, status: "failed", again, errors: [why] });
       done += chunk.length; step(); continue;
     }
     const finish = [];
     for (const x of res.results) {
       const r = chunk.find((c) => c.rowNumber === x.rowNumber);
       const rec = { row: r, status: x.status, listingId: x.listingId, errors: (x.errors || []).map((e) => e.message),
+        again: x.status === "failed",
         warnings: (x.photoErrors || []).map((e) => `Photo link failed (${e.message}): ${e.url}`) };
       if (x.takenDown) rec.warnings.push(x.takenDownReason === "needs-4-photos" ? "Not live: $300+ listings need 4 photos and fewer than 4 came through." : "Not live: no photo came through.");
-      if (x.status === "created" && x.awaitingFiles && !x.already) {
+      if (x.status === "created" && x.awaitingFiles) {
         try { finish.push({ listingId: x.listingId, urls: await uploadFiles(x.listingId, r.files), rec }); }
         catch (e) { rec.warnings.push("Photo upload failed: " + (e.message || e)); finish.push({ listingId: x.listingId, urls: [], rec }); }
       }
-      lastResults.push(rec);
+      setResult(rec);
     }
     if (finish.length) {
       try {
@@ -950,7 +984,7 @@ $("goBtn").addEventListener("click", async () => {
   dirty = false;
   if (isImport() && !held) { try { sessionStorage.removeItem(fillKey()); } catch (_e) { /* nothing saved */ } }
   showDone(held);
-});
+}
 
 function showDone(held) {
   const created = lastResults.filter((x) => x.status === "created");
@@ -961,6 +995,17 @@ function showDone(held) {
   else msg($("doneMsg"), live.length ? "ok" : "bad", `${live.length} listed and live. ${created.length - live.length ? (created.length - live.length) + " created but not live (photos). " : ""}${failed.length ? failed.length + " not listed. " : ""}Download the results for details.`);
   $("barFill").style.width = "100%";
   $("doneRow").classList.remove("hidden");
+  // Rows that failed while listing (not rows the check skipped): say which, and offer another try.
+  const again = lastResults.filter(canRetry).sort((a, b) => a.row.rowNumber - b.row.rowNumber);
+  let ab = $("retryBtn");
+  if (!ab) { ab = document.createElement("button"); ab.id = "retryBtn"; ab.type = "button"; ab.className = "btn";
+    ab.addEventListener("click", () => { const l = lastResults.filter(canRetry).map((x) => x.row).sort((a, b) => a.rowNumber - b.rowNumber); if (l.length) { ab.classList.add("hidden"); listRows(l); } });
+    $("doneRow").prepend(ab); }
+  ab.classList.toggle("hidden", !again.length || held);
+  if (again.length && !held) {
+    ab.textContent = `Try ${again.length} failed row${again.length === 1 ? "" : "s"} again`;
+    addMsg($("doneMsg"), "bad", `Not listed, row${again.length === 1 ? "" : "s"} ${again.map((x) => x.row.rowNumber).join(", ")}. The reason is next to each row below. Rows already listed are never listed twice.`);
+  }
   // Results table replaces the preview.
   const t = $("preview"); t.innerHTML = "<tr><th>Row</th><th>Title</th><th>Result</th></tr>";
   for (const x of lastResults.sort((a, b) => a.row.rowNumber - b.row.rowNumber)) {

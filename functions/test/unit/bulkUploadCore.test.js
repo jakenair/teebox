@@ -37,6 +37,7 @@ function fakeDb(seed) {
     runTransaction: async (fn) => fn({
       get: async (r) => snap(r.path),
       set: (r, d, o) => (o && o.merge ? apply(r.path, d, true) : store.set(r.path, {...d})),
+      create: (r, d) => { if (store.has(r.path)) throw new Error("exists"); store.set(r.path, {...d}); },
       update: (r, d) => apply(r.path, d, true),
     }),
   };
@@ -183,7 +184,53 @@ test("dry run validates with the server's own messages and creates nothing", asy
   assert.equal([...db.store.keys()].filter((k) => !k.startsWith("users/")).length, 0);
 });
 
-// 2026-12-23: five 400s with no reason in the logs.
+// 2026-12-23: a request that died mid-row (out of memory) left a listing with
+// no row record, and the page skipped the rest of the batch.
+test("a request that dies during a row's photos is finished on the retry, never listed twice", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}});
+  const never = new Promise(() => {});
+  let died = false;
+  const {d} = deps(db, {importPhoto: async ({listingId, index}) => {
+    if (!died && db.store.get("listings/" + listingId).title.endsWith(" 2")) { died = true; return never; }
+    return PHOTO("u1", listingId, index);
+  }});
+  const batch = [row(1), row(2), row(3)];
+  const first = B.processBatch(d, req(batch));
+  await Promise.race([first, new Promise((r) => setTimeout(r, 50))]); // the instance is gone; nothing more runs
+  const mid = [...db.store.keys()].filter((k) => k.startsWith("listings/"));
+  assert.equal(mid.length, 2, "rows 1 and 2 exist, row 3 was never reached");
+  const r2 = db.store.get("bulkUploads/upload_abcdefghijkl/rows/r2");
+  assert.equal(r2.status, "creating");
+  assert.ok(db.store.has("listings/" + r2.listingId), "the listing and its row record are written together");
+
+  const again = await B.processBatch(d, req(batch));
+  assert.deepEqual(again.results.map((x) => [x.status, !!x.already, !!x.resumed]),
+      [["created", true, false], ["created", false, true], ["created", false, false]]);
+  const all = [...db.store.entries()].filter(([k]) => k.startsWith("listings/"));
+  assert.equal(all.length, 3, "three rows, three listings");
+  assert.equal(new Set(all.map(([, v]) => v.title)).size, 3, "no duplicates");
+  assert.equal(again.results[1].listingId, r2.listingId, "the half-made listing was finished, not replaced");
+  assert.ok(all.every(([, v]) => v.photos.length === 1), "every listing has its photo");
+  assert.equal(db.store.get("users/u1/rateLimits/bulkListingCreate").count, 3, "the retry used no extra daily quota");
+  const third = await B.processBatch(d, req(batch));
+  assert.ok(third.results.every((x) => x.already), "a third send changes nothing");
+});
+
+test("a row created before its photo files arrived asks for them again on a retry", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}});
+  const {d} = deps(db);
+  const rows = [row(1, undefined)].map((x) => ({...x, photoUrls: [], photoFiles: 2}));
+  const a = await B.processBatch(d, req(rows));
+  assert.equal(a.results[0].awaitingFiles, 2);
+  const b = await B.processBatch(d, req(rows));
+  assert.equal(b.results[0].already, true);
+  assert.equal(b.results[0].awaitingFiles, 2, "still waiting: the browser is asked again");
+  await B.finishPhotos({db, FieldValue: FV}, {uid: "u1", uploadId: "upload_abcdefghijkl",
+    items: [{listingId: a.results[0].listingId, urls: [PHOTO("u1", a.results[0].listingId, 0)]}]});
+  const c = await B.processBatch(d, req(rows));
+  assert.equal(c.results[0].awaitingFiles, undefined, "attached: not asked again");
+});
+
 test("refusal logs carry ids, row numbers and field names, never what the seller typed", () => {
   const data = {uploadId: "upload_abcdefghijkl", rowsTotal: 137, rows: [{rowNumber: 4, input: {title: "SECRET TITLE"}}, {rowNumber: "x"}, {rowNumber: 6}]};
   const a = B.refusalLog({uid: "u1", data, error: new B.BulkError("failed-precondition", "Confirm the Seller Terms first.")});

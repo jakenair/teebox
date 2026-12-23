@@ -152,19 +152,29 @@ async function processRow(deps, {uid, cap, paymentReady, testAccount, uploadId, 
   const {db, FieldValue, Timestamp} = deps;
   const rowRef = db.doc(`bulkUploads/${uploadId}/rows/r${rowNumber}`);
   const prev = await rowRef.get();
-  if (prev.exists && prev.data().status === "created") {
-    const p = prev.data();
-    return {rowNumber, status: "created", listingId: p.listingId, importedUrls: p.importedUrls || [],
-      photoErrors: p.photoErrors || [], already: true};
-  }
-
   const photoUrls = (Array.isArray(row.photoUrls) ? row.photoUrls : []).map(String).filter(Boolean).slice(0, 10);
   const photoFiles = Math.max(0, Math.min(10, Number(row.photoFiles) || 0));
+  if (prev.exists && prev.data().status === "created") {
+    const p = prev.data();
+    const out = {rowNumber, status: "created", listingId: p.listingId, importedUrls: p.importedUrls || [],
+      photoErrors: p.photoErrors || [], already: true};
+    // The browser never sent this row's photo files (the request that created
+    // it failed on the way back): ask for them again.
+    if (photoFiles > 0 && p.listingId && (await db.doc(`bulkPendingPhotos/${p.listingId}`).get()).exists) out.awaitingFiles = photoFiles;
+    return out;
+  }
+  // 2026-12-23: the row's listing exists but the request died before its
+  // photos were done (out of memory, timeout). Finish THAT listing; never
+  // create a second one.
+  const resumeId = prev.exists && prev.data().status === "creating" && prev.data().listingId ?
+    String(prev.data().listingId) : null;
+
   const v = schema.validateListingInput({...(row.input || {}), photoCount: photoUrls.length + photoFiles});
-  if (!v.ok) {
+  if (!v.ok && !resumeId) {
     await rowRef.set({rowNumber, status: "failed", errors: v.errors, at: FieldValue.serverTimestamp()});
     return {rowNumber, status: "failed", errors: v.errors};
   }
+  if (resumeId) return finishRow(deps, {uid, uploadId, rowNumber, rowRef, listingId: resumeId, photoUrls, photoFiles, resumed: true});
 
   const upSnap = await db.doc(`bulkUploads/${uploadId}`).get();
   const upStatus = (upSnap.data() || {}).status;
@@ -195,14 +205,23 @@ async function processRow(deps, {uid, cap, paymentReady, testAccount, uploadId, 
 
   let listingId;
   try {
-    listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid, value: v.value, source: "csv", paymentReady, testAccount, nowMs: deps.nowMs});
+    // The row is marked "creating" with its listing id in the SAME write as
+    // the listing, so a request that dies after this point can be resumed and
+    // a listing can never exist without its row.
+    listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid, value: v.value, source: "csv", paymentReady, testAccount, nowMs: deps.nowMs,
+      withTx: async (tx, id) => { tx.set(rowRef, {rowNumber, status: "creating", listingId: id, at: FieldValue.serverTimestamp()}); }});
   } catch (e) {
     await lc.releaseBulkQuota({db, uid, n: 1});
     const err = {field: "row", message: String(e && e.message || e)};
     await rowRef.set({rowNumber, status: "failed", errors: [err], at: FieldValue.serverTimestamp()});
     return {rowNumber, status: "failed", errors: [err]};
   }
+  return finishRow(deps, {uid, uploadId, rowNumber, rowRef, listingId, photoUrls, photoFiles, resumed: false});
+}
 
+/** Photos + the row's final record, for a new listing or one being resumed. */
+async function finishRow(deps, {uid, uploadId, rowNumber, rowRef, listingId, photoUrls, photoFiles, resumed}) {
+  const {db, FieldValue} = deps;
   // Photo links: fetched one at a time, each with the SSRF guards.
   const importedUrls = [];
   const photoErrors = [];
@@ -214,7 +233,7 @@ async function processRow(deps, {uid, cap, paymentReady, testAccount, uploadId, 
     }
   }
 
-  const out = {rowNumber, status: "created", listingId, importedUrls, photoErrors};
+  const out = {rowNumber, status: "created", listingId, importedUrls, photoErrors, ...(resumed ? {resumed: true} : {})};
   if (photoFiles === 0) {
     const a = await lc.attachListingPhotos({db, FieldValue, uid, listingId, urls: importedUrls});
     out.photos = a.photos;
