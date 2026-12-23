@@ -81,13 +81,13 @@
     "region": "us-central1"
   },
   "baygolfGuardHourly": {
-    "sha": "943955b3aa10aab0354c8ad5309dbcb1d90751ba",
-    "at": "2026-12-16",
+    "sha": "aab488da6e0294355407597bddb535c7586d2b92",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "baygolfGuardOnCreate": {
-    "sha": "943955b3aa10aab0354c8ad5309dbcb1d90751ba",
-    "at": "2026-12-16",
+    "sha": "aab488da6e0294355407597bddb535c7586d2b92",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "budgetGuard": {
@@ -408,9 +408,13 @@
     "region": "us-central1"
   },
   "metaFeed": {
-    "sha": "c50e20a8b79f36429900159db7cd720d1c59ee97",
-    "at": "2026-11-25",
-    "region": "us-central1"
+    "sha": "aab488da6e0294355407597bddb535c7586d2b92",
+    "at": "2026-12-23",
+    "region": "us-central1",
+    "flags": {
+      "memory": "512Mi",
+      "cpu": "1"
+    }
   },
   "moderateImage": {
     "at": "2026-05-15",
@@ -583,8 +587,8 @@
     "sha": "abdeaf622eae4f5b34602997bc61d87b48a124fd"
   },
   "payoutSetupReminders": {
-    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
-    "at": "2026-12-16",
+    "sha": "aab488da6e0294355407597bddb535c7586d2b92",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "photoGapAuditMonthly": {
@@ -1070,8 +1074,8 @@
     "region": "us-central1"
   },
   "tiktokCatalog": {
-    "sha": "26ee987e4b99bf1bd7527c0c049c1768db10c794",
-    "at": "2026-11-24",
+    "sha": "aab488da6e0294355407597bddb535c7586d2b92",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "tiktokFeed": {
