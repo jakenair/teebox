@@ -10188,9 +10188,8 @@ const __sellerPath = (location.pathname.match(/^\/seller\/([A-Za-z0-9_\-]+)\/?$/
 // so the banner may take a few seconds to flip from "Upgrade" → "Pro".
 if (__checkoutQ === 'pro_success') {
   setTimeout(async () => {
-    if (typeof showToast === 'function') {
-      showToast("You're on Pro Seller. Your fee is a flat 8.5%. Welcome aboard.", 'success');
-    }
+    // The welcome toast (6% fee) is shown by the Pro block further down, which
+    // also strips ?checkout=. A second toast here used to say 8.5% (2026-12-23).
     // L2: force a token refresh + banner re-render so the user immediately
     // sees their new Pro status. Without this, the banner still reads the
     // pre-webhook tier='free' until the user navigates away. The webhook
@@ -10207,15 +10206,6 @@ if (__checkoutQ === 'pro_success') {
       }
     } catch (_e) { /* swallow */ }
   }, 600);
-  // Strip the param off the URL so a refresh doesn't re-fire the toast.
-  try { history.replaceState({}, '', location.pathname); } catch (_e) {}
-} else if (__checkoutQ === 'pro_cancel') {
-  setTimeout(() => {
-    if (typeof showToast === 'function') {
-      showToast('Upgrade canceled. You can try again anytime from My Shop.');
-    }
-  }, 600);
-  try { history.replaceState({}, '', location.pathname); } catch (_e) {}
 }
 if (__launch || __action || __brandQ || __listingQ || __orderQ || __sellerQ || __sellerPath) {
   setTimeout(() => {
