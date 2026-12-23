@@ -97,7 +97,7 @@
     "note": "raw gcloud, topic teebox-budget-guard, env FUNCTION_SIGNATURE_TYPE=cloudevent GUARD_BUDGET_ID GUARD_EMAIL, RESEND_API_KEY"
   },
   "bulkCreateListings": {
-    "sha": "7d38bd55e1bbedff4af26bbb64c38910703e377a",
+    "sha": "95cc9164a26f688096e8d2045f06407653669049",
     "at": "2026-12-23",
     "region": "us-central1",
     "flags": {
@@ -541,8 +541,8 @@
     "region": "us-central1"
   },
   "onPayoutReleasedEmail": {
-    "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
-    "at": "2026-12-16",
+    "sha": "f133815103a7806ad13b9bad5029dbf0dd5579a2",
+    "at": "2026-12-23",
     "region": "us-central1"
   },
   "onPriceDropEventEmail": {
@@ -622,7 +622,7 @@
     "region": "us-central1"
   },
   "proWelcomeEmail": {
-    "sha": "7693528c589b59955b918e0e89a5fca78efaa7de",
+    "sha": "fdfa6f9ce1c2a8d04437225273c72412c29f3c06",
     "at": "2026-12-23",
     "region": "us-central1"
   },
