@@ -70,7 +70,7 @@ function subject() {
 
 function previewText({user} = {}) {
   const first = (user && (user.firstName || user.displayName)) || "Welcome";
-  return `${first}, your lower Pro Seller fee rate is now active.`.slice(0, 90);
+  return `${first}, your 6% Pro Seller fee is now active.`.slice(0, 90);
 }
 
 module.exports = ProWelcome;

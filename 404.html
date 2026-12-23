@@ -37,7 +37,8 @@
     // deep link the app handles (?prefs=email; sign-in first for guests).
     // Pro emails sent before 2026-12-23 link /account?tab=billing: that's the
     // Pro card in My Shop, not email preferences.
-    if (/^\/account\/?$/.test(path) && /[?&]tab=billing\b/.test(location.search)) {
+    // "Funds released" emails sent before 2026-12-23 link /account?tab=payouts: payouts are in My Shop too.
+    if (/^\/account\/?$/.test(path) && /[?&]tab=(billing|payouts)\b/.test(location.search)) {
       location.replace('/?view=shop');
       return;
     }

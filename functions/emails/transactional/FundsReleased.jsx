@@ -3,7 +3,7 @@ const {Base, Button, H1, P} = require("../layout/Base");
 
 function FundsReleased({order = {}, seller = {}, payout = {}}) {
   const amount = formatUsd(payout.amountCents || order.sellerPayoutCents);
-  const url = `https://teeboxmarket.com/account?tab=payouts`;
+  const url = `https://teeboxmarket.com/?view=shop`;
   const eta = payout.arrivalDate || "1–2 business days";
 
   return (
