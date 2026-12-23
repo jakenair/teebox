@@ -437,7 +437,10 @@ function jpegImageUrl(l, u) {
 }
 
 exports.metaFeed = onRequest(
-    {...FEED_OPTS, secrets: [META_FEED_TOKEN]},
+    // 2026-12-23: 256MiB was exceeded after every hourly run once the catalog
+    // passed 4,000 listings (the whole catalog is held to build the file).
+    // Deploy with scripts/deploy-fn.sh --memory=512Mi --cpu=1 metaFeed.
+    {...FEED_OPTS, memory: "512MiB", cpu: 1, secrets: [META_FEED_TOKEN]},
     feedHandler({secret: META_FEED_TOKEN, name: "metaFeed", filename: "meta-feed.csv", rowOpts: {imageUrl: jpegImageUrl}}),
 );
 
