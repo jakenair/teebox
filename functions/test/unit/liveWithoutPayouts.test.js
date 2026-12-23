@@ -785,3 +785,18 @@ test("reminders: a seller who turns ready is cancelled and never sent to, by eit
   assert.equal(calls.push.length + calls.email.length, 0);
   assert.match(src("listFirst.js"), /runReminderSweep\(\{[\s\S]{0,300}onSellerReady: onSellerChargesReady,[\s\S]{0,200}isTestUid: \(uid\) => tl\.isTestUid\(uid, tctx\),/);
 });
+
+// 2026-12-23: the live scan stopped at 2,000 listings; with 4,000+ live, sellers past that were never looked at.
+test("reminders: the sweep pages through every live listing, past the first 2,000", async () => {
+  const seed = {"users/big": {stripeChargesEnabled: true}, "users/late": {}};
+  for (let i = 0; i < pr.SWEEP_SCAN_LIMIT * 2 + 5; i++) {
+    seed["listings/a" + String(i).padStart(5, "0")] = {sellerId: "big", status: "active", title: "Shop item", createdAt: ts(R0 - D)};
+  }
+  seed["listings/zzz"] = {sellerId: "late", status: "active", title: "Late Driver", createdAt: ts(R0 - H)}; // last in id order
+  const f = fakeFirestore(seed);
+  const calls = {push: [], email: []};
+  const sum = await pr.runReminderSweep({deps: remDeps(f, calls), nowMs: R0});
+  assert.equal(sum.scanned, pr.SWEEP_SCAN_LIMIT * 2 + 6, "every live listing was read");
+  assert.deepEqual([sum.sellers, sum.unready, sum.sent], [2, 1, 1], "the seller past the old limit is found and reminded");
+  assert.equal(calls.push[0].uid, "late");
+});

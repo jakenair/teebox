@@ -578,14 +578,15 @@ async function runReminderForSeller(uid, opts = {}) {
   return {uid, sent: false, reason: "no-channel", stage};
 }
 
-const SWEEP_SCAN_LIMIT = 2000;
+const SWEEP_SCAN_LIMIT = 2000; // listings per page
+const SWEEP_MAX_PAGES = 100; // a runaway stop (200,000 live listings), not a working limit
 
 /**
  * The scheduled pass (payoutSetupReminders, every 30 min). Finds every seller
  * who can't take payment and has a listing that waits on payouts, whatever
  * the listing's age, and sends whichever reminder is due.
  *
- * Reads per run: every live listing (up to SWEEP_SCAN_LIMIT) and every hidden
+ * Reads per run: every live listing (in pages of SWEEP_SCAN_LIMIT) and every hidden
  * / awaiting_payouts listing (up to 1000), as projections; up to 500 open
  * listingInterest rows; one users doc per distinct seller found; one
  * payoutReminders doc per seller who can't take payment; config/listFirst.
@@ -634,15 +635,23 @@ async function runReminderSweep(opts = {}) {
   }
   try {
     // Every live listing, whatever its age. Single-field index only.
-    const live = await db.collection("listings")
-        .where("status", "==", "active")
-        .select(...FIELDS)
-        .limit(SWEEP_SCAN_LIMIT).get();
-    summary.scanned += live.size;
-    if (live.size >= SWEEP_SCAN_LIMIT) {
-      deps.logger.warn(`[payoutReminders] live scan hit its limit (${SWEEP_SCAN_LIMIT}); some sellers were not looked at`);
+    // 2026-12-23: read in pages until there are no more. It used to stop at
+    // the first SWEEP_SCAN_LIMIT listings, so with 4,000+ live some sellers
+    // were never looked at.
+    let last = null;
+    for (let page = 0; page < SWEEP_MAX_PAGES; page++) {
+      let q = db.collection("listings").where("status", "==", "active")
+          .orderBy("__name__").select(...FIELDS).limit(SWEEP_SCAN_LIMIT);
+      if (last) q = q.startAfter(last);
+      const live = await q.get();
+      summary.scanned += live.size;
+      live.docs.forEach((d) => add(d, {status: "active"}));
+      if (live.size < SWEEP_SCAN_LIMIT) { last = null; break; }
+      last = live.docs[live.docs.length - 1].id; // the document id: what "__name__" orders by
     }
-    live.docs.forEach((d) => add(d, {status: "active"}));
+    if (last) {
+      deps.logger.error(`[payoutReminders] live scan stopped after ${SWEEP_MAX_PAGES} pages of ${SWEEP_SCAN_LIMIT}; some sellers were not looked at`);
+    }
   } catch (e) {
     deps.logger.error("[payoutReminders] live scan failed", e);
   }
@@ -711,5 +720,5 @@ module.exports = {
   NEW_CYCLE_MIN_SHIFT_MS, needsNewCycle, newCycleLog, mayBeDue,
   dueStage, isQuietNow, quietWindowFor, localMinutes, itemLabel, copyFor, legacyCopyFor, shortDate,
   pickListing, anchorFrom, realViews7d,
-  runReminderForSeller, runReminderSweep, SWEEP_SCAN_LIMIT, cancelReminders, awaitingListings,
+  runReminderForSeller, runReminderSweep, SWEEP_SCAN_LIMIT, SWEEP_MAX_PAGES, cancelReminders, awaitingListings,
 };
