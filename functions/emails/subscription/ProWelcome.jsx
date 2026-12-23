@@ -15,8 +15,8 @@ const GRAY_600 = "#4b5563";
 
 function ProWelcome({user = {}} = {}) {
   const firstName = user.firstName || user.displayName || "golfer";
-  const dashboardUrl = "https://teeboxmarket.com/shop/dashboard";
-  const manageUrl = "https://teeboxmarket.com/account?tab=billing";
+  const dashboardUrl = "https://teeboxmarket.com/?view=shop";
+  const manageUrl = "https://teeboxmarket.com/?view=shop";
 
   return (
     <Base
@@ -26,8 +26,8 @@ function ProWelcome({user = {}} = {}) {
     >
       <H1>Welcome to Pro Seller</H1>
       <P>
-        Thanks for upgrading, {firstName}. Your lower Pro Seller fee rate
-        now applies to every new sale, effective immediately.
+        Thanks for upgrading, {firstName}. Your 6% Pro Seller fee now
+        applies to every new sale.
       </P>
 
       <Section
@@ -43,18 +43,17 @@ function ProWelcome({user = {}} = {}) {
           Pro Seller benefits
         </Text>
         <Text style={{margin: "8px 0 0", fontSize: "15px", lineHeight: "22px"}}>
-          - Lower seller fee than the free plan<br />
-          - Pro badge on your listings + profile<br />
-          - Priority placement in search results<br />
-          - Up to 50 active listings (vs. 10)<br />
-          - Saved-search alerts up to every 15 minutes
+          - 6% seller fee instead of 8.5% (minimum $1.70 a sale, never more
+          than the standard fee)<br />
+          - Pro Seller badge on your listings and storefront<br />
+          - Direct support at support@teeboxmarket.com
         </Text>
       </Section>
 
       <Button href={dashboardUrl}>Go to your seller dashboard</Button>
 
       <P muted>
-        Your subscription renews monthly at $19.99. You can pause or cancel
+        Your subscription renews monthly at $19.99. You can cancel
         any time from{" "}
         <a href={manageUrl} style={{color: GRAY_600, textDecoration: "underline"}}>
           Manage subscription

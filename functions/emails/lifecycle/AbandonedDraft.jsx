@@ -12,7 +12,7 @@ const {Base, Button, H1, P} = require("../layout/Base");
 
 function AbandonedDraft({user = {}, draft = {}}) {
   const title = draft.title || "your draft";
-  const url = `https://teeboxmarket.com/sell?draft=${draft.id || ""}`;
+  const url = `https://teeboxmarket.com/?sell=1`;
   return (
     <Base
       preview="You started a listing yesterday. Finish it in 60 seconds."

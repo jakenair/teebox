@@ -12,7 +12,7 @@ const RED_700 = "#b91c1c";
 
 function ProPaymentFailed({user = {}} = {}) {
   const firstName = user.firstName || user.displayName || "there";
-  const billingUrl = "https://teeboxmarket.com/account?tab=billing";
+  const billingUrl = "https://teeboxmarket.com/?view=shop";
 
   return (
     <Base

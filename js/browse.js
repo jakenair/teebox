@@ -98,7 +98,7 @@
     const n = parseFloat(raw);
     return Number.isFinite(n) ? String(n) : (/^other$/i.test(raw) ? 'Other' : '');
   };
-  const LOFT_RANGE = { driver: [7, 13, 0.5], fairway: [13, 21, 0.5], hybrid: [16, 28, 0.5], wedge: [40, 64, 1] };
+  const LOFT_RANGE = { driver: [7, 16, 0.5], fairway: [12, 28, 0.5], hybrid: [16, 34, 0.5], wedge: [40, 64, 1] };
   const loftLabel = (v) => (v === 'Other' ? 'Other' : v + '°');
   const loftOn = (f) => !!f.loft && (SPEC_FILTERS[f.cat] || []).includes('loft');
   // 2026-12-14: results come from the searchListings function (js/search.js),

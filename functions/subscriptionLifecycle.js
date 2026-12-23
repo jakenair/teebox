@@ -66,12 +66,14 @@ const STAMP = Object.freeze({
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────
 
-/** Lazy-load a JSX template; falls back to null + a text-only HTML stub. */
+/** Lazy-load a compiled template. Node can't require .jsx, so this must be
+ *  emails-build/ (npm run build:emails), like every other email module. Until
+ *  2026-12-23 it pointed at emails/ and sellers got a placeholder instead. */
 function loadTemplate(name) {
   try {
-    return require(`./emails/subscription/${name}`);
+    return require(`./emails-build/subscription/${name}`);
   } catch (e) {
-    logger.warn(`subscriptionLifecycle: template ${name} not loaded`, e.message);
+    logger.error(`subscriptionLifecycle: template ${name} not loaded`, e.message);
     return null;
   }
 }
@@ -162,18 +164,18 @@ async function sendOnceAndStamp({
       );
     }
   }
-  const fallbackHtml = react ?
-    null :
-    `<!doctype html><html><body><p>TeeBox: ${
-      subject || templateName
-    }</p><p>(JSX stub — compile templates to upgrade.)</p></body></html>`;
-  if (!subject) subject = `TeeBox: ${templateName}`;
+  // Never send a placeholder to a seller. No stamp either, so the email can
+  // still go out once the template is fixed.
+  if (!react) {
+    logger.error(`subscriptionLifecycle: ${templateName} NOT sent to ${uid}: no template`);
+    return {skipped: true, reason: "no-template"};
+  }
+  if (!subject) subject = "Your TeeBox Pro Seller plan";
 
   const result = await sendEmail({
     to,
     subject,
     react,
-    html: fallbackHtml,
     category: CATEGORIES.TRANSACTIONAL,
     uid,
     template: templateName,

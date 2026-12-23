@@ -12,7 +12,7 @@ const {Section, Text} = require("@react-email/components");
 function SignupWelcome({user = {}}) {
   const firstName = user.firstName || user.displayName || "golfer";
   const browseUrl = "https://teeboxmarket.com";
-  const sellUrl = "https://teeboxmarket.com/sell";
+  const sellUrl = "https://teeboxmarket.com/?sell=1";
 
   return (
     <Base

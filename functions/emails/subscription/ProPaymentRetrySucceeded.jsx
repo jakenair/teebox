@@ -7,7 +7,7 @@ const {Base, Button, H1, P} = require("../layout/Base");
 
 function ProPaymentRetrySucceeded({user = {}} = {}) {
   const firstName = user.firstName || user.displayName || "golfer";
-  const dashboardUrl = "https://teeboxmarket.com/shop/dashboard";
+  const dashboardUrl = "https://teeboxmarket.com/?view=shop";
 
   return (
     <Base

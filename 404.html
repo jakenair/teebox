@@ -35,6 +35,17 @@
     // Email footers since May 2026 link /account?tab=email ("manage
     // preferences"), which never existed: send it to the email-preferences
     // deep link the app handles (?prefs=email; sign-in first for guests).
+    // Pro emails sent before 2026-12-23 link /account?tab=billing: that's the
+    // Pro card in My Shop, not email preferences.
+    if (/^\/account\/?$/.test(path) && /[?&]tab=billing\b/.test(location.search)) {
+      location.replace('/?view=shop');
+      return;
+    }
+    // Welcome emails sent before 2026-12-23 link /sell, which never existed.
+    if (/^\/sell\/?$/.test(path)) {
+      location.replace('/?sell=1');
+      return;
+    }
     if (/^\/account\/?$/.test(path)) {
       location.replace('/?prefs=email');
       return;

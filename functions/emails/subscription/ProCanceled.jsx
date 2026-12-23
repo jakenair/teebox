@@ -12,7 +12,7 @@ const GRAY_600 = "#4b5563";
 function ProCanceled({user = {}, subscription = {}} = {}) {
   const firstName = user.firstName || user.displayName || "there";
   const endsOn = subscription.endsOnLabel || "your renewal date";
-  const billingUrl = "https://teeboxmarket.com/account?tab=billing";
+  const billingUrl = "https://teeboxmarket.com/?view=shop";
 
   return (
     <Base
@@ -41,7 +41,7 @@ function ProCanceled({user = {}, subscription = {}} = {}) {
         <Text style={{margin: "6px 0 0", fontSize: "14px", lineHeight: "20px"}}>
           - Seller fee returns to the standard rate on new sales<br />
           - Pro badge is removed from your listings + profile<br />
-          - Active listings stay live but new listings cap at 10
+          - Your active listings stay live
         </Text>
       </Section>
 

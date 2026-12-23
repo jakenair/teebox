@@ -15,7 +15,7 @@ function ProRenewalReminder({user = {}, renewal = {}} = {}) {
   const cardBrand = renewal.cardBrand || "card";
   const cardLast4 = renewal.cardLast4 ? `ending in ${renewal.cardLast4}` : "on file";
   const amount = renewal.amountLabel || "$19.99";
-  const manageUrl = "https://teeboxmarket.com/account?tab=billing";
+  const manageUrl = "https://teeboxmarket.com/?view=shop";
 
   return (
     <Base

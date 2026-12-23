@@ -12,7 +12,7 @@ const GRAY_600 = "#4b5563";
 
 function ProDowngraded({user = {}} = {}) {
   const firstName = user.firstName || user.displayName || "there";
-  const upgradeUrl = "https://teeboxmarket.com/account?tab=billing";
+  const upgradeUrl = "https://teeboxmarket.com/?view=shop";
 
   return (
     <Base
