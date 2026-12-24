@@ -175,8 +175,8 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "98f3646f9136af24a8e184240ee6745955edcfed",
-    "at": "2026-12-22",
+    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
+    "at": "2026-12-24",
     "region": "us-central1"
   },
   "createShippingLabel": {
@@ -333,8 +333,8 @@
     "sha": null
   },
   "getShippingEstimate": {
-    "sha": "98f3646f9136af24a8e184240ee6745955edcfed",
-    "at": "2026-12-22",
+    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
+    "at": "2026-12-24",
     "region": "us-central1"
   },
   "getShippingFeatureFlag": {
@@ -343,8 +343,8 @@
     "sha": null
   },
   "getShippingQuote": {
-    "sha": "98f3646f9136af24a8e184240ee6745955edcfed",
-    "at": "2026-12-22",
+    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
+    "at": "2026-12-24",
     "region": "us-central1"
   },
   "getStripeAccountStatus": {
@@ -811,6 +811,11 @@
     "at": "2026-11-23",
     "region": "us-central1"
   },
+  "saveCartReminder": {
+    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
+    "at": "2026-12-24",
+    "region": "us-central1"
+  },
   "savedSearchMatchSchedulerV2": {
     "at": "2026-09-11",
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
@@ -832,6 +837,11 @@
   "sendBrandedVerification": {
     "sha": "f9b42aa197603968b6e5f9bc1d52f362105723c6",
     "at": "2026-11-13",
+    "region": "us-central1"
+  },
+  "sendCartReminders": {
+    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
+    "at": "2026-12-24",
     "region": "us-central1"
   },
   "sendMessage": {
@@ -1084,8 +1094,8 @@
     "region": "us-central1"
   },
   "updateCheckoutShipping": {
-    "sha": "98f3646f9136af24a8e184240ee6745955edcfed",
-    "at": "2026-12-22",
+    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
+    "at": "2026-12-24",
     "region": "us-central1"
   },
   "updateEmailPreferences": {
