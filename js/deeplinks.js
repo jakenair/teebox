@@ -281,7 +281,8 @@
     else setTimeout(loadAll, 200);
   }
   // ── Listing share links (2026-12-24) ───────────────────────────────────
-  // A shared listing link is https://teeboxmarket.com/listing/<id>/, the page
+  // A shared listing link is https://teeboxmarket.com/s/<id>/ (a copy of the
+  // /listing/<id>/ page at a path the installed app does not claim), the page
   // with that listing's own photo, name and price in its preview. A new listing
   // has no page until the next publish (every 2 hours), so the listing sheet
   // asks once, when it opens, whether the page exists; Share uses the old
@@ -293,7 +294,7 @@
       if (!/^[A-Za-z0-9_-]{6,64}$/.test(k) || k in pageKnown) return;
       pageKnown[k] = false;
       try {
-        fetch('https://teeboxmarket.com/listing/' + encodeURIComponent(k) + '/', { method: 'HEAD', cache: 'no-store' })
+        fetch('https://teeboxmarket.com/s/' + encodeURIComponent(k) + '/', { method: 'HEAD', cache: 'no-store' })
           .then(function (r) { pageKnown[k] = !!(r && r.ok); })
           .catch(function () { pageKnown[k] = false; });
       } catch (_) { /* old link */ }
@@ -302,7 +303,7 @@
       const k = String(id || '');
       const tags = 'utm_source=seller_share&utm_medium=share&utm_campaign=listing';
       return pageKnown[k] === true
-        ? 'https://teeboxmarket.com/listing/' + encodeURIComponent(k) + '/?' + tags
+        ? 'https://teeboxmarket.com/s/' + encodeURIComponent(k) + '/?' + tags
         : 'https://teeboxmarket.com/?listing=' + encodeURIComponent(k) + '&' + tags;
     },
   };
@@ -313,7 +314,7 @@
     try {
       const u = new URL(String(href || ''));
       if (!/(^|\.)teeboxmarket\.com$/.test(u.hostname)) return;
-      const lid = (u.pathname.match(/^\/listing\/([A-Za-z0-9_-]{6,64})\/?$/) || [])[1] || u.searchParams.get('listing');
+      const lid = (u.pathname.match(/^\/(?:listing|s)\/([A-Za-z0-9_-]{6,64})\/?$/) || [])[1] || u.searchParams.get('listing');
       const sid = (u.pathname.match(/^\/seller\/([A-Za-z0-9_-]+)\/?$/) || [])[1] || u.searchParams.get('seller');
       let tries = 0;
       const go = function () {

@@ -190,6 +190,13 @@ export const brandSlug = (b) => String(b || "").toLowerCase().replace(/&/g, " ")
 const hubExists = (slug) => !!slug && existsSync(`brand/${slug}.html`);
 
 /** Sold 30+ days ago (by updatedAt; a sold listing with no date counts as old). Pure. */
+/** The /s/<id>/ share copy of a listing page: always noindex; canonical stays /listing/<id>/. */
+export function sharePage(l, now = Date.now()) {
+  const html = listingPage(l, now);
+  return html.includes('<meta name="robots" content="noindex" />') ? html :
+    html.replace('<meta name="theme-color"', '<meta name="robots" content="noindex" />\n<meta name="theme-color"');
+}
+
 export function soldNoindex(l, now = Date.now()) {
   if (l.status !== "sold") return false;
   const t = Date.parse(l.updatedAt || "");
@@ -433,6 +440,12 @@ async function main(argv) {
   for (const l of listings) {
     mkdirSync(`${out}/listing/${l.id}`, { recursive: true });
     writeFileSync(`${out}/listing/${l.id}/index.html`, listingPage(l, now));
+    // 2026-12-24 share copy: the same page at /s/<id>/, a path the iOS app does
+    // not claim (it claims /listing/*), so a shared link shows this listing's
+    // preview and opens in the browser. Not indexed, not in the sitemap; its
+    // canonical is the /listing/ page.
+    mkdirSync(`${out}/s/${l.id}`, { recursive: true });
+    writeFileSync(`${out}/s/${l.id}/index.html`, sharePage(l, now));
   }
   writeFileSync(`${out}/sitemap-pages.xml`, pagesXml);
   writeFileSync(`${out}/sitemap-listings.xml`, listingsXml);
