@@ -202,6 +202,13 @@ export function listingPage(l, now = Date.now()) {
   const name = esc(l.title);
   const brand = esc(l.brand);
   const desc = esc((l.desc || `${l.brand} ${l.title} — used golf gear on TeeBox.`).slice(0, 155));
+  // 2026-12-24: link previews (iMessage, Facebook) lead with the price and
+  // condition; the search description above is unchanged.
+  const askNum = Number(l.ask);
+  const priceText = Number.isFinite(askNum) && askNum > 0 ?
+    "$" + askNum.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(askNum) ? 0 : 2, maximumFractionDigits: 2 }) : "";
+  const lead = [l.status === "active" || l.status === "pending" ? priceText : "Sold", l.condition || ""].filter(Boolean).join(" · ");
+  const ogDesc = esc(((lead ? lead + " · " : "") + (l.desc || `${l.brand} ${l.title} — used golf gear on TeeBox.`)).slice(0, 155));
   const url = `${SITE}/listing/${l.id}/`;
   const okPhoto = (u) => !!u && /^https:\/\/(firebasestorage\.googleapis\.com|[a-z0-9-]+\.firebasestorage\.app)\//.test(u);
   const img = okPhoto(l.photo) ? esc(l.photo) : `${SITE}/icon-512.png`;
@@ -243,7 +250,7 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
 <meta property="og:type" content="product" />
 <meta property="og:site_name" content="TeeBox" />
 <meta property="og:title" content="${name}${brand ? ` — ${brand}` : ""}" />
-<meta property="og:description" content="${desc}" />
+<meta property="og:description" content="${ogDesc}" />
 <meta property="og:url" content="${url}" />
 <meta property="og:image" content="${img}" />
 <meta name="twitter:card" content="summary_large_image" />

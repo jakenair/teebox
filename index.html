@@ -42,12 +42,6 @@
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta property="og:image:alt" content="TeeBox: The Premier Golf Marketplace" />
-<!-- r377: looping 12 s preview video (cartoon gear wall + wordmark); iMessage/LinkPresentation and Slack play og:video mp4 inline, everything else falls back to og:image -->
-<meta property="og:video" content="https://teeboxmarket.com/assets/og/teebox-preview.mp4" />
-<meta property="og:video:secure_url" content="https://teeboxmarket.com/assets/og/teebox-preview.mp4" />
-<meta property="og:video:type" content="video/mp4" />
-<meta property="og:video:width" content="1200" />
-<meta property="og:video:height" content="630" />
 <meta property="og:locale" content="en_US" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:site" content="@teeboxmarket" />
@@ -8485,8 +8479,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r515"></script>
-      <script async src="/js/feed-rank.js?v=r515"></script>
+      <script async src="/js/feed-rank-config.js?v=r516"></script>
+      <script async src="/js/feed-rank.js?v=r516"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -8808,7 +8802,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r515</span></div>
+        <span class="auth-build" aria-hidden="true">r516</span></div>
     </div>
   </div>
 </div>
@@ -11424,21 +11418,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r515"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r515"></script>
-<script defer src="/js/checkout-guest.js?v=r515"></script>
-<script defer src="/js/grid-window.js?v=r515"></script>
-<script defer src="/js/search.js?v=r515"></script>
-<script defer src="/js/browse.js?v=r515"></script>
-<script defer src="/js/pull-refresh.js?v=r515"></script>
+<script defer src="/js/ship-info.js?v=r516"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r516"></script>
+<script defer src="/js/checkout-guest.js?v=r516"></script>
+<script defer src="/js/grid-window.js?v=r516"></script>
+<script defer src="/js/search.js?v=r516"></script>
+<script defer src="/js/browse.js?v=r516"></script>
+<script defer src="/js/pull-refresh.js?v=r516"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r515" data-bingo="/js/bingo.js?v=r515" data-s9="/js/sunday-nine.js?v=r515"></script>
-<script defer src="/js/refund-relist.js?v=r515"></script>
-<script defer src="/js/shop-remove.js?v=r515"></script>
-<script type="module" src="/js/app-auth.js?v=r515"></script>
-<script type="module" src="/js/featured-shops.js?v=r515"></script>
+<script defer src="/js/deeplinks.js?v=r516" data-bingo="/js/bingo.js?v=r516" data-s9="/js/sunday-nine.js?v=r516"></script>
+<script defer src="/js/refund-relist.js?v=r516"></script>
+<script defer src="/js/shop-remove.js?v=r516"></script>
+<script type="module" src="/js/app-auth.js?v=r516"></script>
+<script type="module" src="/js/featured-shops.js?v=r516"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 
