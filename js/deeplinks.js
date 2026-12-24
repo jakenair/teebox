@@ -280,6 +280,62 @@
     if ('requestIdleCallback' in window) requestIdleCallback(loadAll, { timeout: 2000 });
     else setTimeout(loadAll, 200);
   }
+  // ── Listing share links (2026-12-24) ───────────────────────────────────
+  // A shared listing link is https://teeboxmarket.com/listing/<id>/, the page
+  // with that listing's own photo, name and price in its preview. A new listing
+  // has no page until the next publish (every 2 hours), so the listing sheet
+  // asks once, when it opens, whether the page exists; Share uses the old
+  // /?listing=<id> link when it doesn't (or when the answer isn't in yet).
+  const pageKnown = {};
+  window.TBListingPage = {
+    check: function (id) {
+      const k = String(id || '');
+      if (!/^[A-Za-z0-9_-]{6,64}$/.test(k) || k in pageKnown) return;
+      pageKnown[k] = false;
+      try {
+        fetch('https://teeboxmarket.com/listing/' + encodeURIComponent(k) + '/', { method: 'HEAD', cache: 'no-store' })
+          .then(function (r) { pageKnown[k] = !!(r && r.ok); })
+          .catch(function () { pageKnown[k] = false; });
+      } catch (_) { /* old link */ }
+    },
+    shareUrl: function (id) {
+      const k = String(id || '');
+      const tags = 'utm_source=seller_share&utm_medium=share&utm_campaign=listing';
+      return pageKnown[k] === true
+        ? 'https://teeboxmarket.com/listing/' + encodeURIComponent(k) + '/?' + tags
+        : 'https://teeboxmarket.com/?listing=' + encodeURIComponent(k) + '&' + tags;
+    },
+  };
+
+  // In the app, a tapped teeboxmarket.com link arrives here (iOS hands
+  // /listing/*, /seller/* and / to the app). Open that listing or shop.
+  function routeAppLink(href) {
+    try {
+      const u = new URL(String(href || ''));
+      if (!/(^|\.)teeboxmarket\.com$/.test(u.hostname)) return;
+      const lid = (u.pathname.match(/^\/listing\/([A-Za-z0-9_-]{6,64})\/?$/) || [])[1] || u.searchParams.get('listing');
+      const sid = (u.pathname.match(/^\/seller\/([A-Za-z0-9_-]+)\/?$/) || [])[1] || u.searchParams.get('seller');
+      let tries = 0;
+      const go = function () {
+        if (lid && window.openDetailModal) return void window.openDetailModal(lid);
+        if (!lid && sid && window.openProfile) return void window.openProfile(sid);
+        if ((lid || sid) && ++tries < 40) setTimeout(go, 250); // app still starting
+      };
+      go();
+    } catch (_) { /* not a link we know */ }
+  }
+  window.__tbRouteAppLink = routeAppLink;
+  try {
+    const Cap = window.Capacitor;
+    const AppP = Cap && Cap.isNativePlatform && Cap.isNativePlatform() && Cap.Plugins && Cap.Plugins.App;
+    if (AppP && typeof AppP.addListener === 'function') {
+      AppP.addListener('appUrlOpen', function (ev) { routeAppLink(ev && ev.url); });
+      if (typeof AppP.getLaunchUrl === 'function') {
+        AppP.getLaunchUrl().then(function (r) { if (r && r.url) routeAppLink(r.url); }).catch(function () {});
+      }
+    }
+  } catch (_) { /* web */ }
+
   // The iOS app loads them right away, as before: its overlay/history wiring
   // (app-main.js, on window load) wraps the game actions that exist at load.
   let native = false;

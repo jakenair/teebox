@@ -296,6 +296,10 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
   <a class="cta" href="/?listing=${l.id}">${l.status === "active" ? "View &amp; buy on TeeBox" : "See similar on TeeBox"} &rarr;</a>
   <div class="fine">Stripe-secured checkout &middot; 7-day dispute window</div>
 </main>
+<script>
+// A shared link's campaign tags follow the buyer into the shop.
+(function(){try{var q=new URLSearchParams(location.search),k=[],a=document.querySelector('a.cta');q.forEach(function(v,n){if(/^(utm_[a-z]+|fbclid|ttclid|gclid)$/.test(n))k.push(encodeURIComponent(n)+'='+encodeURIComponent(v))});if(a&&k.length)a.setAttribute('href',a.getAttribute('href')+'&'+k.join('&'))}catch(e){}})();
+</script>
 </body>
 </html>
 `;
