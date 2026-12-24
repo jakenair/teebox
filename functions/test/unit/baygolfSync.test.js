@@ -205,3 +205,41 @@ test("hourly run: removals reach the 8 AM summary only; a run that fails outrigh
   const f = await run(bad, at8 + 36e5, ok);
   assert.deepEqual(f.sent.map((s) => s.slice(0, 2)), [["warn", "eBay sync: the hourly run failed"]]); assert.equal(f.threw.message, "boom");
 });
+
+// 2026-12-24 (founder): a shop that would lose more than 25 listings in one run is paused, nothing is removed.
+function manyGone(n) {
+  const db = fakeDb(NOW);
+  for (let i = 0; i < n; i++) db.store.set("listings/g" + i, {sellerId: BG, status: "active", ask: 20, title: "Club " + i, ebaySourceItemId: String(200000000000 + i), publishedAt: ts(NOW - 30 * 864e5), createdAt: ts(1)});
+  db.store.set("listings/fine", {sellerId: BG, status: "active", ask: 20, ebaySourceItemId: "300000000001", publishedAt: ts(NOW - 30 * 864e5), createdAt: ts(1)});
+  return db;
+}
+const goneChecker = async (id) => (id.startsWith("2") ? {state: "gone", why: "ended 2026-12-22T17:08:00.000Z"} : {state: "ok", why: "IN_STOCK", priceCents: 2100});
+
+test("brake: 26 ended in one run -> shop paused, alert, nothing removed, items stay due", async () => {
+  const db = manyGone(26);
+  const r = await S.runSync({db, FieldValue, checkItem: goneChecker, now: () => NOW});
+  assert.equal(r.removed.length, 0);
+  assert.deepEqual(r.braked.map((b) => [b.seller, b.count]), [["baygolf", 26]]);
+  for (let i = 0; i < 26; i++) assert.equal(db.store.get("listings/g" + i).status, "active");
+  assert.equal(db.store.get("baygolfEbaySync/g0"), undefined, "not stamped: checked again once unpaused");
+  assert.ok(db.store.get("baygolfEbaySync/fine").lastCheckedAt, "healthy items are still stamped");
+  const flag = db.store.get("opsFlags/baygolfEbaySync"); assert.deepEqual(flag.pausedSellers, ["baygolf"]); assert.equal(flag.brake.baygolf.count, 26);
+  const a = S.alertsFor(r); assert.equal(a.length, 1); assert.match(a[0].title, /PAUSED for baygolf: 26 listings/);
+  // the next run leaves the paused shop alone
+  const calls = []; const r2 = await S.runSync({db, FieldValue, checkItem: async (id) => { calls.push(id); return goneChecker(id); }, now: () => NOW + 3600e3});
+  assert.equal(calls.length, 0); assert.equal(r2.sellers.baygolf.paused, true); assert.equal(db.store.get("listings/g3").status, "active");
+});
+
+test("brake: 25 ended in one run is under the limit -> removed as before", async () => {
+  const db = manyGone(25);
+  const r = await S.runSync({db, FieldValue, checkItem: goneChecker, now: () => NOW});
+  assert.equal(r.removed.length, 25); assert.equal(r.braked.length, 0);
+  assert.equal(db.store.get("listings/g24").status, "removed"); assert.equal(db.store.get("baygolfEbaySync/g24").lastState, "gone");
+  assert.equal(db.store.get("opsFlags/baygolfEbaySync"), undefined);
+});
+
+test("brake: a dry run reports the brake and writes nothing", async () => {
+  const db = manyGone(30);
+  const r = await S.runSync({db, FieldValue, checkItem: goneChecker, now: () => NOW}, {write: false});
+  assert.equal(r.braked[0].count, 30); assert.equal(db.store.get("opsFlags/baygolfEbaySync"), undefined);
+});
