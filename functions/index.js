@@ -146,9 +146,11 @@ const EBAY_CERT_ID = defineSecret("EBAY_CERT_ID");
  */
 async function guestShippingQuote(db, listing, shipTo, itemCents) {
   const SI = require("./shippoIntegration")._internal;
-  const flatQ = await SI.flatQuoteForListing(db, listing, itemCents);
-  if (flatQ) return {shippingCents: flatQ.shippingCents, method: "flat", pending: false, q: flatQ};
   const toAddr = SI.normalizeAddress(shipTo);
+  const flatQ = await SI.flatQuoteForListing(db, listing, itemCents);
+  // 2026-12-24: a flat box going to AK/HI/PR/military is priced from the address like a set.
+  const remote = !!(toAddr && SI.addressIsComplete(toAddr) && SI.isRemoteDestination(toAddr));
+  if (flatQ && !remote) return {shippingCents: flatQ.shippingCents, method: "flat", pending: false, q: flatQ};
   if (!toAddr || !SI.addressIsComplete(toAddr)) return {shippingCents: 0, method: "live", pending: true};
   try {
     const q = await SI.quoteForListing(db, listing, toAddr, itemCents);
@@ -587,10 +589,12 @@ exports.createPaymentIntent = onRequest(
           if (guestBody.walletQuote === true) {
             const WQ = require("./lib/walletQuote");
             const SIw = require("./shippoIntegration")._internal;
-            const flatW = await SIw.flatQuoteForListing(db, lp, itemCentsQ);
+            let flatW = await SIw.flatQuoteForListing(db, lp, itemCentsQ);
             let wq = null;
+            const destW = WQ.destination(guestBody.shipTo);
+            if (flatW && destW && SIw.isRemoteDestination(destW)) flatW = null; // AK/HI/PR/military: priced from the address
             if (!flatW) {
-              const dest = WQ.destination(guestBody.shipTo);
+              const dest = destW;
               if (!dest) return res.status(400).json({error: "We ship to US addresses with a 5-digit ZIP."});
               try {
                 wq = await WQ.quote(db, {listingId, itemCents: itemCentsQ, dest, nowMs: Date.now(),
@@ -968,14 +972,15 @@ exports.createPaymentIntent = onRequest(
           shippingPending = true;
         }
       } else {
-        // Item-only charge from a shipping-unaware client: the platform
-        // absorbs the label for this order. Expected briefly around the
-        // Structure-2 web deploy (stale tabs/SW); a sustained stream means
-        // the web half didn't ship — page on it.
+        // 2026-12-24 (founder): BLOCKED. A client that doesn't show shipping
+        // used to be charged for the item only and TeeBox paid the label.
+        // Every page and app build since Sept 2026 sends shippingAware; no
+        // such checkout was seen in the 30 days before this change.
+        await rollbackReservation();
         await opsAlert("warn",
-            "createPaymentIntent: legacy shipping-unaware checkout — " +
-            "item-only charge, platform absorbs this order's label",
+            "createPaymentIntent: item-only (shipping-unaware) checkout REFUSED, nothing charged",
             {listingId, buyerUid: buyerId});
+        return res.status(409).json({error: "This version of TeeBox is out of date. Update the app, or refresh the page, and try again.", code: "client_out_of_date"});
       }
       const totalAmountCents = reservation.priceCents + shippingCents;
 
