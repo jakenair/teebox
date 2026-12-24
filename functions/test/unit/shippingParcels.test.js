@@ -322,3 +322,14 @@ test("checkout hands over every field the box choice reads", () => {
   SP.parcelForListing(new Proxy(l, {get: (o, k) => { if (typeof k === "string") read.add(k); return o[k]; }}));
   for (const k of read) assert.match(block, new RegExp(`\\b${k}:`), k);
 });
+
+test("2026-12-24 label record carries what TeeBox nets on the order", () => {
+  const SI = require("../../shippoIntegration")._internal;
+  const lost = SI.labelDeltaDoc({orderId: "pi_x", env: "live", rate: {amount: "12.73"},
+    order: {itemCents: 3495, platformFeeCents: 297, shippingCents: 1000, shippingCarrierCents: 1000, shippingMethod: "flat"}});
+  assert.equal(lost.netCents, -141); // 297 + 1000 - 1273 - 5 - (130 + 30)
+  const ok = SI.labelDeltaDoc({orderId: "pi_y", env: "live", rate: {amount: "7.50"},
+    order: {itemCents: 3495, platformFeeCents: 297, shippingCents: 1000, shippingMethod: "flat"}});
+  assert.ok(ok.netCents > 0);
+  assert.equal(SI.labelDeltaDoc({orderId: "pi_z", env: "live", rate: {amount: "7.50"}, order: {}}).netCents, null);
+});

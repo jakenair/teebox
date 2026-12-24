@@ -390,7 +390,17 @@ function labelDeltaDoc({orderId, order, rate, parcelKey, env, carrier}) {
   const quotedCents = Math.round(Number(order.shippingCents) || 0);
   const actualCents = Math.round(Number(rate.amount || 0) * 100);
   const delta = actualCents - quotedCents;
+  // 2026-12-24: what TeeBox keeps on the order once the label is bought (seller
+  // fee + buyer shipping - label - Shippo's label fee - the payment fee). The
+  // label amount already includes protection. Card rate unless the order
+  // records a pay-later method; null when the order has no item/fee split.
+  const itemC = Number(order.itemCents); const feeC = Number(order.platformFeeCents);
+  const payLater = /klarna|affirm|afterpay/i.test(String(order.paymentMethodType || ""));
+  const netCents = Number.isFinite(itemC) && itemC > 0 && Number.isFinite(feeC) ?
+    require("./lib/shippingPrice").netCents({itemCents: itemC, shippingCents: quotedCents, feeCents: feeC, labelCents: actualCents,
+      ...(payLater ? {} : {rateBps: 290, fixedCents: 30})}) : null;
   return {
+    netCents,
     // 2026-12-21: what TeeBox paid over the buyer's shipping (0 when the
     // label cost less), so /admin/stats can total it by week.
     overageCents: Math.max(0, delta),
@@ -419,9 +429,13 @@ async function recordLabelDelta(db, args) {
     ...doc, createdAt: admin.firestore.FieldValue.serverTimestamp(),
   }, {merge: true});
   const cfg = await SP.getShippingConfig(db);
-  if (doc.deltaCents <= cfg.labelDeltaAlertCents) return {doc, emailed: false};
-  const usd = (c) => `$${(c / 100).toFixed(2)}`;
+  // 2026-12-24: also alert on ANY order that nets TeeBox under $0, not only a
+  // label $5 over what the buyer paid.
+  const lost = Number.isFinite(doc.netCents) && doc.netCents < 0;
+  if (doc.deltaCents <= cfg.labelDeltaAlertCents && !lost) return {doc, emailed: false};
+  const usd = (c) => `${c < 0 ? "-" : ""}$${(Math.abs(c) / 100).toFixed(2)}`;
   const lines = [
+    ...(lost ? [`TeeBox LOSES ${usd(-doc.netCents)} on this order after the label and the payment fee.`] : []),
     `Order ${doc.orderId}: the label cost ${usd(doc.actualCents)}; the buyer paid ${usd(doc.quotedCents)} for shipping` +
       (doc.protectionCents ? ` (incl. ${usd(doc.protectionCents)} protection)` : "") + `.`,
     `Difference: ${usd(doc.deltaCents)} (TeeBox's Shippo account pays it; nothing was taken from the seller).`,
@@ -431,7 +445,8 @@ async function recordLabelDelta(db, args) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"}[ch]));
   await sendEmail({
     to: cfg.opsEmail,
-    subject: `Label ${usd(doc.deltaCents)} over buyer shipping`,
+    subject: lost ? `Order nets ${usd(doc.netCents)}: label ${usd(doc.actualCents)}, buyer paid ${usd(doc.quotedCents)}` :
+      `Label ${usd(doc.deltaCents)} over buyer shipping`,
     text: lines.join("\n"),
     html: `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#14301a">${lines.map((l) => `<p style="margin:0 0 10px">${esc(l)}</p>`).join("")}</div>`,
     category: "transactional",
