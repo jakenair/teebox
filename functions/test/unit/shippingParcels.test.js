@@ -159,15 +159,15 @@ test("flat categories get protection too; live categories return null", async ()
 
 test("2026-12-21 flat club and bag prices, by box", async () => {
   const F = (l) => SI.flatShippingCentsFor(l);
-  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Scotty Cameron Newport 2", specs: {headStyle: "blade"}}), 900);
-  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Odyssey 2-Ball", specs: {headStyle: "Mallet"}}), 1000, "mallet putter ships in the wood box");
-  assert.equal(F({cat: "clubs", specCategory: "putter", title: "L.A.B DF2.1 Putter"}), 1000, "no head style: wood box");
-  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Ping Anser 2", specs: {headStyle: "Mid-mallet"}}), 900);
-  assert.equal(F({cat: "clubs", specCategory: "single-iron", title: "Titleist T100 7 iron"}), 900);
-  assert.equal(F({cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56"}), 900);
-  assert.equal(F({cat: "clubs", specCategory: "driver", title: "TaylorMade Qi10 driver"}), 1000);
-  assert.equal(F({cat: "clubs", specCategory: "fairway", title: "Ping G430 3 wood"}), 1000);
-  assert.equal(F({cat: "clubs", specCategory: "hybrid", title: "Callaway Apex hybrid"}), 1000);
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Scotty Cameron Newport 2", specs: {headStyle: "blade"}}), 1300);
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Odyssey 2-Ball", specs: {headStyle: "Mallet"}}), 1400, "mallet putter ships in the wood box");
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "L.A.B DF2.1 Putter"}), 1400, "no head style: wood box");
+  assert.equal(F({cat: "clubs", specCategory: "putter", title: "Ping Anser 2", specs: {headStyle: "Mid-mallet"}}), 1300);
+  assert.equal(F({cat: "clubs", specCategory: "single-iron", title: "Titleist T100 7 iron"}), 1300);
+  assert.equal(F({cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56"}), 1300);
+  assert.equal(F({cat: "clubs", specCategory: "driver", title: "TaylorMade Qi10 driver"}), 1400);
+  assert.equal(F({cat: "clubs", specCategory: "fairway", title: "Ping G430 3 wood"}), 1400);
+  assert.equal(F({cat: "clubs", specCategory: "hybrid", title: "Callaway Apex hybrid"}), 1400);
   assert.equal(F({cat: "clubs", specCategory: "wedge", title: "Vokey wedges 52/56/60"}), 1500, "2-3 club bundle");
   assert.equal(F({cat: "clubs", specCategory: "iron-set", specs: {setFrom: "5", setTo: "PW"}}), 1500, "6 irons = partial");
   assert.equal(F({cat: "clubs", specCategory: "iron-set", specs: {setFrom: "3", setTo: "LW"}}), 2500, "11 irons = full");
@@ -179,12 +179,12 @@ test("2026-12-21 flat club and bag prices, by box", async () => {
   const db = {doc: () => ({get: async () => ({exists: false})})};
   const q = await SI.flatQuoteForListing(db, {cat: "clubs", specCategory: "driver", title: "Qi10"}, 30000);
   assert.equal(q.method, "flat");
-  assert.equal(q.carrierCents, 1000);
+  assert.equal(q.carrierCents, 1400);
   assert.equal(q.protectionCents, 375, "protection still added over $100");
-  assert.equal(q.shippingCents, 1375);
+  assert.equal(q.shippingCents, 1775);
   assert.equal(q.parcelKey, "clubs:wood48", "the label still uses the real box");
   const cheap = await SI.carrierQuoteForListing(db, {cat: "clubs", specCategory: "putter", title: "Anser", specs: {headStyle: "Blade"}, sellerId: "x"}, null);
-  assert.equal(cheap.shippingCents, 900, "no seller address or carrier call needed");
+  assert.equal(cheap.shippingCents, 1300, "no seller address or carrier call needed");
   SP._resetConfigCache();
 });
 

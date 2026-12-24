@@ -95,8 +95,10 @@ const FLAT_SHIPPING_CENTS = {
 // up at the address step. TeeBox pays any label that costs more; every
 // label is logged in shippingLabelDeltas with its overage.
 const CLUB_FLAT_CENTS = {
-  short: 900, // one blade or mid-mallet putter, iron or wedge (club box)
-  long: 1000, // one driver, fairway wood, hybrid or mallet putter (wood box)
+  // 2026-12-24 (founder): 900 -> 1300 and 1000 -> 1400. Two club orders in a
+  // row cost more to label (UPS $11.54, $12.73) than the buyer paid.
+  short: 1300, // one blade or mid-mallet putter, iron or wedge (club box)
+  long: 1400, // one driver, fairway wood, hybrid or mallet putter (wood box)
   bundle: 1500, // 2-3 clubs (48 x 8 x 8 box)
   partial: 1500, // 4-7 clubs
   full: 2500, // 8+ clubs
@@ -119,7 +121,7 @@ function flatShippingCentsFor(listing) {
   if (key === "clubs:full") return CLUB_FLAT_CENTS.full;
   if (key === "clubs:single") return CLUB_FLAT_CENTS.bundle;
   // One club: priced by its box. A mallet putter (specs.headStyle "Mallet",
-  // or no head style given) ships in the wood box, so it pays $10 (founder
+  // or no head style given) ships in the wood box, so it pays $14 (founder
   // 2026-12-21); blade and mid-mallet putters ship in the club box.
   if (key === "clubs:wood48") return CLUB_FLAT_CENTS.long;
   if (key === "clubs:iron42" || key === "clubs:iron48") return CLUB_FLAT_CENTS.short;
@@ -1166,6 +1168,16 @@ async function repriceCheckout(request) {
         throw new HttpsError("not-found", "Listing not found.");
       }
       const q = await quoteForListing(db, {...(lSnap.data() || {}), id: String(md.listingId)}, toAddr, itemCents);
+      // 2026-12-24: a checkout opened at a flat price keeps that price when the
+      // flat table changes under it (the buyer was already shown it).
+      const heldCents = Number(md.shippingCents);
+      const heldCarrier = Number(md.shippingCarrierCents);
+      if (md.shippingMethod === "flat" && q.method === "flat" && Number.isFinite(heldCents) && heldCents > 0 &&
+          Number.isFinite(heldCarrier) && heldCarrier > 0 && heldCents !== q.shippingCents) {
+        q.shippingCents = heldCents;
+        q.carrierCents = heldCarrier;
+        q.protectionCents = Math.max(0, heldCents - heldCarrier);
+      }
 
       const amountCents = itemCents + q.shippingCents;
       await stripeClient.paymentIntents.update(paymentIntentId, {

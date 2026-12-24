@@ -474,9 +474,9 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   const r4 = await cpi({guest: true, listingId: "gDriver", email: "Existing.Buyer@example.test", age18: true, shippingAware: true,
     shipTo: {name: "Existing Buyer", address: {line1: "9 Oak Ave", city: "Denver", state: "CO", postal_code: "80202", country: "US"}}}, {"x-test-ip": "198.51.100.44"});
   // 2026-11-21: $300 item > $100 → shipping protection 1.25% = $3.75 rides the shipping line.
-  // 2026-12-21: a driver ships flat ($10) + protection 1.25% = $3.75.
-  check("flat club guest: driver priced at create (300 + 10.00 flat + 3.75 protection)", r4.status === 200 && r4.body.amountCents === 31375 &&
-    r4.body.carrierCents === 1000 && r4.body.protectionCents === 375 && r4.body.shippingCents === 1375 && r4.body.shippingMethod === "flat" && !r4.body.shippingPending, r4.body);
+  // 2026-12-24: a driver ships flat ($14, was $10) + protection 1.25% = $3.75.
+  check("flat club guest: driver priced at create (300 + 14.00 flat + 3.75 protection)", r4.status === 200 && r4.body.amountCents === 31775 &&
+    r4.body.carrierCents === 1400 && r4.body.protectionCents === 375 && r4.body.shippingCents === 1775 && r4.body.shippingMethod === "flat" && !r4.body.shippingPending, r4.body);
   await realFetch(`http://127.0.0.1:${PORT}/__stub/confirm`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pi: r4.body.paymentIntentId})});
   const o4 = (await db.doc("orders/" + r4.body.paymentIntentId).get()).data();
   check("existing email: order stays on the guest id until the tap", o4 && G.isGuestBuyerId(o4.buyerId) && o4.buyerId !== existing.uid, o4 && o4.buyerId);
