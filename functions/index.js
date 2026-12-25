@@ -150,8 +150,11 @@ async function guestShippingQuote(db, listing, shipTo, itemCents, qty) {
   const flatQ = await SI.flatQuoteForListing(db, listing, itemCents, qty);
   // 2026-12-24: a flat box going to AK/HI/PR/military is priced from the address like a set.
   const remote = !!(toAddr && SI.addressIsComplete(toAddr) && SI.isRemoteDestination(toAddr));
-  if (flatQ && !remote) return {shippingCents: flatQ.shippingCents, method: "flat", pending: false, q: flatQ};
-  if (!toAddr || !SI.addressIsComplete(toAddr)) return {shippingCents: 0, method: "live", pending: true};
+  // 2026-12-24 night: with a full address even a flat box goes through the one
+  // rule (it checks the flat price against a live label for that address).
+  const full = !!(toAddr && SI.addressIsComplete(toAddr));
+  if (flatQ && !remote && !full) return {shippingCents: flatQ.shippingCents, method: "flat", pending: false, q: flatQ};
+  if (!full) return {shippingCents: 0, method: "live", pending: true};
   try {
     const q = await SI.quoteForListing(db, listing, toAddr, itemCents, {qty});
     return {shippingCents: q.shippingCents, method: q.method, pending: false, carrier: q.carrier || "", q};

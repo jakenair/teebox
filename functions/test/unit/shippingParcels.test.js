@@ -28,7 +28,7 @@ test("every category resolves to a parcel with all four numbers", () => {
   assert.equal(SP.parcelForListing({cat: "Bags"}).key, "bags");
   assert.equal(SP.parcelForListing({cat: "shafts"}).key, "shafts", "a bare shaft ships in its own 48 x 6 x 6 box (2026-12-21)");
   assert.equal(SP.describeParcel(SP.parcelForKey("shafts")), "48 × 6 × 6 in, up to 2 lb");
-  assert.equal(require("../../shippoIntegration")._internal.flatShippingCentsFor({cat: "shafts"}), 1000);
+  assert.equal(require("../../shippoIntegration")._internal.flatShippingCentsFor({cat: "shafts"}), 1200);
 });
 
 test("classifier: seller pick wins", () => {
@@ -504,4 +504,33 @@ test("signed-in checkout never takes a price before the address; callers pass th
   assert.match(src, /guestShippingQuote\(db, shipListing, guestBody\.shipTo, reservation\.priceCents, reservation\.qty\)/);
   const si = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../shippoIntegration.js"), "utf8");
   assert.match(si, /\{feeCents: platformFeeCents, qty: md\.quantity\}/);
+});
+
+test("flat boxes are checked against a live label for the buyer's address; a losing flat price is replaced before payment", async () => {
+  const wedge = {id: "W1", cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56", sellerId: "s1"};
+  const balls = {id: "B9", cat: "balls", title: "Pro V1 dozen", sellerId: "s1"};
+  const MT = {...NY, city: "Ekalaka", state: "MT", zip: "59324"};
+  await withRates("9.50", async () => {
+    const q = await SI.quoteForListing(shipDb(), wedge, NY, 5000);
+    assert.equal(q.method, "flat"); assert.equal(q.shippingCents, 1400); assert.equal(q.labelQuoteCents, 950);
+    const b = await SI.quoteForListing(shipDb(), balls, NY, 1000);
+    assert.equal(b.method, "flat"); assert.equal(b.shippingCents, 1400, "balls are $14");
+  });
+  await withRates("19.80", async () => {
+    const q = await SI.quoteForListing(shipDb({tier: "pro"}), wedge, MT, 2500);
+    assert.equal(q.method, "live"); assert.equal(q.priceBasis, "cost"); assert.ok(q.shippingCents > 1400);
+    const fee = FEES.computeFees(2500, "pro").platformFeeCents;
+    assert.ok(SPR.netCents({itemCents: 2500, shippingCents: q.shippingCents, feeCents: fee, labelCents: 1980}) >= 100);
+    const two = await SI.quoteForListing(shipDb(), balls, MT, 2000, {qty: 2});
+    assert.equal(two.labelQuoteCents, 3960, "two boxes checked");
+    assert.ok(SPR.netCents({itemCents: 2000, shippingCents: two.shippingCents, feeCents: FEES.computeFees(2000, "free").platformFeeCents, labelCents: 3960}) > 0);
+  });
+  // No carrier answer or no ship-from: the approved flat price, never a refusal.
+  await withRates(null, async () => {
+    assert.equal((await SI.quoteForListing(shipDb(), wedge, NY, 5000)).shippingCents, 1400);
+  });
+  await withRates("40.00", async () => {
+    assert.equal((await SI.quoteForListing(shipDb({shipFrom: false}), wedge, NY, 5000)).method, "flat");
+  });
+  assert.equal(SI.flatShippingCentsFor({cat: "balls"}), 1400);
 });

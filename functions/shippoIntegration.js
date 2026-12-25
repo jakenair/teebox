@@ -84,9 +84,9 @@ const FLAT_SHIPPING_CENTS = {
   apparel: 1000,      // $10  (real long-haul ~$8.76)
   headcovers: 1000,   // $10
   accessories: 1200,  // $12
-  balls: 1200,        // $12
+  balls: 1400,        // $14  (founder 2026-12-24 night: $12 lost money to the West Coast, label $12.32)
   shoes: 1400,        // $14
-  shafts: 1000,       // $10  same as one driver in the wood box (founder 2026-12-21)
+  shafts: 1200,       // $12  (founder 2026-12-24 night: $10 lost money to the West Coast, label $10.39)
   // clubs, bags → flat by box, flatShippingCentsFor below (2026-12-21)
 };
 
@@ -1046,10 +1046,30 @@ async function quoteForListing(db, listing, toAddr, itemCents, o = {}) {
     await noteNoRate(db, listing, toAddr, parcelKey, safe);
     q = {shippingCents: safe, method: "live", carrier: null, service: null, category: cat, parcelKey, noRate: true};
   }
-  if (q.method !== "live") return withProtection(perItem(q, n), itemCents, cfg);
   let feeCents = Number(o.feeCents);
   if (!Number.isFinite(feeCents) || feeCents < 0) feeCents = await sellerFeeCents(db, listing, itemCents);
-  return priceLive(q, listing, itemCents, feeCents, cfg, n);
+  if (q.method === "live") return priceLive(q, listing, itemCents, feeCents, cfg, n);
+  // 2026-12-24 night (founder): a flat box is checked against a LIVE label
+  // quote for this buyer's real address (rural surcharges, a far seller, a
+  // seller in AK/HI/PR). The flat price stands unless the order would net
+  // under $0 at that label; then the no-loss rule prices it, and the buyer
+  // sees that total before paying. No ship-from or no carrier answer: the
+  // flat price (the approved price), since there is nothing to check against.
+  const flatQ = withProtection(perItem(q, n), itemCents, cfg);
+  let live = null;
+  try {
+    live = await carrierQuoteForListing(db, listing, toAddr, {forceLive: true});
+  } catch (_e) {
+    live = null;
+  }
+  if (!live || live.noRate || !(live.shippingCents > 0)) return flatQ;
+  if (!SPRICE.wouldLoseMoney({itemCents, shippingCents: flatQ.shippingCents, feeCents,
+    labelCents: live.shippingCents * n, protectionCostCents: flatQ.protectionCents})) {
+    return {...flatQ, labelQuoteCents: live.shippingCents * n};
+  }
+  logger.warn("shipping: flat price would lose money at the live label, no-loss price used",
+      {listingId: (listing && listing.id) || null, parcelKey: live.parcelKey, flatCents: flatQ.shippingCents, labelCents: live.shippingCents * n});
+  return priceLive(live, listing, itemCents, feeCents, cfg, n);
 }
 
 // Pure. A flat quote for n items: n times the one-box price.
