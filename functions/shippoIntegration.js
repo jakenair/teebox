@@ -1022,8 +1022,16 @@ exports.createShippingLabel = onCall(
 //     (lib/shippingPrice.js), never under the flat minimum.
 // o.feeCents: the order's real seller fee when the caller has it (an open
 // checkout); otherwise it is worked out from the seller's tier.
+// o.qty (2026-12-24 night, founder): shipping is charged PER ITEM. Two of
+// a listing are two boxes; the label and the flat price are multiplied.
+function shipQty(v) {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n > 1 ? Math.min(99, n) : 1;
+}
+
 async function quoteForListing(db, listing, toAddr, itemCents, o = {}) {
   const cfg = await SP.getShippingConfig(db);
+  const n = shipQty(o.qty);
   const remote = isRemoteDestination(toAddr);
   let q;
   try {
@@ -1038,10 +1046,15 @@ async function quoteForListing(db, listing, toAddr, itemCents, o = {}) {
     await noteNoRate(db, listing, toAddr, parcelKey, safe);
     q = {shippingCents: safe, method: "live", carrier: null, service: null, category: cat, parcelKey, noRate: true};
   }
-  if (q.method !== "live") return withProtection(q, itemCents, cfg);
+  if (q.method !== "live") return withProtection(perItem(q, n), itemCents, cfg);
   let feeCents = Number(o.feeCents);
   if (!Number.isFinite(feeCents) || feeCents < 0) feeCents = await sellerFeeCents(db, listing, itemCents);
-  return priceLive(q, listing, itemCents, feeCents, cfg);
+  return priceLive(q, listing, itemCents, feeCents, cfg, n);
+}
+
+// Pure. A flat quote for n items: n times the one-box price.
+function perItem(q, n) {
+  return n > 1 ? {...q, shippingCents: q.shippingCents * n, quantity: n} : q;
 }
 
 async function sellerFeeCents(db, listing, itemCents) {
@@ -1053,13 +1066,14 @@ async function sellerFeeCents(db, listing, itemCents) {
 // Pure. q.shippingCents is the carrier's label price (or the safe high
 // price when no rate came back). The buyer's whole shipping line is the
 // higher of (flat minimum + protection) and the cost-plus rule.
-function priceLive(q, listing, itemCents, feeCents, cfg) {
+function priceLive(q, listing, itemCents, feeCents, cfg, qty) {
+  const n = shipQty(qty);
   const {protectionCents, insuredCents} = SP.protectionFor(itemCents, cfg);
-  const labelCents = q.shippingCents;
-  const r = SPRICE.buyerShipping({flatCents: flatMinimumCentsFor(listing) + protectionCents, labelCents,
+  const labelCents = q.shippingCents * n;
+  const r = SPRICE.buyerShipping({flatCents: flatMinimumCentsFor(listing) * n + protectionCents, labelCents,
     protectionCostCents: protectionCents, itemCents, feeCents});
   return {...q, labelQuoteCents: labelCents, priceBasis: r.basis, shippingCents: r.cents,
-    carrierCents: r.cents - protectionCents, protectionCents, insuredCents};
+    carrierCents: r.cents - protectionCents, protectionCents, insuredCents, ...(n > 1 ? {quantity: n} : {})};
 }
 
 function withProtection(q, itemCents, cfg) {
@@ -1070,12 +1084,12 @@ function withProtection(q, itemCents, cfg) {
 
 // Flat price (no address needed) for a flat-tier listing, with protection.
 // Returns null for live-rate categories.
-async function flatQuoteForListing(db, listing, itemCents) {
+async function flatQuoteForListing(db, listing, itemCents, qty) {
   const cat = String((listing && listing.cat) || "").toLowerCase();
   const flat = flatShippingCentsFor(listing);
   if (!Number.isFinite(flat)) return null;
-  return withProtection({shippingCents: flat, method: "flat", carrier: null, service: null,
-    category: cat, parcelKey: SP.parcelForListing(listing).key}, itemCents, await SP.getShippingConfig(db));
+  return withProtection(perItem({shippingCents: flat, method: "flat", carrier: null, service: null,
+    category: cat, parcelKey: SP.parcelForListing(listing).key}, shipQty(qty)), itemCents, await SP.getShippingConfig(db));
 }
 
 async function carrierQuoteForListing(db, listing, toAddr, o = {}) {
@@ -1199,7 +1213,7 @@ exports.getShippingQuote = onCall(
         throw new HttpsError("not-found", "Listing not found.");
       }
       const listing = lSnap.data() || {};
-      return await quoteForListing(db, {...listing, id: listingId}, toAddr, listingItemCents(listing, quantity));
+      return await quoteForListing(db, {...listing, id: listingId}, toAddr, listingItemCents(listing, quantity), {qty: quantity});
     },
 );
 
@@ -1277,7 +1291,7 @@ async function repriceCheckout(request) {
       if (!lSnap.exists) {
         throw new HttpsError("not-found", "Listing not found.");
       }
-      const q = await quoteForListing(db, {...(lSnap.data() || {}), id: String(md.listingId)}, toAddr, itemCents, {feeCents: platformFeeCents});
+      const q = await quoteForListing(db, {...(lSnap.data() || {}), id: String(md.listingId)}, toAddr, itemCents, {feeCents: platformFeeCents, qty: md.quantity});
       // 2026-12-24: a checkout opened at a flat price keeps that price when the
       // flat table changes under it (the buyer was already shown it).
       const heldCents = Number(md.shippingCents);
@@ -1377,6 +1391,8 @@ module.exports._internal = {
   flatShippingCentsFor,
   flatMinimumCentsFor,
   isRemoteDestination,
+  shipQty,
+  perItem,
   priceLive,
   sellerFeeCents,
   // r421: guest checkout quotes live-rate items at PaymentIntent create.
