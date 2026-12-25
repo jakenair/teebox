@@ -8898,6 +8898,8 @@ Object.assign(exports, require("./shippoIntegration"));
 Object.assign(exports, require("./shippingAdjustments"));
 // 2026-12-24: daily Shippo refund request for labels on orders refunded before shipping (never one with a carrier scan).
 { const {refundUnusedLabels} = require("./labelRefunds"); Object.assign(exports, {refundUnusedLabels}); }
+// 2026-12-24: read-only monthly rate check (17th, 07:00 CT); emails only when a row is under $0.50.
+{ const {shippingRateCheck} = require("./shippingRateCheck"); Object.assign(exports, {shippingRateCheck}); }
 Object.assign(exports, require("./metaCapi"));
 // Meta Commerce catalog feed (GET /meta-feed.csv, token-protected). See metaFeed.js.
 Object.assign(exports, require("./metaFeed"));
