@@ -8896,6 +8896,8 @@ Object.assign(exports, require("./shippoIntegration"));
 // 2026-11-21: carrier-adjustment import (daily) + weekly digest. Track only;
 // nothing is ever deducted. NOT deployed until founder GO.
 Object.assign(exports, require("./shippingAdjustments"));
+// 2026-12-24: daily Shippo refund request for labels on orders refunded before shipping (never one with a carrier scan).
+{ const {refundUnusedLabels} = require("./labelRefunds"); Object.assign(exports, {refundUnusedLabels}); }
 Object.assign(exports, require("./metaCapi"));
 // Meta Commerce catalog feed (GET /meta-feed.csv, token-protected). See metaFeed.js.
 Object.assign(exports, require("./metaFeed"));
