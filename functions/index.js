@@ -8896,6 +8896,8 @@ Object.assign(exports, require("./shippoIntegration"));
 // 2026-11-21: carrier-adjustment import (daily) + weekly digest. Track only;
 // nothing is ever deducted. NOT deployed until founder GO.
 Object.assign(exports, require("./shippingAdjustments"));
+// 2026-12-24: read-only monthly rate check (17th, 07:00 CT); emails only when a row is under $0.50.
+{ const {shippingRateCheck} = require("./shippingRateCheck"); Object.assign(exports, {shippingRateCheck}); }
 Object.assign(exports, require("./metaCapi"));
 // Meta Commerce catalog feed (GET /meta-feed.csv, token-protected). See metaFeed.js.
 Object.assign(exports, require("./metaFeed"));
