@@ -67,3 +67,14 @@ test("run: a refused request is not marked, so it is tried again", async () => {
   const out = await LR.run({db, nowMs: NOW, getTrack: async () => pre, requestRefund: async () => ({ok: false}), notify: async () => {}});
   assert.equal(out.failed, 1); assert.equal(db.writes.a, undefined);
 });
+
+test("report-only: asks Shippo for nothing and writes nothing, but lists every decision", async () => {
+  const db = fakeDb({used: {...base, shippoTransactionId: "t_used"}, unused: {...base, shippoTransactionId: "t_unused"}});
+  const asked = []; let mail = null;
+  const out = await LR.run({db, nowMs: NOW, reportOnly: true,
+    getTrack: async (o) => (o.shippoTransactionId === "t_used" ? {tracking_status: {status: "DELIVERED"}} : pre),
+    requestRefund: async (t) => { asked.push(t); return {ok: true}; }, notify: async (l) => { mail = l; }});
+  assert.deepEqual(asked, []); assert.deepEqual(db.writes, {});
+  assert.equal(out.used, 1); assert.equal(out.requested, 1); assert.equal(mail.length, 2);
+  assert.ok(mail.every((l) => l.startsWith("REPORT ONLY.")));
+});

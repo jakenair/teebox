@@ -15,6 +15,10 @@
 //     The decision is stored on the order (labelRefundStatus) so each order
 //     is asked about once.
 //
+// REPORT-ONLY until config/shipping.labelRefundsLive is true (founder
+// 2026-12-24): it emails what it WOULD do, asks Shippo for nothing and
+// writes nothing to any order.
+//
 // Nothing here touches Stripe, payouts or the buyer's refund.
 
 const {onSchedule} = require("firebase-functions/v2/scheduler");
@@ -98,6 +102,19 @@ async function run(deps) {
     }
     const dec = decide(o, track, nowMs);
     const usd = `$${((Number(o.shippingLabelRateCents) || 0) / 100).toFixed(2)}`;
+    if (deps.reportOnly) {
+      if (dec.action === "used") {
+        out.used++;
+        out.lines.push(`REPORT ONLY. Order ${d.id}: refunded, but its ${usd} label has a carrier scan. Would NOT be voided (recorded as a loss).`);
+      } else if (dec.action === "request") {
+        out.requested++;
+        out.lines.push(`REPORT ONLY. Order ${d.id}: would ask Shippo to refund the unused ${usd} label.`);
+      } else if (dec.action === "wait") {
+        out.waiting++;
+        out.lines.push(`REPORT ONLY. Order ${d.id}: ${usd} label, waiting (${dec.why}).`);
+      }
+      continue;
+    }
     if (dec.action === "used") {
       await d.ref.set({labelRefundStatus: "used", labelRefundCheckedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
       out.used++;
@@ -142,8 +159,10 @@ exports.refundUnusedLabels = onSchedule({
   }
   const db = admin.firestore();
   const cfg = await getShippingConfig(db);
+  const raw = await db.doc("config/shipping").get();
+  const reportOnly = !(raw.exists && raw.data().labelRefundsLive === true);
   const out = await run({
-    db, apiKey, nowMs: Date.now(),
+    db, apiKey, nowMs: Date.now(), reportOnly,
     getTrack: (o) => {
       const carrier = String(o.shippingCarrier || o.shippingLabelCarrier || "").toLowerCase() ||
         (/^1Z/i.test(String(o.trackingNumber || "")) ? "ups" : "usps");
@@ -153,15 +172,15 @@ exports.refundUnusedLabels = onSchedule({
     requestRefund: (txn) => shippoRefund(apiKey, txn),
     notify: (lines) => sendEmail({
       to: cfg.opsEmail,
-      subject: `Label refunds: ${lines.length} order${lines.length === 1 ? "" : "s"}`,
+      subject: `${reportOnly ? "REPORT ONLY. " : ""}Label refunds: ${lines.length} order${lines.length === 1 ? "" : "s"}`,
       text: lines.join("\n"),
       html: `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#14301a">${lines.map((l) => `<p style="margin:0 0 10px">${l.replace(/[&<>]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]))}</p>`).join("")}</div>`,
       category: "transactional",
       template: "LabelRefundReport",
-      idempotencyKey: `label-refunds-${new Date().toISOString().slice(0, 10)}`,
+      idempotencyKey: `label-refunds-${reportOnly ? "report-" : ""}${new Date().toISOString().slice(0, 10)}`,
     }),
   });
-  logger.info("refundUnusedLabels", {seen: out.seen, used: out.used, waiting: out.waiting, requested: out.requested, failed: out.failed});
+  logger.info("refundUnusedLabels", {reportOnly, seen: out.seen, used: out.used, waiting: out.waiting, requested: out.requested, failed: out.failed});
 });
 
 exports._internal = {decide, run, WAIT_MS};
