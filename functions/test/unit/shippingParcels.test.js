@@ -534,3 +534,20 @@ test("flat boxes are checked against a live label for the buyer's address; a los
   });
   assert.equal(SI.flatShippingCentsFor({cat: "balls"}), 1400);
 });
+
+test("listing estimate: a flat club to a rural ZIP shows the same repriced total checkout charges; a normal ZIP stays flat", async () => {
+  const est = require("../../shippingInfo")._internal.estimate;
+  const wedge = {id: "W1", cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56", sellerId: "s1"};
+  const docs = new Map([["listings/W1", {...wedge, status: "active", ask: 25}],
+    ["users/s1", {tier: "free", shippingFrom: {name: "Shop", street1: "1 Main St", city: "Tampa", state: "FL", zip: "33601", country: "US"}}]]);
+  const ref = (p) => ({get: async () => ({exists: docs.has(p), data: () => docs.get(p)}), set: async (d) => { docs.set(p, d); }});
+  const db = {doc: ref, collection: (c) => ({doc: (id) => ref(`${c}/${id}`)}), runTransaction: async () => ({ok: true})};
+  SP._resetConfigCache();
+  const rural = await est(db, {listingId: "W1", zip: "59324", ip: "1.1.1.1", nowMs: 1e12}, async () => ({shippingCents: 2630, estimatedDays: 6}));
+  const MT = {...NY, city: "Ekalaka", state: "MT", zip: "59324"};
+  const co = await withRates("26.30", () => SI.quoteForListing(shipDb(), wedge, MT, 2500));
+  assert.ok(!rural.flat); assert.equal(rural.totalCents, co.shippingCents); assert.ok(rural.totalCents > 2630);
+  const city = await est(db, {listingId: "W1", zip: "10001", ip: "1.1.1.1", nowMs: 1e12}, async () => ({shippingCents: 1161, estimatedDays: 4}));
+  assert.equal(city.flat, true); assert.equal(city.totalCents, 1400);
+  SP._resetConfigCache();
+});
