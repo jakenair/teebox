@@ -1130,5 +1130,10 @@
   "winBackScheduler": {
     "at": "2026-09-11",
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
+  },
+  "refundUnusedLabels": {
+    "sha": "d02e05fb7fed8b453e8985b6b09ee71364f24c14",
+    "at": "2026-12-25T03:30:32.545Z",
+    "region": "us-central1"
   }
 }
