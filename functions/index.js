@@ -144,16 +144,19 @@ const EBAY_CERT_ID = defineSecret("EBAY_CERT_ID");
  * config/shipping threshold); q carries the carrier/protection split.
  * @return {Promise<{shippingCents:number, method:string, pending:boolean, carrier?:string, q?:Object}>}
  */
-async function guestShippingQuote(db, listing, shipTo, itemCents) {
+async function guestShippingQuote(db, listing, shipTo, itemCents, qty) {
   const SI = require("./shippoIntegration")._internal;
   const toAddr = SI.normalizeAddress(shipTo);
-  const flatQ = await SI.flatQuoteForListing(db, listing, itemCents);
+  const flatQ = await SI.flatQuoteForListing(db, listing, itemCents, qty);
   // 2026-12-24: a flat box going to AK/HI/PR/military is priced from the address like a set.
   const remote = !!(toAddr && SI.addressIsComplete(toAddr) && SI.isRemoteDestination(toAddr));
-  if (flatQ && !remote) return {shippingCents: flatQ.shippingCents, method: "flat", pending: false, q: flatQ};
-  if (!toAddr || !SI.addressIsComplete(toAddr)) return {shippingCents: 0, method: "live", pending: true};
+  // 2026-12-24 night: with a full address even a flat box goes through the one
+  // rule (it checks the flat price against a live label for that address).
+  const full = !!(toAddr && SI.addressIsComplete(toAddr));
+  if (flatQ && !remote && !full) return {shippingCents: flatQ.shippingCents, method: "flat", pending: false, q: flatQ};
+  if (!full) return {shippingCents: 0, method: "live", pending: true};
   try {
-    const q = await SI.quoteForListing(db, listing, toAddr, itemCents);
+    const q = await SI.quoteForListing(db, listing, toAddr, itemCents, {qty});
     return {shippingCents: q.shippingCents, method: q.method, pending: false, carrier: q.carrier || "", q};
   } catch (e) {
     const code = e && e.code;
@@ -589,7 +592,7 @@ exports.createPaymentIntent = onRequest(
           if (guestBody.walletQuote === true) {
             const WQ = require("./lib/walletQuote");
             const SIw = require("./shippoIntegration")._internal;
-            let flatW = await SIw.flatQuoteForListing(db, lp, itemCentsQ);
+            let flatW = await SIw.flatQuoteForListing(db, lp, itemCentsQ, qty);
             let wq = null;
             const destW = WQ.destination(guestBody.shipTo);
             if (flatW && destW && SIw.isRemoteDestination(destW)) flatW = null; // AK/HI/PR/military: priced from the address
@@ -598,7 +601,7 @@ exports.createPaymentIntent = onRequest(
               if (!dest) return res.status(400).json({error: "We ship to US addresses with a 5-digit ZIP."});
               try {
                 wq = await WQ.quote(db, {listingId, itemCents: itemCentsQ, dest, nowMs: Date.now(),
-                  price: (addr) => SIw.quoteForListing(db, lp, addr, itemCentsQ)});
+                  price: (addr) => SIw.quoteForListing(db, lp, addr, itemCentsQ, {qty})});
               } catch (e) {
                 return res.status(e && e.code === "unavailable" ? 503 : 412).json({error: (e && e.message) || "Couldn't get a shipping rate right now."});
               }
@@ -609,7 +612,7 @@ exports.createPaymentIntent = onRequest(
               shippingPending: false, shippingMethod: wqQ.method, amountCents: itemCentsQ + wqQ.shippingCents,
               onBehalfOf: sd.stripeAccountId});
           }
-          const ship = await guestShippingQuote(db, lp, guestBody.shipTo, itemCentsQ);
+          const ship = await guestShippingQuote(db, lp, guestBody.shipTo, itemCentsQ, qty);
           return res.json({quoteOnly: true, itemCents: itemCentsQ, shippingCents: ship.shippingCents,
             carrierCents: ship.q ? ship.q.carrierCents : 0, protectionCents: ship.q ? ship.q.protectionCents : 0,
             shippingPending: ship.pending, shippingMethod: ship.method,
@@ -947,7 +950,7 @@ exports.createPaymentIntent = onRequest(
         // (2026-12-19, option A): the ZIP quote the sheet showed is never
         // charged, so TeeBox never absorbs a shipping gap.
         try {
-          guestShip = await guestShippingQuote(db, shipListing, guestBody.shipTo, reservation.priceCents);
+          guestShip = await guestShippingQuote(db, shipListing, guestBody.shipTo, reservation.priceCents, reservation.qty);
         } catch (qErr) {
           await rollbackReservation();
           throw qErr;
@@ -960,17 +963,14 @@ exports.createPaymentIntent = onRequest(
         shippingMethod = guestShip.method;
         shipQ = guestShip.q || null;
       } else if (shippingAware === true) {
-        // 2026-12-21: clubs and bags are flat too, priced by box, so this
-        // asks the listing (box) rather than the category.
-        const flatQ = await require("./shippoIntegration")._internal.flatQuoteForListing(db, shipListing, reservation.priceCents);
-        if (flatQ) {
-          shippingCents = flatQ.shippingCents;
-          shippingMethod = "flat";
-          shipQ = flatQ;
-        } else {
-          shippingMethod = "live";
-          shippingPending = true;
-        }
+        // 2026-12-24 night (founder): a signed-in buyer's address is not known
+        // here, and a flat box to AK/HI/PR/military costs far more than the
+        // flat price. So EVERY signed-in checkout starts unpriced: Pay stays
+        // off until the address is in and updateCheckoutShipping has priced
+        // it (the flat price for the lower 48, the no-loss rate otherwise).
+        // Every page and app build already waits on shippingPending.
+        shippingMethod = "live";
+        shippingPending = true;
       } else {
         // 2026-12-24 (founder): BLOCKED. A client that doesn't show shipping
         // used to be charged for the item only and TeeBox paid the label.

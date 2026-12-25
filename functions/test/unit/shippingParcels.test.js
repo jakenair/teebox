@@ -28,7 +28,7 @@ test("every category resolves to a parcel with all four numbers", () => {
   assert.equal(SP.parcelForListing({cat: "Bags"}).key, "bags");
   assert.equal(SP.parcelForListing({cat: "shafts"}).key, "shafts", "a bare shaft ships in its own 48 x 6 x 6 box (2026-12-21)");
   assert.equal(SP.describeParcel(SP.parcelForKey("shafts")), "48 × 6 × 6 in, up to 2 lb");
-  assert.equal(require("../../shippoIntegration")._internal.flatShippingCentsFor({cat: "shafts"}), 1000);
+  assert.equal(require("../../shippoIntegration")._internal.flatShippingCentsFor({cat: "shafts"}), 1200);
 });
 
 test("classifier: seller pick wins", () => {
@@ -468,5 +468,86 @@ test("listing estimate and checkout give one number for one label (set to New Yo
   assert.deepEqual(forced, {forceLive: true}); assert.ok(hi.totalCents > 3175); assert.ok(!hi.flat);
   const ny = await est(db, {listingId: "W1", zip: "10001", ip: "1.1.1.1", nowMs: 1e12}, async () => { throw new Error("no carrier call"); });
   assert.equal(ny.flat, true); assert.equal(ny.totalCents, 1400);
+  SP._resetConfigCache();
+});
+
+// ─── 2026-12-24 night: quantity is charged per item; signed-in waits for the address ───
+test("quantity 2: flat boxes charge two flat prices, sets two labels, and every case nets above $0", async () => {
+  const wedge = {id: "W1", cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56", sellerId: "s1"};
+  const one = await SI.quoteForListing(shipDb(), wedge, NY, 5000);
+  const two = await SI.quoteForListing(shipDb(), wedge, NY, 10000, {qty: 2});
+  SP._resetConfigCache();
+  assert.equal(two.method, "flat"); assert.equal(two.shippingCents, one.shippingCents * 2); assert.equal(two.quantity, 2);
+  const f2 = await SI.flatQuoteForListing(shipDb(), wedge, 10000, 2);
+  assert.equal(f2.shippingCents, two.shippingCents, "the no-address flat quote agrees");
+  assert.equal((await SI.flatQuoteForListing(shipDb(), wedge, 5000)).shippingCents, one.shippingCents, "quantity 1 unchanged");
+  SP._resetConfigCache();
+  await withRates("43.86", async () => {
+    const s1 = await SI.quoteForListing(shipDb(), FULL, NY, 15500);
+    const s2 = await SI.quoteForListing(shipDb(), FULL, NY, 31000, {qty: 2});
+    assert.equal(s2.labelQuoteCents, 8772, "two labels"); assert.ok(s2.shippingCents > s1.shippingCents + 4000, "the second label is charged");
+    const fee = FEES.computeFees(31000, "free").platformFeeCents;
+    assert.ok(SPR.netCents({itemCents: 31000, shippingCents: s2.shippingCents, feeCents: fee, labelCents: 8772, protectionCostCents: s2.protectionCents}) >= 100);
+    const hi = await SI.quoteForListing(shipDb({tier: "pro"}), wedge, {...NY, city: "Honolulu", state: "HI", zip: "96813"}, 10000, {qty: 2});
+    assert.equal(hi.method, "live"); assert.equal(hi.labelQuoteCents, 8772);
+    assert.ok(SPR.netCents({itemCents: 10000, shippingCents: hi.shippingCents, feeCents: FEES.computeFees(10000, "pro").platformFeeCents, labelCents: 8772}) > 0);
+  });
+  for (const [v, n] of [[undefined, 1], ["2", 2], [0, 1], [-3, 1], ["x", 1], [500, 99]]) assert.equal(SI.shipQty(v), n);
+});
+
+test("signed-in checkout never takes a price before the address; callers pass the quantity through", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../index.js"), "utf8");
+  const a = src.indexOf("} else if (shippingAware === true) {"); const b = src.indexOf("} else {", a);
+  assert.ok(a > 0 && b > a);
+  const branch = src.slice(a, b);
+  assert.match(branch, /shippingPending = true;/); assert.doesNotMatch(branch, /flatQuoteForListing|shippingMethod = "flat"/);
+  assert.match(src, /guestShippingQuote\(db, shipListing, guestBody\.shipTo, reservation\.priceCents, reservation\.qty\)/);
+  const si = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../shippoIntegration.js"), "utf8");
+  assert.match(si, /\{feeCents: platformFeeCents, qty: md\.quantity\}/);
+});
+
+test("flat boxes are checked against a live label for the buyer's address; a losing flat price is replaced before payment", async () => {
+  const wedge = {id: "W1", cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56", sellerId: "s1"};
+  const balls = {id: "B9", cat: "balls", title: "Pro V1 dozen", sellerId: "s1"};
+  const MT = {...NY, city: "Ekalaka", state: "MT", zip: "59324"};
+  await withRates("9.50", async () => {
+    const q = await SI.quoteForListing(shipDb(), wedge, NY, 5000);
+    assert.equal(q.method, "flat"); assert.equal(q.shippingCents, 1400); assert.equal(q.labelQuoteCents, 950);
+    const b = await SI.quoteForListing(shipDb(), balls, NY, 1000);
+    assert.equal(b.method, "flat"); assert.equal(b.shippingCents, 1400, "balls are $14");
+  });
+  await withRates("19.80", async () => {
+    const q = await SI.quoteForListing(shipDb({tier: "pro"}), wedge, MT, 2500);
+    assert.equal(q.method, "live"); assert.equal(q.priceBasis, "cost"); assert.ok(q.shippingCents > 1400);
+    const fee = FEES.computeFees(2500, "pro").platformFeeCents;
+    assert.ok(SPR.netCents({itemCents: 2500, shippingCents: q.shippingCents, feeCents: fee, labelCents: 1980}) >= 100);
+    const two = await SI.quoteForListing(shipDb(), balls, MT, 2000, {qty: 2});
+    assert.equal(two.labelQuoteCents, 3960, "two boxes checked");
+    assert.ok(SPR.netCents({itemCents: 2000, shippingCents: two.shippingCents, feeCents: FEES.computeFees(2000, "free").platformFeeCents, labelCents: 3960}) > 0);
+  });
+  // No carrier answer or no ship-from: the approved flat price, never a refusal.
+  await withRates(null, async () => {
+    assert.equal((await SI.quoteForListing(shipDb(), wedge, NY, 5000)).shippingCents, 1400);
+  });
+  await withRates("40.00", async () => {
+    assert.equal((await SI.quoteForListing(shipDb({shipFrom: false}), wedge, NY, 5000)).method, "flat");
+  });
+  assert.equal(SI.flatShippingCentsFor({cat: "balls"}), 1400);
+});
+
+test("listing estimate: a flat club to a rural ZIP shows the same repriced total checkout charges; a normal ZIP stays flat", async () => {
+  const est = require("../../shippingInfo")._internal.estimate;
+  const wedge = {id: "W1", cat: "clubs", specCategory: "wedge", title: "Vokey SM9 56", sellerId: "s1"};
+  const docs = new Map([["listings/W1", {...wedge, status: "active", ask: 25}],
+    ["users/s1", {tier: "free", shippingFrom: {name: "Shop", street1: "1 Main St", city: "Tampa", state: "FL", zip: "33601", country: "US"}}]]);
+  const ref = (p) => ({get: async () => ({exists: docs.has(p), data: () => docs.get(p)}), set: async (d) => { docs.set(p, d); }});
+  const db = {doc: ref, collection: (c) => ({doc: (id) => ref(`${c}/${id}`)}), runTransaction: async () => ({ok: true})};
+  SP._resetConfigCache();
+  const rural = await est(db, {listingId: "W1", zip: "59324", ip: "1.1.1.1", nowMs: 1e12}, async () => ({shippingCents: 2630, estimatedDays: 6}));
+  const MT = {...NY, city: "Ekalaka", state: "MT", zip: "59324"};
+  const co = await withRates("26.30", () => SI.quoteForListing(shipDb(), wedge, MT, 2500));
+  assert.ok(!rural.flat); assert.equal(rural.totalCents, co.shippingCents); assert.ok(rural.totalCents > 2630);
+  const city = await est(db, {listingId: "W1", zip: "10001", ip: "1.1.1.1", nowMs: 1e12}, async () => ({shippingCents: 1161, estimatedDays: 4}));
+  assert.equal(city.flat, true); assert.equal(city.totalCents, 1400);
   SP._resetConfigCache();
 });
