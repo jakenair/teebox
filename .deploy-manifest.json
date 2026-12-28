@@ -501,8 +501,8 @@
     "sha": "4a8c2e335efebf8b7f586e12354ba04864af38b9"
   },
   "onBulkUploadLive": {
-    "sha": "3a07701f5e7732223ea612ea0780bf8b59e288ff",
-    "at": "2026-12-06",
+    "sha": "5bf1189e55f1dec8c28f3804e85cb4aefa6de25b",
+    "at": "2026-12-28",
     "region": "us-central1"
   },
   "onDisputeOpenedEmail": {
@@ -724,6 +724,11 @@
     "at": "2026-12-17",
     "region": "us-central1"
   },
+  "refundUnusedLabels": {
+    "sha": "d02e05fb7fed8b453e8985b6b09ee71364f24c14",
+    "at": "2026-12-24",
+    "region": "us-central1"
+  },
   "regenerateSitemap": {
     "sha": "e9e470c3f62eda298bb22de06a3d6cf5812c06bc",
     "at": "2026-11-17",
@@ -897,6 +902,11 @@
   "shippingAdjustmentsDigest": {
     "sha": "1b2d33cde95f7f5e0e0b0c50f82dc4f8e7904ab4",
     "at": "2026-12-17",
+    "region": "us-central1"
+  },
+  "shippingRateCheck": {
+    "sha": "6434c792e841620bc19ed410178d9db10ffb98f2",
+    "at": "2026-12-24",
     "region": "us-central1"
   },
   "shippoTrackingWebhook": {
@@ -1130,15 +1140,5 @@
   "winBackScheduler": {
     "at": "2026-09-11",
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
-  },
-  "refundUnusedLabels": {
-    "sha": "d02e05fb7fed8b453e8985b6b09ee71364f24c14",
-    "at": "2026-12-24",
-    "region": "us-central1"
-  },
-  "shippingRateCheck": {
-    "sha": "6434c792e841620bc19ed410178d9db10ffb98f2",
-    "at": "2026-12-24",
-    "region": "us-central1"
   }
 }
