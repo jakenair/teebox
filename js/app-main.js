@@ -131,8 +131,12 @@ window.__actions['share-listing'] = async function() {
   const id = (typeof currentDetailId !== 'undefined' && currentDetailId) || null;
   if (!id) return;
   const p = (window.PRODUCTS || []).find(x => String(x.id) === String(id));
-  const url = 'https://teeboxmarket.com/?listing=' + encodeURIComponent(String(id)) +
-    '&utm_source=seller_share&utm_medium=share&utm_campaign=listing';
+  // 2026-12-24: share the listing's own preview page (/s/<id>/) when it has
+  // been published; the old link otherwise (js/deeplinks.js TBListingPage).
+  const url = (window.TBListingPage && window.TBListingPage.shareUrl)
+    ? window.TBListingPage.shareUrl(id)
+    : 'https://teeboxmarket.com/?listing=' + encodeURIComponent(String(id)) +
+      '&utm_source=seller_share&utm_medium=share&utm_campaign=listing';
   const title = (p && p.name) ? p.name : 'A listing on TeeBox';
   const text = p ? `${p.name} — $${Number(p.ask || 0).toLocaleString()} on TeeBox` : 'Check out this listing on TeeBox';
   const out = window.shareOrFallback
@@ -1555,6 +1559,8 @@ async function openDetailModal(id, opts) {
     if (!window.PRODUCTS.some(x => String(x.id) === String(p.id))) window.PRODUCTS.push(p);
   }
   currentDetailId = id;
+  // 2026-12-24: ask once, now, whether this listing's share page exists yet.
+  if (!__refresh && window.TBListingPage) window.TBListingPage.check(id);
   // r262: a seller looking at a listing is one tap from Buy Now — warm
   // Stripe.js here so the lazy load never costs the buyer a wait. Idle warm
   // above can no-op (auth may not have resolved yet); this is the reliable
