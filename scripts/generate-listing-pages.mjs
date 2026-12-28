@@ -203,7 +203,38 @@ export function soldNoindex(l, now = Date.now()) {
   return !Number.isFinite(t) || now - t >= SOLD_NOINDEX_DAYS * 86400e3;
 }
 
-export function listingPage(l, now = Date.now()) {
+// 2026-12-27 (SEO, links between pages). Listings another page may link to:
+// active only (never sold, pending, removed or hidden; QA listings are already
+// filtered out before this runs), and with a real photo.
+const okPhotoUrl = (u) => !!u && /^https:\/\/(firebasestorage\.googleapis\.com|[a-z0-9-]+\.firebasestorage\.app)\//.test(u);
+export const linkable = (l) => !!l && l.status === "active" && okPhotoUrl(l.photo);
+const newestFirst = (a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")) || String(a.id).localeCompare(String(b.id));
+const cardPrice = (n) => { const v = Number(n); return Number.isFinite(v) && v > 0 ? "$" + v.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 }) : ""; };
+const cardPhoto = (l) => esc(okPhotoUrl((l.photoVariants || {}).w400) ? l.photoVariants.w400 : l.photo);
+
+/** Lookup tables for related listings, built once per publish. Pure. */
+export function relatedIndex(listings) {
+  const byBrand = new Map(); const byKind = new Map();
+  const add = (m, k, l) => { if (!k) return; if (!m.has(k)) m.set(k, []); m.get(k).push(l); };
+  for (const l of (listings || []).filter(linkable).sort(newestFirst)) {
+    add(byBrand, String(l.brand || "").toLowerCase(), l);
+    add(byKind, String(l.specCategory || l.cat || "").toLowerCase(), l);
+  }
+  return { byBrand, byKind };
+}
+/** Up to `max` other active listings: same brand and kind first, then same brand, then same kind. Pure. */
+export function relatedFor(l, index, max = 6) {
+  if (!index) return [];
+  const brand = String(l.brand || "").toLowerCase(); const kind = String(l.specCategory || l.cat || "").toLowerCase();
+  const sameBrand = index.byBrand.get(brand) || []; const sameKind = index.byKind.get(kind) || [];
+  const out = []; const seen = new Set([l.id]);
+  const take = (list) => { for (const x of list) { if (out.length >= max) return; if (!seen.has(x.id)) { seen.add(x.id); out.push(x); } } };
+  take(sameBrand.filter((x) => String(x.specCategory || x.cat || "").toLowerCase() === kind));
+  take(sameBrand); take(sameKind);
+  return out;
+}
+
+export function listingPage(l, now = Date.now(), related = []) {
   const category = CATEGORY_TEXT[l.cat] || "";
   const specRows = SPEC_TEXT.filter(([k]) => l.specs && l.specs[k]).slice(0, 10);
   const name = esc(l.title);
@@ -231,6 +262,12 @@ export function listingPage(l, now = Date.now()) {
   const crumbs = [{ name: "TeeBox", item: `${SITE}/` },
     ...(hubExists(slug) ? [{ name: l.brand, item: `${SITE}/brand/${slug}` }] : []),
     { name: l.title, item: url }];
+  const crumbNav = `<nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a>` +
+    (hubExists(slug) ? `<span aria-hidden="true">&rsaquo;</span><a href="/brand/${slug}">${brand}</a>` : "") +
+    `<span aria-hidden="true">&rsaquo;</span><span aria-current="page">${name}</span></nav>`;
+  const relatedHtml = related.length ? `<section class="related"><h2>More like this</h2><div class="related-grid">` +
+    related.map((r) => `<a href="/listing/${r.id}/"><img src="${cardPhoto(r)}" alt="${esc(r.title)}" width="200" height="200" loading="lazy" /><span class="rt">${esc(r.title)}</span><span class="rp">${cardPrice(r.ask)}</span></a>`).join("") +
+    `</div></section>` : "";
   const breadcrumb = JSON.stringify({ "@context": "https://schema.org", "@type": "BreadcrumbList",
     itemListElement: crumbs.map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.name, item: c.item })) });
   const jsonld = JSON.stringify({
@@ -286,6 +323,17 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
   dl.specs dt { color:var(--gray-500); font-weight:600; }
   dl.specs dd { margin:0; }
   .fine { font-size:12px; color:var(--gray-500); text-align:center; margin-top:10px; }
+  .crumbs { font-size:13px; color:var(--gray-500); margin-bottom:12px; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; }
+  .crumbs a { color:var(--green-700); text-decoration:none; padding:6px 0; }
+  .crumbs [aria-current] { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+  .related { margin-top:2.2rem; }
+  .related h2 { font-family:Georgia,serif; font-size:1.2rem; margin-bottom:10px; }
+  .related-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+  .related-grid a { color:inherit; text-decoration:none; display:block; min-width:0; }
+  .related-grid img { width:100%; height:auto; aspect-ratio:1 / 1; object-fit:cover; border-radius:10px; background:#eee; display:block; }
+  .related-grid .rt { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13px; line-height:1.3; margin-top:6px; }
+  .related-grid .rp { display:block; font-weight:800; font-size:14px; margin-top:2px; }
+  @media (max-width:480px) { .related-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>
 <!-- Meta Pixel (web only): loader no-ops in the native shell — see /fb-pixel.js -->
 <script defer src="/fb-pixel.js"></script>
@@ -294,6 +342,7 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
 <body>
 <header><a href="/"><span>Tee</span>Box</a></header>
 <main>
+  ${crumbNav}
   ${l.photo ? `<img class="photo" src="${heroSrc}" alt="${name}" width="600" height="600" fetchpriority="high" />` : ""}
   ${brand ? `<div class="brand">${brand}</div>` : ""}
   <h1>${name}</h1>
@@ -302,6 +351,7 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
   ${l.desc ? `<p class="desc">${esc(l.desc.slice(0, 600))}</p>` : ""}
   <a class="cta" href="/?listing=${l.id}">${l.status === "active" ? "View &amp; buy on TeeBox" : "See similar on TeeBox"} &rarr;</a>
   <div class="fine">Stripe-secured checkout &middot; 7-day dispute window</div>
+  ${relatedHtml}
 </main>
 <script>
 // A shared link's campaign tags follow the buyer into the shop.
@@ -310,6 +360,66 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
 </body>
 </html>
 `;
+}
+
+// Brand hubs (2026-12-27): the listing grid was filled only by script, so the
+// HTML had no listing links. At publish time up to 24 active listings (Jake 12-28, the same count the page loads) go into
+// the grid as plain links; the page's own script still replaces them on load.
+// The rules mirror the hub's script (brand/<slug>.html: BRAND_NAME, CATEGORY,
+// FILTER_BY_BRAND, CATEGORY_RULES).
+const HUB_CATEGORY_RULES = {
+  "Drivers": { cats: ["driver"] }, "Irons": { cats: ["iron-set", "single-iron"] }, "Putters": { cats: ["putter"] },
+  "Wedges": { cats: ["wedge"] }, "Wedges (Vokey)": { cats: ["wedge"], words: ["vokey"] }, "Golf Shoes": { cats: ["shoes"] },
+  "Golf Balls": { cats: ["balls"] }, "Pro V1 Golf Balls": { cats: ["balls"], words: ["pro v1", "prov1"] },
+  "Gloves": { cats: ["accessories", "apparel", "other"], words: ["glove"] },
+  "Headwear": { cats: ["apparel", "accessories", "other"], words: ["hat", "cap", "visor", "beanie", "headwear"] },
+  "Polos": { cats: ["apparel"], words: ["polo"] },
+  "Quarter Zips": { cats: ["apparel"], words: ["quarter zip", "quarter-zip", "1/4 zip", "1/4-zip", "pullover"] },
+};
+/** What a hub page lists, read from its own script. null = not a hub we understand (left untouched). Pure. */
+export function hubSpec(html) {
+  const str = (k) => { const m = String(html).match(new RegExp(`const ${k} = "([^"]*)";`)); return m ? m[1] : null; };
+  const brand = str("BRAND_NAME"); if (brand == null) return null;
+  const category = str("CATEGORY") || "";
+  const fb = String(html).match(/const FILTER_BY_BRAND = (true|false);/);
+  const byBrand = fb ? fb[1] === "true" : true;
+  if (!byBrand && !category) return null;
+  if (byBrand && !brand) return null;
+  return { brand, category, byBrand };
+}
+/** The active listings a hub links to, newest first. Pure. */
+export function hubListings(spec, listings, max = 24) {
+  if (!spec) return [];
+  const rule = spec.category ? HUB_CATEGORY_RULES[spec.category] : null;
+  return (listings || []).filter(linkable).filter((l) => {
+    if (spec.byBrand && String(l.brand || "").toLowerCase() !== spec.brand.toLowerCase()) return false;
+    if (!spec.category) return true;
+    const cat = String(l.specCategory || l.cat || "").toLowerCase();
+    if (!rule) return cat === spec.category.toLowerCase();
+    if (!rule.cats.includes(cat)) return false;
+    const text = (l.title + " " + Object.values(l.specs || {}).join(" ")).toLowerCase();
+    return !rule.words || rule.words.some((w) => text.includes(w));
+  }).sort(newestFirst).slice(0, max);
+}
+/** The hub page with its grid filled. Same card markup as the page's script, so nothing jumps when it re-renders. Pure. */
+export function withHubListings(html, items) {
+  if (!items.length) return html;
+  const open = String(html).match(/<div id="listings-grid"[^>]*>/); if (!open) return html;
+  const start = open.index + open[0].length; const end = html.indexOf("\n    </div>", start);
+  if (end < 0 || /<a\s/.test(html.slice(start, end))) return html; // unknown layout, or already filled
+  const cards = items.map((l) => `\n      <a class="listing-card" href="/listing/${l.id}/"><div class="photo" style="background-image:url('${cardPhoto(l)}')"></div>` +
+    `<div class="body"><div class="brand">${esc(l.brand)}</div><div class="title">${esc(l.title)}</div><div class="price">${cardPrice(l.ask)}</div>` +
+    `${l.condition ? `<div class="cond">${esc(l.condition)}</div>` : ""}</div></a>`).join("");
+  let out = html.slice(0, open.index) + open[0].replace(/>$/, ` data-static="${items.length}">`) + cards + html.slice(end);
+  // If the live read comes back empty or fails, keep the listings already on the page.
+  out = out.replace("function renderEmpty() {", "function renderEmpty() { if (grid.dataset.static) return;")
+    .replace("function renderError() {", "function renderError() { if (grid.dataset.static) return;");
+  // A category page's own read only covers the newest 120 listings site-wide, so it can find fewer
+  // than the build did. Keep the fuller list then. (A brand-only page reads its brand exactly: live wins.)
+  if ((hubSpec(html) || {}).category) {
+    out = out.replace("function renderListings(items) {", "function renderListings(items) { if (items.length < Number(grid.dataset.static || 0)) return;");
+  }
+  return out;
 }
 
 const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -437,16 +547,22 @@ async function main(argv) {
 
   const pagesXml = buildPagesSitemap();
   const listingsXml = buildSitemap(listings);
+  const relIndex = relatedIndex(listings);
+  // Brand hubs are read from the repo (cwd) and, on a real run, rewritten only in the publish folder.
+  const hubs = readdirSync("brand").filter((f) => f.endsWith(".html")).sort().map((f) => {
+    const html = readFileSync(`brand/${f}`, "utf8"); return { f, html, items: hubListings(hubSpec(html), listings) };
+  });
   const pageUrls = [...pagesXml.matchAll(/<loc>/g)].length;
   if (dry) {
-    for (const l of listings) listingPage(l, now); // render everything once, so a template error fails the dry run too
+    for (const l of listings) listingPage(l, now, relatedFor(l, relIndex)); // render everything once, so a template error fails the dry run too
+    console.log(`brand hubs with listing links: ${hubs.filter((h) => h.items.length).length} of ${hubs.length}`);
     console.log(`DRY RUN ok: would write ${listings.length} pages, sitemap-pages.xml ${pageUrls} URLs, sitemap-listings.xml ${countListingUrls(listingsXml)} URLs`);
     return;
   }
   rmSync(`${out}/listing`, { recursive: true, force: true }); // committed pages copied by build-public are replaced, so removed listings drop out
   for (const l of listings) {
     mkdirSync(`${out}/listing/${l.id}`, { recursive: true });
-    writeFileSync(`${out}/listing/${l.id}/index.html`, listingPage(l, now));
+    writeFileSync(`${out}/listing/${l.id}/index.html`, listingPage(l, now, relatedFor(l, relIndex)));
     // 2026-12-24 share copy: the same page at /s/<id>/, a path the iOS app does
     // not claim (it claims /listing/*), so a shared link shows this listing's
     // preview and opens in the browser. Not indexed, not in the sitemap; its
@@ -454,6 +570,8 @@ async function main(argv) {
     mkdirSync(`${out}/s/${l.id}`, { recursive: true });
     writeFileSync(`${out}/s/${l.id}/index.html`, sharePage(l, now));
   }
+  for (const h of hubs) if (h.items.length && existsSync(`${out}/brand/${h.f}`)) writeFileSync(`${out}/brand/${h.f}`, withHubListings(h.html, h.items));
+  console.log(`brand hubs with listing links: ${hubs.filter((h) => h.items.length).length} of ${hubs.length}`);
   writeFileSync(`${out}/sitemap-pages.xml`, pagesXml);
   writeFileSync(`${out}/sitemap-listings.xml`, listingsXml);
   writeFileSync(`${out}/sitemap.xml`, buildSitemapIndex(now));

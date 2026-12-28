@@ -202,3 +202,56 @@ test("pages.yml: builds and publishes only; keyless auth pinned; generator after
   const order = ["build-public.mjs", "generate-listing-pages.mjs --out public-web", "check-sitemap.mjs public-web", "upload-pages-artifact"].map((s) => y.indexOf(s));
   assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), "order: build-public, generate, check, upload");
 });
+
+// 2026-12-27: links between pages (brand hubs -> listings, listings -> related).
+const P = "https://firebasestorage.googleapis.com/v0/b/x/o/p.jpg";
+const L = (id, o = {}) => ({id, title: `Ping club ${id}`, brand: "Ping", cat: "clubs", specCategory: "putter", ask: 80, condition: "Good",
+  status: "active", photo: P, photoVariants: {}, specs: {}, updatedAt: `2026-12-${String(10 + Number(id.slice(1))).padStart(2, "0")}T00:00:00Z`, ...o});
+
+test("related listings: active only, never itself, same brand and kind first, at most 6", async () => {
+  const g = await load();
+  const all = [L("a1"), L("a2"), L("a3", {status: "sold"}), L("a4", {status: "pending"}), L("a5", {photo: null}),
+    L("a6", {specCategory: "driver"}), L("a7", {brand: "Odyssey"}), L("a8"), L("a9", {brand: "Titleist", specCategory: "wedge"})];
+  const idx = g.relatedIndex(all);
+  const r = g.relatedFor(all[0], idx).map((x) => x.id);
+  assert.deepEqual(r, ["a8", "a2", "a6", "a7"]); // same brand + kind (newest first), then same brand, then same kind
+  assert.ok(!r.includes("a1") && !r.includes("a3") && !r.includes("a4") && !r.includes("a5"));
+  const many = Array.from({length: 12}, (_, i) => L("b" + i));
+  assert.equal(g.relatedFor(many[0], g.relatedIndex(many)).length, 6);
+  assert.deepEqual(g.relatedFor(all[0], null), []);
+});
+
+test("listing page: visible breadcrumb and related links; brand link only when the hub exists", async () => {
+  const g = await load();
+  const cwd = process.cwd(); process.chdir(REPO);
+  try {
+    const html = g.listingPage(L("a1"), Date.now(), [L("a2"), L("a8")]);
+    assert.match(html, /<nav class="crumbs" aria-label="Breadcrumb"><a href="\/">Home<\/a>.*<a href="\/brand\/ping">Ping<\/a>/);
+    assert.equal((html.split('<section class="related">')[1].match(/href="\/listing\/a[28]\/"/g) || []).length, 2);
+    const noHub = g.listingPage(L("a1", {brand: "No Such Brand Co"}), Date.now(), []);
+    assert.ok(!/href="\/brand\//.test(noHub));
+    assert.ok(!/class="related"/.test(noHub));
+  } finally { process.chdir(cwd); }
+});
+
+test("brand hub: up to 24 active listings as plain links, rules read from the page", async () => {
+  const g = await load();
+  const hub = fs.readFileSync(path.join(REPO, "brand/ping.html"), "utf8");
+  const cat = fs.readFileSync(path.join(REPO, "brand/ping-drivers.html"), "utf8");
+  assert.deepEqual(g.hubSpec(hub), {brand: "Ping", category: "", byBrand: true});
+  assert.deepEqual(g.hubSpec(cat), {brand: "Ping", category: "Drivers", byBrand: true});
+  assert.equal(g.hubSpec("<html></html>"), null);
+  const all = [...Array.from({length: 30}, (_, i) => L("c" + i)), L("d1", {status: "sold"}), L("d2", {brand: "Odyssey"}), L("d3", {specCategory: "driver"})];
+  const items = g.hubListings(g.hubSpec(hub), all);
+  assert.equal(items.length, 24);
+  assert.ok(items.every((x) => x.status === "active" && x.brand === "Ping"));
+  assert.deepEqual(g.hubListings(g.hubSpec(cat), all).map((x) => x.id), ["d3"]);
+  const out = g.withHubListings(hub, items);
+  assert.equal((out.match(/class="listing-card" href="\/listing\/[a-z0-9]+\/"/g) || []).length, 24);
+  assert.ok(!/photo skeleton/.test(out));
+  assert.match(out, /function renderEmpty\(\) \{ if \(grid\.dataset\.static\) return;/);
+  assert.ok(!/renderListings\(items\) \{ if \(items\.length </.test(out)); // brand-only page: the live read wins
+  assert.match(g.withHubListings(cat, [all[0]]), /function renderListings\(items\) \{ if \(items\.length < Number\(grid\.dataset\.static/); // category page keeps the fuller list
+  assert.equal(g.withHubListings(hub, []), hub); // nothing to link: page untouched
+  assert.equal(g.withHubListings(out, items), out); // already filled: never doubled
+});
