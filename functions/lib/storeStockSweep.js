@@ -15,6 +15,10 @@ const STORES = Object.freeze([
   Object.freeze({key: "blake", name: "Blake's Golf Shop", uid: "9Kru2AOD7ldOqHmhGpKQLjhXYCl2",
     store: "https://blakesgolfshop.myshopify.com", ledger: "bulkUploads/blake_shopify_2026-12-21/rows",
     flagDoc: "opsFlags/blakeStockCheck", minProducts: 3000}),
+  // 2026-12-28 (Jake): log only. Nothing changes until opsFlags/onintwoStockCheck.write is true.
+  Object.freeze({key: "onintwo", name: "On In Two", uid: "xsytteR8c8ZPNAU1f9gDFOyods23",
+    store: "https://onintwo.com", ledger: "bulkUploads/onintwo_shopify_2026-12-27/rows",
+    flagDoc: "opsFlags/onintwoStockCheck", minProducts: 1000}),
 ]);
 const OUR_REASON = "seller_sold_elsewhere";
 // At most this many listings change in one run, each way. More than that at once is not a normal hour: stop and alert.

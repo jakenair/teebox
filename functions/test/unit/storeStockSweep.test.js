@@ -116,3 +116,15 @@ test("report only is the default: the flag must say write", async () => {
   await hourly(base);
   assert.equal(db.store.get("listingsPrivate/a").status, "removed");
 });
+
+test("2026-12-28: On In Two is a second store, log only until its own flag says write", async () => {
+  const o = sweep.STORES.find((x) => x.key === "onintwo");
+  assert.equal(o.uid, "xsytteR8c8ZPNAU1f9gDFOyods23");
+  assert.equal(o.flagDoc, "opsFlags/onintwoStockCheck");
+  assert.notEqual(o.flagDoc, sweep.STORES[0].flagDoc);
+  const seen = []; const flags = {"opsFlags/blakeStockCheck": {write: true}};
+  const fdb = {doc: (p) => ({get: async () => ({data: () => flags[p]}), set: async () => {}})};
+  await hourly({sweep: {STORES: sweep.STORES, runStore: async (S, d) => { seen.push([S.key, d.write]); return {store: S.key, write: d.write, off: [], back: [], skipped: []}; }},
+    db: fdb, FieldValue: {serverTimestamp: () => 0}, vault: null, getJson: async () => ({}), alert: async () => {}, log: {info() {}, error() {}}});
+  assert.deepEqual(seen, [["blake", true], ["onintwo", false]]);
+});
