@@ -90,6 +90,11 @@
     "at": "2026-12-23",
     "region": "us-central1"
   },
+  "blakeStockCheck": {
+    "sha": "d23048990d6b4391a0939e5e124f5c4a37fdd3ed",
+    "at": "2026-12-28",
+    "region": "us-central1"
+  },
   "budgetGuard": {
     "sha": "7946c2d",
     "at": "2026-11-23",
