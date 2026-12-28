@@ -26,6 +26,9 @@ export function fileFor(url) {
   if (/^\/listing\/[A-Za-z0-9_-]+\/$/.test(p)) return `${p.slice(1)}index.html`;
   if (/^\/brand\/[a-z0-9-]+$/.test(p)) return `${p.slice(1)}.html`;
   if (p === "/reads/") return "reads/index.html";
+  if (p === "/shipping/") return "shipping/index.html";
+  // Extensionless pages GitHub Pages serves from <name>.html (2026-12-27).
+  if (/^\/(support|terms|refunds)$/.test(p)) return `${p.slice(1)}.html`;
   if (/^\/[a-z0-9/_-]+\.html$/.test(p)) return p.slice(1);
   return null;
 }

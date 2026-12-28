@@ -52,10 +52,10 @@ const LINKS = [
   ['Marketplace', '/'],
   ['Sell', '/?sell=1'],
   ['How it works', '/about.html'],          // about.html has no section ids → page
-  ['FAQ', '/support.html'],                 // support.html has no #faq anchor → page
-  ['Terms', '/terms.html'],
+  ['FAQ', '/support'],                        // support.html has no #faq anchor → page
+  ['Terms', '/terms'],
   ['Privacy', '/privacy.html'],
-  ['Refunds', '/refunds.html'],
+  ['Refunds', '/refunds'],
   ['API Terms', '/developers/terms/'],      // Seller API Terms (2026-12-03)
   ['Contact', 'mailto:support@teeboxmarket.com'], // no #contact anchor on support.html
 ];

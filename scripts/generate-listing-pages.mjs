@@ -322,6 +322,13 @@ export function buildPagesSitemap() {
   const urls = [
     { loc: `${SITE}/`, cf: "daily", pr: "1.0" },
     { loc: `${SITE}/privacy.html`, cf: "monthly", pr: "0.3" },
+    // 2026-12-27: each URL here is exactly that page's own canonical (check-sitemap.mjs enforces it).
+    { loc: `${SITE}/about.html`, cf: "monthly", pr: "0.5" },
+    { loc: `${SITE}/shipping/`, cf: "monthly", pr: "0.5" },
+    { loc: `${SITE}/evans-scholars.html`, cf: "monthly", pr: "0.4" },
+    { loc: `${SITE}/support`, cf: "monthly", pr: "0.4" },
+    { loc: `${SITE}/terms`, cf: "monthly", pr: "0.3" },
+    { loc: `${SITE}/refunds`, cf: "monthly", pr: "0.3" },
   ];
   for (const f of readdirSync("brand").filter((x) => x.endsWith(".html")).sort()) {
     // r499: a hub whose canonical points at another hub is a duplicate; leave it out.
