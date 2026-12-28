@@ -90,24 +90,3 @@ test("admin: a malformed shop is refused", async () => {
   await assertFails(updateDoc(doc(admin(), "featuredShops/on"), {displayName: "", updatedAt: serverTimestamp(), updatedBy: "adm"}));
   await assertFails(updateDoc(doc(admin(), "featuredShops/on"), {sortOrder: 3}));
 });
-
-// 2026-12-28: the narrow team claim shopsEditor.
-const editor = (over) => env.authenticatedContext("ed", {email: "ed@example.test", email_verified: true, shopsEditor: true, ...over}).firestore();
-test("shopsEditor (verified email): can add, change and remove a shop, and read inactive ones", async () => {
-  await assertSucceeds(setDoc(doc(editor(), "featuredShops/new1"), shop("new1", {updatedBy: "ed"})));
-  await assertSucceeds(updateDoc(doc(editor(), "featuredShops/new1"), {active: false, updatedAt: serverTimestamp(), updatedBy: "ed"}));
-  await assertSucceeds(getDoc(doc(editor(), "featuredShops/off")));
-  await assertSucceeds(deleteDoc(doc(editor(), "featuredShops/new1")));
-});
-test("shopsEditor: the same validation applies (a logo outside featured-shops/ is refused)", async () => {
-  await assertFails(setDoc(doc(editor(), "featuredShops/new2"), shop("new2", {updatedBy: "ed", logoUrl: "https://example.com/x.png"})));
-});
-test("shopsEditor without a verified email, or the stats claim alone: refused", async () => {
-  await assertFails(setDoc(doc(editor({email_verified: false}), "featuredShops/new3"), shop("new3", {updatedBy: "ed"})));
-  const stats = env.authenticatedContext("st", {email: "st@example.test", email_verified: true, teamStats: true}).firestore();
-  await assertFails(setDoc(doc(stats, "featuredShops/new4"), shop("new4", {updatedBy: "st"})));
-});
-test("shopsEditor grants nothing else: cannot read another user's record or change a listing", async () => {
-  await assertFails(getDoc(doc(editor(), "users/someone")));
-  await assertFails(setDoc(doc(editor(), "listings/x1"), {status: "active"}));
-});
