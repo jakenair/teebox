@@ -257,8 +257,8 @@ onAuthStateChanged(auth, async (u) => {
   if (!u) { closed(true); return; }
   try {
     let t = await u.getIdTokenResult();
-    if (!t.claims.admin) t = await u.getIdTokenResult(true);
-    if (t.claims.admin !== true) { closed(false); return; }
+    if (!t.claims.admin && !t.claims.shopsEditor) t = await u.getIdTokenResult(true);
+    if (t.claims.admin !== true && t.claims.shopsEditor !== true) { closed(false); return; }
     $('gate').replaceChildren();
     note('Loading.');
     await load();

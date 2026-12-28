@@ -137,13 +137,20 @@ service firebase.storage {
     //           only (SVG blocked); max 1 MB
     //   delete: admins only
     match /featured-shops/{fileName} {
+      // 2026-12-28: also a team member with the claim shopsEditor:true and a
+      // verified email (same rule as firestore.rules featuredShops).
+      function canEditShops() {
+        return isAdmin() || (request.auth != null
+          && request.auth.token.get('shopsEditor', false) == true
+          && request.auth.token.get('email_verified', false) == true);
+      }
       allow get: if true;
-      allow list: if isAdmin();
-      allow create, update: if isAdmin()
+      allow list: if canEditShops();
+      allow create, update: if canEditShops()
         && appCheckOk()
         && request.resource.size <= 1 * 1024 * 1024
         && request.resource.contentType.matches('image/(png|jpeg|webp)');
-      allow delete: if isAdmin();
+      allow delete: if canEditShops();
     }
 
     // Default deny

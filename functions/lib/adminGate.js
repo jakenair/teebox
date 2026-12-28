@@ -21,6 +21,19 @@ function adminGate(req) {
 }
 
 /**
+ * Team bulk upload for a shop (2026-12-28): the admin claim, or the claim
+ * bulkAdmin:true with a verified email. Only the Admin SDK can set either.
+ */
+function isBulkAdminAuth(auth) {
+  const t = auth && auth.token;
+  return isAdminAuth(auth) || !!(t && t.bulkAdmin === true && t.email_verified === true);
+}
+function bulkAdminGate(req) {
+  if (!req || !req.auth) throw new HttpsError("unauthenticated", "Sign in required");
+  if (!isBulkAdminAuth(req.auth)) throw new HttpsError("permission-denied", "Team upload access only");
+}
+
+/**
  * Admin → Social (2026-12-21): the admin claim, or the Admin-section claim
  * teamStats:true with a verified email (statsDashboard's rule). teamStats is
  * held only by the team accounts listed for scripts/set-stats-claim.cjs.
@@ -48,4 +61,4 @@ function requireFreshAdminAuth(req, nowSecs) {
   }
 }
 
-module.exports = {adminGate, isAdminAuth, isTeamStatsAuth, adminOrTeamGate, requireFreshAdminAuth};
+module.exports = {adminGate, isAdminAuth, isTeamStatsAuth, adminOrTeamGate, requireFreshAdminAuth, isBulkAdminAuth, bulkAdminGate};

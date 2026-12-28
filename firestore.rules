@@ -1624,9 +1624,16 @@ service cloud.firestore {
           && d.updatedBy == request.auth.uid;
       }
 
-      allow read: if isAdmin() || resource.data.active == true;
-      allow create, update: if isAdmin() && isValidFeaturedShop(request.resource.data);
-      allow delete: if isAdmin();
+      // 2026-12-28: a team member with the claim shopsEditor:true (and a
+      // verified email) may also manage this list. The claim grants nothing else.
+      function canEditShops() {
+        return isAdmin() || (request.auth != null
+          && request.auth.token.get('shopsEditor', false) == true
+          && request.auth.token.get('email_verified', false) == true);
+      }
+      allow read: if canEditShops() || resource.data.active == true;
+      allow create, update: if canEditShops() && isValidFeaturedShop(request.resource.data);
+      allow delete: if canEditShops();
     }
 
     // ─────────────────────────────────────────────
