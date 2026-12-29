@@ -275,6 +275,14 @@ test("flags markupWarning when listing price differs from Shopify price + config
   const plan55 = linker.planLinks({listings, candidates, shopDomain: "sticksngrips.myshopify.com", priceMarkupPct: 5.5});
   assert.equal(plan55.matches[0].markupWarning, false);
   assert.equal(plan55.summary.markupWarnings, 0);
+
+  const askListings = [{id: "L1", source: "csv", status: "hidden", title: "LAB DF3 Putter", ask: 395.63}];
+  const askPlan = linker.planLinks({listings: askListings, candidates, shopDomain: "sticksngrips.myshopify.com", priceMarkupPct: 0});
+  assert.equal(askPlan.matches[0].listingPrice, 395.63);
+  assert.equal(askPlan.matches[0].shopifyPrice, 375);
+  assert.equal(askPlan.summary.markupWarnings, 1);
+  const askMarked = linker.planLinks({listings: askListings, candidates, shopDomain: "sticksngrips.myshopify.com", priceMarkupPct: 5.5});
+  assert.equal(askMarked.summary.markupWarnings, 0);
 });
 
 test("parseShopifyCsv handles multi-image continuation rows and variant options for offline dry-run", () => {

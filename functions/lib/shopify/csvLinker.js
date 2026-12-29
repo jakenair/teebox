@@ -396,7 +396,9 @@ function planLinks({
   const recordMatch = (le, ce, method) => {
     matchedListingIds.add(le.id);
     matchedCandidateIdxs.add(ce.idx);
-    const pricing = comparePrice(le.listing.price, ce.candidate.price, pct);
+    // TeeBox listings store their price in "ask"; support legacy "price" values too.
+    const listingPrice = le.listing.ask != null ? le.listing.ask : le.listing.price;
+    const pricing = comparePrice(listingPrice, ce.candidate.price, pct);
     matches.push({
       listingId: le.id,
       listingTitle: le.listing.title || "",
