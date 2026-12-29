@@ -71,7 +71,7 @@ const PRODUCTS_QUERY = `query TeeBoxProducts($first: Int!, $after: String, $loc:
   products(first: $first, after: $after, sortKey: ID) {
     pageInfo { hasNextPage endCursor }
     nodes {
-      id title vendor productType tags status descriptionHtml description updatedAt isGiftCard requiresSellingPlan
+      id handle title vendor productType tags status descriptionHtml description updatedAt isGiftCard requiresSellingPlan
       category { name }
       media(first: 10) { nodes { mediaContentType ... on MediaImage { image { url } } } }
       variants(first: ${VARIANTS_PER_PRODUCT}) {
@@ -245,6 +245,16 @@ const SUBSCRIPTIONS_QUERY = `query TeeBoxSubscriptions {
   webhookSubscriptions(first: 50) { nodes { id topic uri } }
 }`;
 
+/** Read-only list of our webhook subscriptions on the shop. @return {Promise<object>} {topic: gid} */
+async function listSubscriptions(deps, shop) {
+  const d = await gql(deps, shop, SUBSCRIPTIONS_QUERY, {});
+  const have = {};
+  for (const n of (d.webhookSubscriptions && d.webhookSubscriptions.nodes) || []) {
+    if (n && n.uri === config.WEBHOOK_URL) have[n.topic] = n.id;
+  }
+  return have;
+}
+
 /** Create any of the sync subscriptions that are missing. @return {object} {topic: gid} */
 async function ensureSubscriptions(deps, shop) {
   const d = await gql(deps, shop, SUBSCRIPTIONS_QUERY, {});
@@ -305,5 +315,5 @@ async function uninstallApp(deps, shop) {
 const gid = (type, id) => (/^\d{1,20}$/.test(String(id)) ? `gid://shopify/${type}/${id}` : null);
 
 module.exports = {shopToken, gql, PRODUCTS_PAGE, VARIANTS_PER_PRODUCT, PRODUCTS_QUERY, productsPage, ITEM_STATE_QUERY, itemState,
-  parseItemState, ADJUST_MUTATION, adjustInput, adjustKey, decrementStock, parseAdjust, restoreInput, restoreKey, restoreStock, MAX_RESTORE_UNITS, restockInput, restockKey, restockOrder, MAX_RESTOCK_UNITS, SYNC_TOPICS, ensureSubscriptions, gid,
+  parseItemState, ADJUST_MUTATION, adjustInput, adjustKey, decrementStock, parseAdjust, restoreInput, restoreKey, restoreStock, MAX_RESTORE_UNITS, restockInput, restockKey, restockOrder, MAX_RESTOCK_UNITS, SYNC_TOPICS, listSubscriptions, ensureSubscriptions, gid,
   numericId, removeSubscriptions, uninstallApp, UNSUBSCRIBE_MUTATION, UNINSTALL_MUTATION};
