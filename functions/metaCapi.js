@@ -553,7 +553,7 @@ async function recordCheckoutStep(auth, d, eventName) {
     }
     const saved = await statsEvents.record(admin.firestore(), admin.firestore.FieldValue.serverTimestamp(), {
       name: eventName, eventId, listingId, valueCents: Number(sp.valueCents), platform: ios ? "ios" : "web",
-      guest: !auth, internal, tz: d.tz, reason: sp.reason, sid: sp.sid, device: sp.device, iab: sp.iab});
+      guest: !auth, internal, tz: d.tz, reason: sp.reason, sid: sp.sid, device: sp.device, iab: sp.iab, seconds: sp.seconds});
     return {ok: saved === "saved" || saved === "duplicate", saved};
   } catch (e) {
     logger.warn("capiRelay: checkout step not saved", {eventName, error: String(e && e.message || e)});
