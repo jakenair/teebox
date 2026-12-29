@@ -32,3 +32,12 @@ test("marker is strict: only boolean true opts out (strings/1/'true' do not)", (
 test("orderCapiFields: legacy PI without capi metadata → nulls + capiOptOut false (stable shape)", () => {
   assert.deepEqual(orderCapiFields(undefined), {fbp: null, fbc: null, checkoutIp: null, checkoutUa: null, capiOptOut: false, checkoutPlatform: null, capiTestCode: null, adAttribution: null});
 });
+
+test("capiFbc preserves modern >200-char fbclid values up to 500 chars", () => {
+  const longFbc = "fb.1.1735400000000." + "A".repeat(260);
+  const c = capiFromRequest({fbc: longFbc}, H);
+  assert.equal(c.capiFbc, longFbc);
+  assert.equal(capiMetadata(c).capiFbc, longFbc);
+  const over500 = "fb.1.1735400000000." + "B".repeat(520);
+  assert.equal(capiFromRequest({fbc: over500}, H).capiFbc.length, 500);
+});

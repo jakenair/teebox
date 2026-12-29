@@ -9927,9 +9927,9 @@ window.tbEvent = function (name, surface) {
         <div id="coAddrError" class="co-field-error" role="alert" aria-live="polite"></div>
       </div>
 
-      <!-- Stripe Payment Element (card). Skeleton holds its space while it loads. -->
+      <!-- Stripe Payment Element (cards, BNPL, PayPal, Link). Skeleton holds its space while it loads. -->
       <div class="modal-input-row co-field">
-        <div class="co-label" id="coCardLabel">Card</div>
+        <div class="co-label" id="coCardLabel">Payment</div>
         <div id="payment-skeleton" class="pay-skeleton" aria-hidden="true">
           <div class="pay-skel-bar"></div>
           <div class="pay-skel-bar short"></div>
@@ -10194,10 +10194,13 @@ let paymentElementLoading = false; // guard against double-fire on rapid re-clic
               { eventID: 'purchase_' + paymentIntent.id, once: 'purchase_' + paymentIntent.id });
             // Batch-2: persistent sheet on the 3DS return too (no listing
             // context after the redirect — amount comes from the intent).
-            if (window.showOrderOutcomeSheet) window.showOrderOutcomeSheet({ ok: true, amountCents: paymentIntent.amount });
-            else if (window.showToast) showToast('Payment successful. Your order is confirmed.', 'success');
+            let guestEmail = '';
+            try { guestEmail = sessionStorage.getItem('tb_guest_email') || ''; } catch (_e) {}
+            if (window.showOrderOutcomeSheet) window.showOrderOutcomeSheet({ ok: true, amountCents: paymentIntent.amount, guestEmail: !window.CURRENT_USER ? guestEmail : '' });
+            else if (window.showToast) showToast(guestEmail && !window.CURRENT_USER ? ('Payment successful. Receipt sent to ' + guestEmail + '.') : 'Payment successful. Your order is confirmed.', 'success');
           } else if (status === 'processing') {
-            if (window.showToast) showToast('Payment is processing. We will email you when it confirms.', 'info');
+            if (window.showOrderOutcomeSheet) window.showOrderOutcomeSheet({ ok: true, amountCents: paymentIntent.amount, processing: true });
+            else if (window.showToast) showToast('Payment is processing. We will email you when it confirms.', 'info');
           } else if (status === 'requires_payment_method') {
             // Batch-2: a buyer whose payment FAILED must never be left
             // guessing from a vanished toast.
@@ -10398,6 +10401,9 @@ async function mountPaymentElement(product) {
 
     stripeElements = stripeInstance.elements({
       clientSecret: checkoutClientSecret,
+      ...(data && data.customerSessionClientSecret
+        ? { customerSessionClientSecret: data.customerSessionClientSecret }
+        : {}),
       appearance: {
         theme: 'stripe',
         variables: {
@@ -10431,10 +10437,20 @@ async function mountPaymentElement(product) {
     // the signed-in user's displayName when we have it so they don't have
     // to retype it. The backend reads pi.shipping in handlePaymentSucceeded.
     const _displayName = (window.CURRENT_USER && (window.CURRENT_USER.displayName || '')) || '';
+    const _savedShip = data && data.savedShipping && data.savedShipping.address ? data.savedShipping : null;
+    const _addrDefaults = _savedShip ? {
+      name: _savedShip.name || _displayName || undefined,
+      address: Object.assign({ country: 'US' }, _savedShip.address),
+    } : {
+      ...(_displayName ? { name: _displayName } : {}),
+      address: { country: 'US' },
+    };
     addressElement = stripeElements.create('address', {
       mode: 'shipping',
       allowedCountries: ['US'],
-      defaultValues: _displayName ? { name: _displayName } : undefined,
+      autocomplete: { mode: 'automatic' },
+      display: { name: 'full' },
+      defaultValues: _addrDefaults,
     });
     addressElement.mount('#address-element');
     // Live-rate categories: re-price the PI once the address completes.
@@ -10606,10 +10622,17 @@ window.metaMatchIds = function metaMatchIds() {
     const fbp = read('_fbp');
     let fbc = read('_fbc');
     // If the click just happened, _fbc may not be written yet — synthesise it
-    // from the URL exactly as Meta specifies (fb.1.<ms>.<fbclid>).
+    // from the URL exactly as Meta specifies (fb.1.<ms>.<fbclid>), and cache
+    // it per fbclid in sessionStorage so the timestamp stays stable across events.
     if (!fbc) {
       const cid = new URLSearchParams(location.search).get('fbclid');
-      if (cid) fbc = 'fb.1.' + Date.now() + '.' + cid;
+      if (cid) {
+        try {
+          const cached = sessionStorage.getItem('tb_synth_fbc') || '';
+          if (cached.endsWith('.' + cid)) fbc = cached;
+          else { fbc = 'fb.1.' + Date.now() + '.' + cid; sessionStorage.setItem('tb_synth_fbc', fbc); }
+        } catch (_e) { fbc = 'fb.1.' + Date.now() + '.' + cid; }
+      }
     }
     if (fbp) out.fbp = fbp;
     if (fbc) out.fbc = fbc;
@@ -11363,6 +11386,27 @@ window.confirmPayment = async function() {
           return;
         }
         if (av.value) {
+          // 2026-12-29 checkout audit: block PO Boxes and AK/HI for oversized
+          // UPS categories (clubs, bags, shafts) before confirming payment.
+          const _cat = String((checkoutProduct && checkoutProduct.cat) || '').trim().toLowerCase();
+          const _addr = av.value.address || {};
+          if (_cat === 'clubs' || _cat === 'bags' || _cat === 'shafts') {
+            const _poRe = /(?:^|[\s,])(?:p\.?\s*o\.?\s*(?:box|bin|drawer)|post\s+office\s+box|p\.?o\.?b\.?\s*#?\d+)\b/i;
+            const _lines = [_addr.line1, _addr.line2].map((s) => String(s || '').trim()).filter(Boolean);
+            const _st = String(_addr.state || '').trim().toUpperCase();
+            if (_lines.some((l) => _poRe.test(l))) {
+              setCheckoutError('Golf clubs, bags, and shafts ship via UPS/FedEx and cannot be delivered to a PO Box. Please enter a street address.');
+              btn.disabled = false;
+              btn.textContent = originalLabel || 'Pay Now';
+              return;
+            }
+            if (_st === 'AK' || _st === 'HI') {
+              setCheckoutError('Golf clubs, bags, and shafts currently ship to the contiguous 48 US states only (AK/HI shipping coming soon). Email support@teeboxmarket.com for a custom quote.');
+              btn.disabled = false;
+              btn.textContent = originalLabel || 'Pay Now';
+              return;
+            }
+          }
           shippingForStripe = {
             name: av.value.name || (window.CURRENT_USER && window.CURRENT_USER.displayName) || '',
             address: av.value.address || null,

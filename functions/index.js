@@ -440,9 +440,38 @@ exports.createPaymentIntent = onRequest(
     if (isGuest && !quoteOnly && guestBody.age18 !== true) {
       return res.status(412).json({error: "age-required"});
     }
+    // 2026-12-28 checkout audit (P1/P2): prefill returning signed-in buyer's
+    // saved US shipping address from the users/{uid} doc we already read here.
+    let savedShipping = null;
+    let buyerUserRef = null;
+    let buyerUserData = null;
     if (!isGuest) try {
       const ageRef = db.doc(`users/${buyerId}`);
+      buyerUserRef = ageRef;
       const ageSnap = await ageRef.get();
+      buyerUserData = ageSnap.exists ? ageSnap.data() : {};
+      if (ageSnap.exists) {
+        const sf = ageSnap.data().shippingFrom || null;
+        const a = sf && sf.address && typeof sf.address === "object" ? sf.address : sf;
+        const t = (v) => String(v == null ? "" : v).trim();
+        const line1 = a ? t(a.line1 || a.street1) : "";
+        const city = a ? t(a.city) : "";
+        const state = a ? t(a.state).toUpperCase() : "";
+        const zip = a ? t(a.postal_code || a.zip) : "";
+        if (line1 && city && /^[A-Z]{2}$/.test(state) && /^\d{5}(-\d{4})?$/.test(zip)) {
+          savedShipping = {
+            name: t((sf && sf.name) || ageSnap.data().displayName || ""),
+            address: {
+              line1,
+              ...(t(a.line2 || a.street2) ? {line2: t(a.line2 || a.street2)} : {}),
+              city,
+              state,
+              postal_code: zip,
+              country: "US",
+            },
+          };
+        }
+      }
       if (!(ageSnap.exists && ageSnap.data().buyerAge18At)) {
         const body = req.body || {};
         if (body.age18 === true) {
@@ -602,18 +631,17 @@ exports.createPaymentIntent = onRequest(
             const wqQ = flatW || wq.q;
             return res.json({quoteOnly: true, walletQuoteId: wq ? wq.id : null, itemCents: itemCentsQ,
               shippingCents: wqQ.shippingCents, carrierCents: wqQ.carrierCents, protectionCents: wqQ.protectionCents,
-              shippingPending: false, shippingMethod: wqQ.method, amountCents: itemCentsQ + wqQ.shippingCents,
-              onBehalfOf: sd.stripeAccountId});
+              shippingPending: false, shippingMethod: wqQ.method, amountCents: itemCentsQ + wqQ.shippingCents});
           }
           const ship = await guestShippingQuote(db, lp, guestBody.shipTo, itemCentsQ);
           return res.json({quoteOnly: true, itemCents: itemCentsQ, shippingCents: ship.shippingCents,
             carrierCents: ship.q ? ship.q.carrierCents : 0, protectionCents: ship.q ? ship.q.protectionCents : 0,
             shippingPending: ship.pending, shippingMethod: ship.method,
-            amountCents: itemCentsQ + (ship.pending ? 0 : ship.shippingCents),
-            // The guest form is built before the payment exists, so Stripe makes
-            // it name the same account as on_behalf_of below, or refuses every
-            // card (2026-12-16). Not a secret: Stripe.js needs it in the page.
-            onBehalfOf: sd.stripeAccountId});
+            // 2026-12-29 checkout audit (P0): omit onBehalfOf/on_behalf_of on
+            // US-to-US destination charges so platform-configured BNPL (Affirm,
+            // Klarna, Afterpay) and PayPal work for every seller without
+            // requiring per-seller BNPL Connect capabilities.
+            amountCents: itemCentsQ + (ship.pending ? 0 : ship.shippingCents)});
         }
       }
 
@@ -935,6 +963,13 @@ exports.createPaymentIntent = onRequest(
       const shipListing = reservation.shipListing ||
         {cat: reservation.cat, sellerId: reservation.sellerId};
       if (isGuest) {
+        // 2026-12-29 checkout audit: block PO Boxes and AK/HI for oversized
+        // UPS parcels (clubs, bags, shafts) before quoting or charging.
+        const addrCheck = require("./lib/shippingValidation").validateCheckoutShippingAddress(shipListing, guestBody.shipTo);
+        if (!addrCheck.ok) {
+          await rollbackReservation();
+          return res.status(400).json({error: addrCheck.error, code: addrCheck.code});
+        }
         // Guests are quoted from their address now (no re-price step): the
         // PaymentIntent is only created when they tap Pay, after the address
         // is complete. A live-rate item without a quotable address is refused
@@ -1001,18 +1036,37 @@ exports.createPaymentIntent = onRequest(
       // automatically transfers (priceCents - applicationFee) to the
       // seller's connected account. Stripe handles the split — no manual
       // payouts, no holding funds on our books.
+      // 2026-12-29 checkout audit (P1): attach a platform Stripe Customer +
+      // CustomerSession for signed-in buyers so returning shoppers can reuse
+      // and save cards via Payment Element without setting top-level
+      // setup_future_usage (which would hide Affirm/Klarna/Afterpay/PayPal).
+      let buyerCustomer = {customerId: null, customerSessionClientSecret: null};
+      if (!isGuest) {
+        buyerCustomer = await require("./lib/buyerCustomer").ensureBuyerCustomerSession({
+          stripeClient,
+          userRef: buyerUserRef || db.doc(`users/${buyerId}`),
+          uid: buyerId,
+          email: (authUser && authUser.email) || undefined,
+          name: (authUser && authUser.displayName) || (buyerUserData && buyerUserData.displayName) || undefined,
+          userData: buyerUserData || {},
+          secretKey: stripeSecret.value(),
+          FieldValue: admin.firestore.FieldValue,
+          logger,
+        });
+      }
+
       let paymentIntent;
       try {
         paymentIntent = await stripeClient.paymentIntents.create(
           {
             amount: totalAmountCents,
             currency: "usd",
-            // Guests pay through a deferred-intent Payment Element created
-            // with paymentMethodTypes card+link (wallets ride on card), so
-            // the PI must list the same types. Signed-in: unchanged.
-            ...(isGuest ?
-              {payment_method_types: ["card", "link"]} :
-              {automatic_payment_methods: {enabled: true}}),
+            ...(buyerCustomer.customerId ? {customer: buyerCustomer.customerId} : {}),
+            // 2026-12-28 checkout audit (P0): use automatic_payment_methods for
+            // both guest and signed-in checkouts so mobile shoppers can pay with
+            // Affirm, Klarna, Afterpay, PayPal, Stripe Link, wallets, or cards
+            // (controlled via Stripe Dashboard payment method settings).
+            automatic_payment_methods: {enabled: true},
             payment_method_options: {
               card: {request_three_d_secure: "automatic"},
             },
@@ -1027,11 +1081,15 @@ exports.createPaymentIntent = onRequest(
             // Fee + shipping both stay with the platform: the destination
             // transfer to the seller = amount − application_fee =
             // item − fee. The shipping portion funds the prepaid label.
+            // 2026-12-29 checkout audit (P0): omit on_behalf_of on US-to-US
+            // destination charges. Setting on_behalf_of forces Stripe to check
+            // each seller's individual BNPL/PayPal Connect capabilities (only
+            // card_payments + transfers are requested at onboarding), silently
+            // hiding Affirm, Klarna, Afterpay, and PayPal on every listing.
+            // Omitting on_behalf_of keeps instant Connect transfers intact while
+            // letting all sellers inherit TeeBox's platform payment methods.
             application_fee_amount: platformFeeCents + shippingCents,
             transfer_data: {destination: stripeAccountId},
-            // Charge the seller's account for any disputes/refunds rather
-            // than the platform — keeps platform liability bounded.
-            on_behalf_of: stripeAccountId,
             metadata: {
               listingId,
               buyerId,
@@ -1096,7 +1154,7 @@ exports.createPaymentIntent = onRequest(
       // Runs alongside the listing update and is capped at 1.5s so a slow
       // Meta never delays checkout; it never throws.
       const icSend = require("./metaCapi")._internal.sendServerInitiateCheckout({
-        authUser: capiUser, capi, paymentIntent, listingId,
+        authUser: capiUser, guestEmail: isGuest ? guestEmail : "", capi, paymentIntent, listingId,
         itemCents: reservation.priceCents, quantity: reservation.qty,
       });
       const icStatus = await Promise.race([
@@ -1127,6 +1185,10 @@ exports.createPaymentIntent = onRequest(
         shippingMethod,
         shippingPending,
         paymentIntentId: paymentIntent.id,
+        ...(!isGuest && savedShipping ? {savedShipping} : {}),
+        ...(!isGuest && buyerCustomer.customerSessionClientSecret
+          ? {customerSessionClientSecret: buyerCustomer.customerSessionClientSecret}
+          : {}),
       });
     } catch (err) {
       if (err instanceof HttpError) {
