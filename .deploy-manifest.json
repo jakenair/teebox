@@ -210,14 +210,24 @@
     "region": "us-central1"
   },
   "dailyEmailSmoke": {
-    "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
-    "at": "2026-11-24",
-    "region": "us-central1"
+    "sha": "17ad78f77da737186bedaf2c1b34125ae65c38ae",
+    "at": "2026-12-29",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "RESEND_WEBHOOK_SECRET"
+      ]
+    }
   },
   "dailyEmailSmokeManual": {
-    "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
-    "at": "2026-11-24",
-    "region": "us-central1"
+    "sha": "17ad78f77da737186bedaf2c1b34125ae65c38ae",
+    "at": "2026-12-29",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "RESEND_WEBHOOK_SECRET"
+      ]
+    }
   },
   "dailyFounderBriefing": {
     "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
