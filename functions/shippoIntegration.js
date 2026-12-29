@@ -1167,6 +1167,8 @@ async function repriceCheckout(request) {
       if (!lSnap.exists) {
         throw new HttpsError("not-found", "Listing not found.");
       }
+      const shipCheck = require("./lib/shippingValidation").validateCheckoutShippingAddress(lSnap.data() || {}, toAddr);
+      if (!shipCheck.ok) throw new HttpsError("invalid-argument", shipCheck.error);
       const q = await quoteForListing(db, {...(lSnap.data() || {}), id: String(md.listingId)}, toAddr, itemCents);
       // 2026-12-24: a checkout opened at a flat price keeps that price when the
       // flat table changes under it (the buyer was already shown it).

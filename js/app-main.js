@@ -1539,6 +1539,11 @@ window.__fetchListingForDetail = async function(id) {
   } catch (_e) { return null; }
 };
 async function openDetailModal(id, opts) {
+  // 2026-12-28 checkout audit (P0/P1): warm Stripe.js as soon as a buyer views
+  // a listing so Buy Now doesn't pay the Stripe script download wait.
+  if (typeof window.ensureStripeLoaded === 'function') {
+    try { window.ensureStripeLoaded().catch(() => {}); } catch (_e) {}
+  }
   // 2026-12-05 (Buy Now plan B): opts.refresh re-renders a sheet that is
   // already open (the live listing replaced the page-head copy). It skips the
   // view counters and analytics, which already fired on the first open.
@@ -16546,35 +16551,44 @@ A['detail-buy-now']          = async () => {
       return;
     }
   }
-  // 2026-12-05 (Buy Now plan B): the sheet can now open before sign-in state
-  // and the guest-checkout flag have loaded. Wait for both (at most 3 s) so a
-  // signed-in buyer isn't asked to sign in and a guest gets guest checkout.
-  if (!window.CURRENT_USER) {
-    const _wid = currentDetailId;
-    const _flags = typeof window.loadFeatureFlags === 'function' ? Promise.resolve(window.loadFeatureFlags()).catch(() => {}) : Promise.resolve();
-    const _auth = new Promise((r) => { const t0 = Date.now(); (function w() { if (window.__authResolved || Date.now() - t0 > 3000) r(); else setTimeout(w, 100); })(); });
-    await Promise.race([Promise.all([_flags, _auth]), new Promise((r) => setTimeout(r, 3000))]);
-    if (String(currentDetailId) !== String(_wid)) return;
+  // 2026-12-28 checkout audit (P0/P1): run Stripe.js warmup, feature flags /
+  // auth resolution, and the seller-ready server check in parallel instead of
+  // sequentially so checkout mounts immediately.
+  if (typeof window.ensureStripeLoaded === 'function') {
+    try { window.ensureStripeLoaded().catch(() => {}); } catch (_e) {}
   }
-  // 2026-11-30: the cached profile says the seller is payment-ready. Re-read
-  // profiles/{sellerId} from the server before checkout; if it now says not
-  // ready, switch the Buy slot to the notify flow. A failed, slow (2.5 s) or
-  // missing read goes on to checkout (createPaymentIntent refuses safely).
+  const _buyId = currentDetailId;
+  const _flagsAuthPromise = !window.CURRENT_USER ? Promise.race([
+    Promise.all([
+      typeof window.loadFeatureFlags === 'function' ? Promise.resolve(window.loadFeatureFlags()).catch(() => {}) : Promise.resolve(),
+      new Promise((r) => { const t0 = Date.now(); (function w() { if (window.__authResolved || Date.now() - t0 > 3000) r(); else setTimeout(w, 60); })(); }),
+    ]),
+    new Promise((r) => setTimeout(r, 3000)),
+  ]) : Promise.resolve();
+
+  const _fp0 = (window.PRODUCTS || []).find((x) => String(x.id) === String(_buyId));
+  const _sellerCheckPromise = (_fp0 && typeof _fp0.id === 'string' && _fp0.sellerId &&
+      !(window.CURRENT_USER && window.CURRENT_USER.uid === _fp0.sellerId)) ? (async () => {
+    try {
+      const { getFirestore, doc, getDocFromServer } =
+        await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
+      const _ps = await Promise.race([
+        getDocFromServer(doc(getFirestore(), 'profiles', String(_fp0.sellerId))),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+      return !!(_ps && _ps.exists() && _ps.data().chargesReady !== true);
+    } catch (_e) { return false; }
+  })() : Promise.resolve(false);
+
+  const [, _sellerNotReady] = await Promise.all([_flagsAuthPromise, _sellerCheckPromise]);
+  if (String(currentDetailId) !== String(_buyId)) return;
+
   try {
-    const _fid = currentDetailId;
-    const _fp = (window.PRODUCTS || []).find((x) => String(x.id) === String(_fid));
+    const _fid = _buyId;
+    const _fp = _fp0;
     if (_fp && typeof _fp.id === 'string' && _fp.sellerId &&
         !(window.CURRENT_USER && window.CURRENT_USER.uid === _fp.sellerId)) {
-      let _notReady = false;
-      try {
-        const { getFirestore, doc, getDocFromServer } =
-          await import("https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js");
-        const _ps = await Promise.race([
-          getDocFromServer(doc(getFirestore(), 'profiles', String(_fp.sellerId))),
-          new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
-        ]);
-        _notReady = !!(_ps && _ps.exists() && _ps.data().chargesReady !== true);
-      } catch (_e) { _notReady = false; }
+      const _notReady = _sellerNotReady;
       // The buyer closed or switched the listing while we were reading.
       if (String(currentDetailId) !== String(_fid)) return;
       if (_notReady) {

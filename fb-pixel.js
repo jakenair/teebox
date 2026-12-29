@@ -88,24 +88,22 @@ var TEEBOX_META_PIXEL_ID = '4535316483381655';
   // the grid to paint (cap 7s); on content pages (no grid) go at idle.
   try {
     const idle = (f, t) => {
-      try { (window.requestIdleCallback || function (g) { setTimeout(g, t); })(f, {timeout: t + 2000}); }
+      try { (window.requestIdleCallback || function (g) { setTimeout(g, t); })(f, {timeout: t + 700}); }
       catch (_e) { setTimeout(f, t); }
     };
-    if (!document.getElementById('productGrid')) { idle(boot, 1200); }
+    // 2026-12-28 checkout audit (P2): reduce boot deferral from 12s to 2.5s
+    // (1.5s on direct ad/listing landings) so _fbp/_fbc cookies exist before
+    // ViewContent and AddToCart relay to CAPI.
+    const isAdOrListingLanding = /[?&](fbclid|listing)=/i.test(location.search || '');
+    if (!document.getElementById('productGrid')) { idle(boot, isAdOrListingLanding ? 200 : 600); }
     else {
-      // 2026-12-03 (founder): start only once the page is interactive. The
-      // old trigger (first card painted) fired while the app script was still
-      // downloading, and this library competed with it. Now: wait for the
-      // app's catalog to be ready (its last start-up step), then for an idle
-      // moment. A 12 s cap covers a failed catalog load. Events fired earlier
-      // wait in the pending queue and are sent, with the same ids, at boot.
       let started = false;
-      const go = function () { if (started) return; started = true; idle(boot, 300); };
+      const go = function () { if (started) return; started = true; idle(boot, 100); };
       if (window.__listingsLoaded === true) go();
       else {
         window.addEventListener('teebox-listings-loaded', go, {once: true});
-        setTimeout(go, 12000);
+        setTimeout(go, isAdOrListingLanding ? 1500 : 2500);
       }
     }
-  } catch (_e) { setTimeout(boot, 2500); }
+  } catch (_e) { setTimeout(boot, 1500); }
 })();
