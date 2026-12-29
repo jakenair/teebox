@@ -16,6 +16,7 @@
 //   --check-live-webhooks   Also query live Shopify webhook subscriptions (read-only GraphQL)
 
 const admin = require("firebase-admin");
+const {initializeCliFirestore} = require("./firebase-cli-admin.cjs");
 const {normalizeShop} = require("../lib/shopify/oauth");
 const {makeKeyring} = require("../lib/shopify/tokenCrypto");
 const {SECRET_NAME_RE} = require("../lib/shopify/docs");
@@ -54,8 +55,7 @@ if (all && rawShop) { console.error("pass --shop or --all, not both"); process.e
 const targetShop = rawShop ? normalizeShop(rawShop) : null;
 if (rawShop && !targetShop) { console.error("invalid --shop domain (expected <name>.myshopify.com)"); process.exit(2); }
 
-admin.initializeApp({projectId: project});
-const db = admin.firestore();
+const db = initializeCliFirestore(admin, project);
 
 async function readSecret(name) {
   const {GoogleAuth} = require("google-auth-library");

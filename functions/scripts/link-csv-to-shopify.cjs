@@ -22,6 +22,7 @@
 
 const fs = require("node:fs");
 const admin = require("firebase-admin");
+const {initializeCliFirestore} = require("./firebase-cli-admin.cjs");
 const {normalizeShop} = require("../lib/shopify/oauth");
 const {makeKeyring} = require("../lib/shopify/tokenCrypto");
 const {SECRET_NAME_RE} = require("../lib/shopify/docs");
@@ -62,8 +63,7 @@ if (csvPath && apply) {
   process.exit(2);
 }
 
-admin.initializeApp({projectId: project});
-const db = admin.firestore();
+const db = initializeCliFirestore(admin, project);
 
 async function readSecret(name) {
   const {GoogleAuth} = require("google-auth-library");
