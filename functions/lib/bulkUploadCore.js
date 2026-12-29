@@ -254,7 +254,34 @@ async function finishRow(deps, {uid, uploadId, rowNumber, rowRef, listingId, pho
  * items: [{listingId, urls: [...]}]. Only URLs inside this seller's own folder
  * for that listing are accepted.
  */
-async function finishPhotos({db, FieldValue}, {uid, uploadId, items}) {
+/** Storage object path inside a listing photo URL, or null. */
+function listingPhotoObjectPath(url) {
+  if (typeof url !== "string" || !schema.STORAGE_URL_RE.test(url)) return null;
+  try {
+    const u = new URL(url);
+    let raw = "";
+    const m = /\/o\/(.+)$/.exec(u.pathname);
+    raw = decodeURIComponent(m ? m[1] : u.pathname.replace(/^\//, ""));
+    const parts = raw.split("/");
+    if (parts.length !== 4 || parts[0] !== "listings" || !parts[1] || !parts[2] || !parts[3]) return null;
+    return {path: raw, owner: parts[1], listingId: parts[2], file: parts[3]};
+  } catch (_e) { return null; }
+}
+
+/**
+ * Attach the browser-uploaded photo files for rows created by processBatch.
+ * items: [{listingId, urls: [...]}]. Only URLs inside this seller's own folder
+ * for that listing are accepted.
+ *
+ * Team upload (/admin/bulk-upload) is different: the browser uploads local
+ * photo files into the signed-in admin's folder, because the page may only
+ * know the shop by email. finishBulkListings then passes team: true. For a
+ * team caller, a file in the admin's own folder for that listing is copied
+ * into the shop's folder (relocatePhoto) and the copied URL is attached.
+ * Files already in the shop's folder are attached as they are. photo_urls
+ * links are imported earlier by the server and are not changed here.
+ */
+async function finishPhotos({db, FieldValue, relocatePhoto}, {uid, uploadId, items, team = false}) {
   const list = Array.isArray(items) ? items.slice(0, MAX_BATCH) : [];
   const results = [];
   for (const it of list) {
@@ -263,9 +290,38 @@ async function finishPhotos({db, FieldValue}, {uid, uploadId, items}) {
     const p = listingId ? await pRef.get() : null;
     if (!p || !p.exists) { results.push({listingId, ok: false, reason: "not-pending"}); continue; }
     const pd = p.data() || {};
-    if (pd.sellerId !== uid || pd.uploadId !== uploadId) { results.push({listingId, ok: false, reason: "not-yours"}); continue; }
-    const mine = (Array.isArray(it.urls) ? it.urls : []).filter((u) => isOwnListingPhotoUrl(u, uid, listingId));
-    const a = await lc.attachListingPhotos({db, FieldValue, uid, listingId, urls: [...(pd.importedUrls || []), ...mine]});
+    if (pd.uploadId !== uploadId) { results.push({listingId, ok: false, reason: "not-yours"}); continue; }
+
+    let owner = pd.sellerId;
+    const listingSnap = listingId ? await db.doc(`listings/${listingId}`).get() : null;
+    const listingSeller = listingSnap && listingSnap.exists ? listingSnap.data().sellerId : null;
+    if (team && listingSeller) owner = listingSeller;
+
+    const callerIsOwner = owner === uid;
+    if (!callerIsOwner && !team) { results.push({listingId, ok: false, reason: "not-yours"}); continue; }
+    if (!team && pd.sellerId !== uid) { results.push({listingId, ok: false, reason: "not-yours"}); continue; }
+
+    const urls = Array.isArray(it.urls) ? it.urls : [];
+    const mine = [];
+    let copyFailed = false;
+    for (const u of urls) {
+      if (isOwnListingPhotoUrl(u, owner, listingId)) { mine.push(u); continue; }
+      if (!team || callerIsOwner) continue;
+      // Team caller: accept a file they uploaded into their own folder, and copy it to the shop.
+      if (!isOwnListingPhotoUrl(u, uid, listingId)) continue;
+      if (typeof relocatePhoto !== "function") { copyFailed = true; continue; }
+      try {
+        const moved = await relocatePhoto({url: u, fromUid: uid, toUid: owner, listingId});
+        if (moved && isOwnListingPhotoUrl(moved, owner, listingId)) mine.push(moved);
+        else copyFailed = true;
+      } catch (_e) { copyFailed = true; }
+    }
+    if (copyFailed && !mine.length) {
+      // Leave the pending row so a retry can attach the photos.
+      results.push({listingId, ok: false, reason: "photo-copy-failed"});
+      continue;
+    }
+    const a = await lc.attachListingPhotos({db, FieldValue, uid: owner, listingId, urls: [...(pd.importedUrls || []), ...mine]});
     await pRef.delete();
     results.push({listingId, ok: a.ok, photos: a.photos, ...(a.ok ? {} : {reason: a.reason})});
   }
@@ -311,7 +367,7 @@ function rejectedRowsLog({uid, data, result}) {
 }
 
 module.exports = {
-  processBatch, finishPhotos, sweepPendingPhotos, openUpload, screenRow, isOwnListingPhotoUrl,
+  processBatch, finishPhotos, sweepPendingPhotos, openUpload, screenRow, isOwnListingPhotoUrl, listingPhotoObjectPath,
   refusalLog, rejectedRowsLog,
   BulkError, MAX_ROWS, MAX_BATCH, HOLD_SAMPLE,
 };

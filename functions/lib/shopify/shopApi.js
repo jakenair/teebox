@@ -184,6 +184,28 @@ function restoreInput({inventoryItemGid, locationGid, units, changeFrom, listing
 }
 function restoreKey(incidentId) { return `teebox-undo-${incidentId}`; }
 
+// A refunded or cancelled TeeBox order puts its units back on Shopify.
+// Separate from the double-sale undo above: keyed by order, and allowed up to
+// the listing quantity cap (99) rather than the double-sale cap of 5.
+const MAX_RESTOCK_UNITS = 99;
+function restockInput({inventoryItemGid, locationGid, units, changeFrom, listingId}) {
+  if (!Number.isInteger(units) || units <= 0 || units > MAX_RESTOCK_UNITS) throw new Error("restock units out of range");
+  return {
+    reason: "correction",
+    name: "available",
+    referenceDocumentUri: `https://teeboxmarket.com/?listing=${encodeURIComponent(listingId)}`,
+    changes: [{delta: units, inventoryItemId: inventoryItemGid, locationId: locationGid, changeFromQuantity: changeFrom}],
+  };
+}
+function restockKey(orderId) { return `teebox-restock-${orderId}`; }
+
+/** Put back the units of one refunded TeeBox order. Same idempotency key on every retry. */
+async function restockOrder(deps, {shop, inventoryItemGid, locationGid, units, changeFrom, listingId, orderId}) {
+  const d = await gql(deps, shop, ADJUST_MUTATION, {input: restockInput({inventoryItemGid, locationGid, units, changeFrom, listingId}),
+    key: restockKey(orderId)});
+  return parseAdjust(d);
+}
+
 /** Put back units TeeBox took off for a refunded double sale. @return {{ok: true}|{ok: false, stale: boolean, code: string|null}} */
 async function restoreStock(deps, {shop, inventoryItemGid, locationGid, units, changeFrom, listingId, incidentId}) {
   const d = await gql(deps, shop, ADJUST_MUTATION, {input: restoreInput({inventoryItemGid, locationGid, units, changeFrom, listingId}),
@@ -283,5 +305,5 @@ async function uninstallApp(deps, shop) {
 const gid = (type, id) => (/^\d{1,20}$/.test(String(id)) ? `gid://shopify/${type}/${id}` : null);
 
 module.exports = {shopToken, gql, PRODUCTS_PAGE, VARIANTS_PER_PRODUCT, PRODUCTS_QUERY, productsPage, ITEM_STATE_QUERY, itemState,
-  parseItemState, ADJUST_MUTATION, adjustInput, adjustKey, decrementStock, parseAdjust, restoreInput, restoreKey, restoreStock, MAX_RESTORE_UNITS, SYNC_TOPICS, ensureSubscriptions, gid,
+  parseItemState, ADJUST_MUTATION, adjustInput, adjustKey, decrementStock, parseAdjust, restoreInput, restoreKey, restoreStock, MAX_RESTORE_UNITS, restockInput, restockKey, restockOrder, MAX_RESTOCK_UNITS, SYNC_TOPICS, ensureSubscriptions, gid,
   numericId, removeSubscriptions, uninstallApp, UNSUBSCRIBE_MUTATION, UNINSTALL_MUTATION};

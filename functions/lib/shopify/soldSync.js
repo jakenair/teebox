@@ -241,5 +241,142 @@ function revivable(after) {
   return !!after && !(after.status === "removed" && after.removedVia === "shopify");
 }
 
+
+const MAX_RESTOCK_ATTEMPTS = 8;
+
+/** Safe Firestore doc id for an order id. */
+function restockDocId(orderId) {
+  const id = String(orderId || "");
+  return /^[A-Za-z0-9_-]{1,200}$/.test(id) ? id : null;
+}
+
+/**
+ * Queue one restock for a fully refunded TeeBox order. Create-once: a second
+ * call for the same order leaves the existing request (done or pending) alone.
+ * Called from the refund path, which is outside the Shopify files.
+ */
+async function queueRestock(db, {orderId, listingId, units}) {
+  const id = restockDocId(orderId);
+  if (!id || !listingId) return "skipped";
+  const n = Math.max(1, Math.min(shopApi.MAX_RESTOCK_UNITS, Math.trunc(Number(units) || 1)));
+  try {
+    await db.doc(`shopifyRestockRequests/${id}`).create({
+      orderId: id, listingId: String(listingId), units: n, status: "pending", attempts: 0,
+      createdAtMs: Date.now(),
+    });
+    return "queued";
+  } catch (e) {
+    if (e && (e.code === 6 || e.code === "already-exists" || /ALREADY_EXISTS|already exists/i.test(String(e.message)))) return "exists";
+    throw e;
+  }
+}
+
+async function doubleSaleOwnsRestock(deps, listingId, orderId) {
+  const q = await deps.db.collection("shopifyDoubleSales").where("listingId", "==", listingId).limit(20).get();
+  for (const d of q.docs) {
+    const r = d.data() || {};
+    if (r.cancelledOrderId === orderId) return true;
+    // An open incident may still put this unit back itself (undo). Don't add it twice.
+    if (r.open === true) return true;
+  }
+  return false;
+}
+
+/**
+ * Put a refunded order's units back on the seller's Shopify stock, once.
+ * The request doc shopifyRestockRequests/{orderId} is the idempotency marker.
+ * @return {Promise<string>}
+ */
+async function pushRestock(deps, orderId) {
+  const id = restockDocId(orderId);
+  if (!id) return "bad_order";
+  const reqRef = deps.db.doc(`shopifyRestockRequests/${id}`);
+  const reqSnap = await reqRef.get();
+  if (!reqSnap.exists) return "missing";
+  const req = reqSnap.data() || {};
+  if (req.status === "done" || req.status === "skipped") return req.status === "done" ? "already_restocked" : "skipped";
+
+  const listingId = String(req.listingId || "");
+  const units = Math.max(1, Math.min(shopApi.MAX_RESTOCK_UNITS, Math.trunc(Number(req.units) || 1)));
+  const finish = async (status, outcome, extra) => {
+    await reqRef.set({status, outcome, updatedAtMs: deps.now(), ...(extra || {})}, {merge: true});
+    return outcome;
+  };
+  const retryLater = async (why) => {
+    const attempts = (Number(req.attempts) || 0) + 1;
+    const status = attempts >= MAX_RESTOCK_ATTEMPTS ? "failed" : "pending";
+    await reqRef.set({status, outcome: why, attempts, lastError: why, updatedAtMs: deps.now()}, {merge: true});
+    await deps.db.collection("shopifySyncLog").add({listingId, orderId: id, direction: "teebox_to_shopify",
+      outcome: status === "failed" ? "restock_failed" : "restock_retry", reason: why, atMs: deps.now(),
+      expireAt: deps.at(deps.now() + config.SYNC_LOG_TTL_DAYS * 86400000)}).catch(() => {});
+    return status === "failed" ? "failed" : "retry";
+  };
+
+  const link = listingId ? await deps.db.doc(`shopifyLinks/${listingId}`).get() : null;
+  if (!link || !link.exists) return finish("skipped", "not_synced");
+  if (await doubleSaleOwnsRestock(deps, listingId, id)) {
+    await deps.db.collection("shopifySyncLog").add({listingId, orderId: id, direction: "teebox_to_shopify",
+      outcome: "restock_skipped_double_sale", atMs: deps.now(),
+      expireAt: deps.at(deps.now() + config.SYNC_LOG_TTL_DAYS * 86400000)}).catch(() => {});
+    return finish("skipped", "double_sale");
+  }
+
+  const {itemId, shopDomain} = link.data();
+  const ref = deps.db.doc(`shopifyItems/${itemId}`);
+  const holder = deps.holder || "restock";
+  const item = await leaseItem(deps, ref, holder);
+  if (!item) return retryLater("busy");
+  const release = (fields) => ref.update({lease: null, updatedAt: deps.serverNow(), ...fields});
+  if (item.listingId !== listingId || item.shopDomain !== shopDomain) {
+    await release({});
+    return finish("skipped", "not_synced");
+  }
+
+  const [cfg, conn, app] = await Promise.all([deps.db.doc("config/shopifySync").get(),
+    deps.db.doc(`shopifyConnections/${shopDomain}`).get(), deps.db.doc(`shopifyApps/${shopDomain}`).get()]);
+  const ctx = {cfg: cfg.exists ? cfg.data() : undefined, connection: conn.exists ? conn.data() : null, app: app.exists ? app.data() : null};
+  if (!connectionUsable(ctx, deps.flags) || ctx.connection.uid !== item.uid) {
+    await release({});
+    return retryLater("unavailable");
+  }
+
+  for (let attempt = 0; attempt <= MAX_STALE_RETRIES; attempt++) {
+    let s; let r;
+    try {
+      s = await shopApi.itemState(deps, {shop: shopDomain, locationGid: ctx.connection.locationGid, inventoryItemGid: item.inventoryItemGid});
+      if (!s.exists || s.available == null) {
+        await release({lastError: "shopify_item_missing"});
+        return finish("skipped", "item_missing");
+      }
+      r = await shopApi.restockOrder(deps, {shop: shopDomain, inventoryItemGid: item.inventoryItemGid,
+        locationGid: ctx.connection.locationGid, units, changeFrom: s.available, listingId, orderId: id});
+    } catch (e) {
+      await release({lastError: String((e && e.code) || "shopify_error").slice(0, 60)});
+      return retryLater(String((e && e.code) || "shopify_error").slice(0, 60));
+    }
+    if (r.ok) {
+      await release({lastAvailable: s.available + units, lastError: null});
+      await deps.db.collection("shopifySyncLog").add({shopDomain, itemId, listingId, orderId: id,
+        direction: "teebox_to_shopify", outcome: "restocked", units, atMs: deps.now(),
+        expireAt: deps.at(deps.now() + config.SYNC_LOG_TTL_DAYS * 86400000)}).catch(() => {});
+      return finish("done", "restocked", {units});
+    }
+    if (!r.stale) {
+      await release({lastError: String(r.code || "adjust_refused").slice(0, 60)});
+      return retryLater(String(r.code || "adjust_refused").slice(0, 60));
+    }
+  }
+  await release({lastError: "adjust_stale"});
+  return retryLater("adjust_stale");
+}
+
+/** Reconcile: retry restock requests that are still pending. Bounded. */
+async function retryPendingRestocks(deps, {max = 20} = {}) {
+  const q = await deps.db.collection("shopifyRestockRequests").where("status", "==", "pending").limit(max).get();
+  const out = [];
+  for (const d of q.docs) out.push(await pushRestock(deps, d.id));
+  return out;
+}
+
 module.exports = {soldDecreased, noteSoldDecrease, revivable, retryPendingPushes, shouldPush, soldIncreased, pushSold, MAX_STALE_RETRIES, doubleSaleId, doubleSaleRecord, recordDoubleSale,
-  retryPendingRecords};
+  retryPendingRecords, queueRestock, pushRestock, retryPendingRestocks};

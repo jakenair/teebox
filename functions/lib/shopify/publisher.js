@@ -12,6 +12,7 @@ const config = require("./config");
 const docs = require("./docs");
 const {ShopifyError} = require("./oauth");
 const {toListingInput} = require("./mapping");
+const {applyMarkup, markupFromApp} = require("./markup");
 const {reviewState, AUTO_STATES, connectionUsable} = require("./importer");
 const schema = require("../listingSchema");
 const lc = require("../listingCreate");
@@ -159,7 +160,10 @@ async function publishOne(deps, itemId) {
   const ctx = await ctxFor(deps, item.shopDomain);
   if (!config.writesAllowed(ctx, deps.flags).ok || ctx.connection.uid !== item.uid) return fail("not_available");
 
-  const v = schema.validateListingInput(toListingInput(item, item.draft || {}));
+  // Optional per-shop markup (shopifyApps/{shop}.priceMarkupPct). 0 = Shopify price unchanged.
+  const input = toListingInput(item, item.draft || {});
+  input.price = applyMarkup(input.price, markupFromApp(ctx.app));
+  const v = schema.validateListingInput(input);
   if (!v.ok) return fail("validation_failed");
   let seller;
   try { seller = await lc.assertSellerCanList({db: deps.db, auth: deps.auth, uid: item.uid}); } catch (_e) { return fail("seller_cannot_list"); }
@@ -223,7 +227,13 @@ async function listItems(deps, {uid, shop}) {
     throw refuse("not_available", "Shopify sync isn't available for this shop right now.", 404);
   }
   const q = await deps.db.collection("shopifyItems").where("shopDomain", "==", shop).get();
-  const items = q.docs.filter((d) => d.data().uid === uid).slice(0, PAGE_ITEMS).map((d) => reviewView(d.id, d.data()));
+  const pct = markupFromApp(ctx.app);
+  const items = q.docs.filter((d) => d.data().uid === uid).slice(0, PAGE_ITEMS).map((d) => {
+    const view = reviewView(d.id, d.data());
+    // Show the price that will be listed, including the shop's optional markup.
+    if (view.price != null) view.price = applyMarkup(view.price, pct);
+    return view;
+  });
   const order = {needs_info: 0, ready: 1, error: 2, publishing: 3, blocked: 4, live: 5, held: 6, ended: 7, skipped: 8};
   items.sort((a, b) => (order[a.state] - order[b.state]) || a.title.localeCompare(b.title));
   const imp = await deps.db.collection("shopifyImports").where("shopDomain", "==", shop).get();

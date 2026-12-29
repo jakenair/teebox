@@ -7,6 +7,7 @@
 
 const {normalizeShop} = require("./oauth");
 const docs = require("./docs");
+const {markupPct, MAX_MARKUP_PCT} = require("./markup");
 
 const PLACEHOLDER_RE = /^(<.*>|.*(paste|todo|placeholder|client[_-]?id|xxx).*)$/i;
 
@@ -44,7 +45,8 @@ async function list(db) {
   const snap = await db.collection("shopifyApps").get();
   return snap.docs.map((d) => {
     const a = d.data();
-    return {shop: d.id, status: a.status, clientId: a.clientId, secretName: a.secretName, expectedUid: a.expectedUid || null};
+    return {shop: d.id, status: a.status, clientId: a.clientId, secretName: a.secretName, expectedUid: a.expectedUid || null,
+      priceMarkupPct: markupPct(a.priceMarkupPct)};
   }).sort((a, b) => a.shop.localeCompare(b.shop));
 }
 
@@ -72,4 +74,22 @@ async function setPaused(db, {paused, now}) {
   return {paused: paused === true};
 }
 
-module.exports = {register, setStatus, list, setTestAccess, setPaused, PLACEHOLDER_RE};
+
+/**
+ * Set the optional per-shop price markup (percent). 0 clears it.
+ * Rejects negative, non-numeric and values above MAX_MARKUP_PCT.
+ */
+async function setMarkup(db, {shop, pct, now}) {
+  const s = normalizeShop(shop);
+  if (!s) throw new Error("shop must be a <name>.myshopify.com domain");
+  const raw = String(pct == null ? "" : pct).trim();
+  if (!/^\d+(\.\d+)?$/.test(raw)) throw new Error("markup must be a number from 0 to " + MAX_MARKUP_PCT);
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > MAX_MARKUP_PCT) throw new Error("markup must be a number from 0 to " + MAX_MARKUP_PCT);
+  const ref = db.doc(`shopifyApps/${s}`);
+  if (!(await ref.get()).exists) throw new Error(`no registry row for ${s}`);
+  await ref.set({priceMarkupPct: n, updatedAt: now}, {merge: true});
+  return {shop: s, priceMarkupPct: n};
+}
+
+module.exports = {register, setStatus, list, setTestAccess, setPaused, setMarkup, PLACEHOLDER_RE};

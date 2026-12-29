@@ -75,14 +75,42 @@ exports.bulkCreateListings = onCall(
     },
 );
 
+
+/**
+ * Copy one team-upload photo from the admin's folder into the shop's folder
+ * for the same listing, and return a download URL for the copy.
+ * The Admin SDK bypasses Storage rules, so storage.rules does not need to let
+ * an admin write into another seller's folder.
+ */
+async function relocateTeamPhoto(bucket, {url, fromUid, toUid, listingId}) {
+  const src = core.listingPhotoObjectPath(url);
+  if (!src || src.owner !== fromUid || src.listingId !== listingId) return null;
+  const safe = src.file.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
+  const destPath = `listings/${toUid}/${listingId}/team_${Date.now()}_${safe}`;
+  await bucket.file(src.path).copy(bucket.file(destPath));
+  const token = require("node:crypto").randomUUID();
+  const [meta] = await bucket.file(destPath).getMetadata();
+  await bucket.file(destPath).setMetadata({
+    contentType: meta.contentType || "image/jpeg",
+    metadata: {...(meta.metadata || {}), firebaseStorageDownloadTokens: token},
+  });
+  return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(destPath)}?alt=media&token=${token}`;
+}
+
 exports.finishBulkListings = onCall(
     {region: REGION, memory: "256MiB", timeoutSeconds: 60, concurrency: 40, maxInstances: 20},
     async (req) => {
       if (!req.auth) throw new HttpsError("unauthenticated", "Sign in first.");
       const d = req.data || {};
       try {
-        return await core.finishPhotos({db: admin.firestore(), FieldValue: admin.firestore.FieldValue},
-            {uid: req.auth.uid, uploadId: String(d.uploadId || ""), items: d.items});
+        const token = req.auth.token || {};
+        // Team upload page allows the admin claim or the bulkAdmin claim.
+        const team = token.admin === true || token.bulkAdmin === true;
+        const bucket = admin.storage().bucket("teebox-market.firebasestorage.app");
+        return await core.finishPhotos({
+          db: admin.firestore(), FieldValue: admin.firestore.FieldValue,
+          relocatePhoto: team ? (args) => relocateTeamPhoto(bucket, args) : undefined,
+        }, {uid: req.auth.uid, uploadId: String(d.uploadId || ""), items: d.items, team});
       } catch (e) {
         throw toHttps(e);
       }

@@ -327,6 +327,11 @@ exports.shopifyReconcile = onSchedule({region: REGION, schedule: "every 15 minut
     const al = await doubleSaleAlert.sweepUnsent(alertDeps("reconcile-alert"));
     if (al.length) logger.info("shopifyReconcile: double-sale alerts", {outcomes: al});
   } catch (e) { logger.error("shopifyReconcile: double-sale alerts failed", {error: String(e && e.code || "unexpected")}); }
+  // Refunded TeeBox orders whose Shopify restock is still pending (busy, Shopify down).
+  try {
+    const restocks = await soldSync.retryPendingRestocks(workerDeps("reconcile-restock"));
+    if (restocks.length) logger.info("shopifyReconcile: refund restocks retried", {outcomes: restocks});
+  } catch (e) { logger.error("shopifyReconcile: refund restocks failed", {error: String(e && e.code || "unexpected")}); }
   // 2026-12-11: open double-sale incidents: second stock read, unit put back, outcome emails.
   try {
     const open = await doubleSaleConfirm.sweepOpen(workerDeps("reconcile-ds"));
@@ -449,4 +454,14 @@ exports.shopifyOnListingSold = onDocumentUpdated({...WORKER, ...SHOPIFY_EGRESS, 
   }
   const r = await soldSync.pushSold(workerDeps("sold-" + event.id), event.params.listingId);
   logger.info("shopifyOnListingSold", {listingId: event.params.listingId, outcome: r});
+});
+
+// A fully refunded TeeBox order queues shopifyRestockRequests/{orderId} from the
+// refund path (outside this file, which does not read orders). This worker puts
+// the units back on Shopify once. Retries are safe: the request doc and the
+// Shopify idempotency key are both per order.
+exports.shopifyOnRestockRequest = onDocumentCreated({...WORKER, ...SHOPIFY_EGRESS, memory: "256MiB", timeoutSeconds: 60, maxInstances: 5,
+  document: "shopifyRestockRequests/{orderId}"}, async (event) => {
+  const r = await soldSync.pushRestock(workerDeps("restock-" + event.id), event.params.orderId);
+  logger.info("shopifyOnRestockRequest", {orderId: event.params.orderId, outcome: r});
 });

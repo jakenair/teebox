@@ -6472,6 +6472,21 @@ exports.createBillingPortalSession = onCall(
 //   refunds the buyer, and reverses the application_fee proportionally
 //   (Stripe handles the maths via refund_application_fee=true).
 // ─────────────────────────────────────────────────────────────
+
+// Queue a one-time Shopify restock for a fully refunded order. The Shopify
+// worker ignores listings that are not Shopify-synced, and skips double-sale
+// refunds that already put the unit back. Never fails the refund.
+async function queueShopifyRestock(db, orderId, order) {
+  try {
+    if (!order || !order.listingId) return;
+    await require("./lib/shopify/soldSync").queueRestock(db, {
+      orderId, listingId: order.listingId, units: Math.max(1, Number(order.quantity || 1)),
+    });
+  } catch (e) {
+    logger.warn("refundOrder: could not queue Shopify restock", {orderId, error: String((e && e.message) || e)});
+  }
+}
+
 exports.refundOrder = onCall(
   // posthogSecret attached so `refund_issued` server-event can fire
   // after the Stripe refund + Firestore mirror succeed.
@@ -6586,6 +6601,9 @@ async function runRefund(request, via = null) {
     }
 
     if (pre.refunded && !Number.isFinite(Number(amount))) {
+      // A retry after the refund already landed still makes sure the Shopify
+      // restock request exists. Create-once, so it cannot restock twice.
+      await queueShopifyRestock(db, orderId, pre);
       return alreadyRefunded(pre);
     }
 
@@ -6796,6 +6814,7 @@ async function runRefund(request, via = null) {
     // A full refund takes the sale off the seller's public sold count.
     if (isFullRefund) {
       await require("./lib/sellerSales").recountQuietly(db, pre.sellerId, logger);
+      await queueShopifyRestock(db, orderId, pre);
     }
 
     // ── Email producer for the buyer-facing refund email (audit #24).
@@ -8842,7 +8861,7 @@ Object.assign(exports, require("./bulkListings"));
 // shop not in config/shopifySync.testShops and any account not in testUids
 // (lib/shopify/config.js). Exported by name, never the whole module. Secrets:
 // SHOPIFY_TOKEN_KEY and RESEND_API_KEY (see shopifySync.js). No payment code.
-{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyStockCheck", "shopifyRevokeWorker"]) exports[k] = s[k]; }
+{ const s = require("./shopifySync"); for (const k of ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport", "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker", "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyOnRestockRequest", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyStockCheck", "shopifyRevokeWorker"]) exports[k] = s[k]; }
 // 2026-12-11: a confirmed double sale on a store-synced listing refunds the TeeBox buyer (lib/doubleSaleCore.js).
 exports.doubleSaleRefund = require("./doubleSaleRefund").doubleSaleRefund;
 // Turns the Seller API off at $100 of cloud spend. See budgetGuard.js.

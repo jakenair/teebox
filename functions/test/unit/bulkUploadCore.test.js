@@ -247,3 +247,39 @@ test("refusal logs carry ids, row numbers and field names, never what the seller
     {uid: "u1", uploadId: "upload_abcdefghijkl", dryRun: true, rowNumber: 6, fields: ["row"], codes: ["daily-limit"]}]);
   assert.doesNotMatch(JSON.stringify([a, b, rows]), /SECRET|example\.com|10\.0\.0/);
 });
+
+test("team upload: admin-folder photo files are copied into the shop folder before attach", async () => {
+  const db = fakeDb({"users/shop1": {sellerVerified: true, sellerAge18At: 1}});
+  const listingId = "Lteam1";
+  db.store.set("listings/" + listingId, {sellerId: "shop1", photos: [], status: "hidden", hiddenReason: "photos_missing"});
+  db.store.set("bulkPendingPhotos/" + listingId, {uploadId: "team_abcdefghijkl", sellerId: "shop1", importedUrls: []});
+  const adminUrl = PHOTO("admin1", listingId, 0);
+  const copied = [];
+  const f = await B.finishPhotos({db, FieldValue: FV, relocatePhoto: async ({url, fromUid, toUid, listingId: id}) => {
+    copied.push({url, fromUid, toUid, id});
+    return PHOTO(toUid, id, 0);
+  }}, {uid: "admin1", uploadId: "team_abcdefghijkl", team: true,
+    items: [{listingId, urls: [adminUrl]}]});
+  assert.equal(f.results[0].ok, true);
+  assert.deepEqual(copied, [{url: adminUrl, fromUid: "admin1", toUid: "shop1", id: listingId}]);
+  assert.deepEqual(db.store.get("listings/" + listingId).photos, [PHOTO("shop1", listingId, 0)]);
+});
+
+test("team upload: a non-team caller still cannot attach another seller's pending photos", async () => {
+  const db = fakeDb({});
+  db.store.set("listings/L2", {sellerId: "shop1", photos: [], status: "hidden"});
+  db.store.set("bulkPendingPhotos/L2", {uploadId: "upload_abcdefghijkl", sellerId: "shop1", importedUrls: []});
+  const f = await B.finishPhotos({db, FieldValue: FV}, {uid: "admin1", uploadId: "upload_abcdefghijkl",
+    items: [{listingId: "L2", urls: [PHOTO("admin1", "L2", 0)]}]});
+  assert.equal(f.results[0].reason, "not-yours");
+});
+
+test("seller photo files in the seller folder still attach unchanged", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}});
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([{...row(1), photoUrls: [], photoFiles: 1}]));
+  const id = r.results[0].listingId;
+  const f = await B.finishPhotos({db, FieldValue: FV}, {uid: "u1", uploadId: "upload_abcdefghijkl",
+    items: [{listingId: id, urls: [PHOTO("u1", id, 0)]}]});
+  assert.equal(f.results[0].ok, true);
+});
