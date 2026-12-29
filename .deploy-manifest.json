@@ -121,14 +121,9 @@
     }
   },
   "capiRelay": {
-    "sha": "2826f2a2d749357a6e0005f59dec619e939b5809",
-    "at": "2026-12-21",
-    "region": "us-central1",
-    "flags": {
-      "secrets": [
-        "META_CAPI_TOKEN"
-      ]
-    }
+    "sha": "3eaf27adc78c0511a7b47a49fcbe0e73c4ed973d",
+    "at": "2026-12-29",
+    "region": "us-central1"
   },
   "checkEmailUsage": {
     "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
@@ -175,8 +170,8 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "952164ff46790ec87d8936959baebdccbf1a6a42",
-    "at": "2026-12-25",
+    "sha": "3eaf27adc78c0511a7b47a49fcbe0e73c4ed973d",
+    "at": "2026-12-29",
     "region": "us-central1"
   },
   "createShippingLabel": {
@@ -724,6 +719,11 @@
     "at": "2026-12-17",
     "region": "us-central1"
   },
+  "refundUnusedLabels": {
+    "sha": "d02e05fb7fed8b453e8985b6b09ee71364f24c14",
+    "at": "2026-12-24",
+    "region": "us-central1"
+  },
   "regenerateSitemap": {
     "sha": "e9e470c3f62eda298bb22de06a3d6cf5812c06bc",
     "at": "2026-11-17",
@@ -897,6 +897,11 @@
   "shippingAdjustmentsDigest": {
     "sha": "1b2d33cde95f7f5e0e0b0c50f82dc4f8e7904ab4",
     "at": "2026-12-17",
+    "region": "us-central1"
+  },
+  "shippingRateCheck": {
+    "sha": "6434c792e841620bc19ed410178d9db10ffb98f2",
+    "at": "2026-12-24",
     "region": "us-central1"
   },
   "shippoTrackingWebhook": {
@@ -1130,15 +1135,5 @@
   "winBackScheduler": {
     "at": "2026-09-11",
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
-  },
-  "refundUnusedLabels": {
-    "sha": "d02e05fb7fed8b453e8985b6b09ee71364f24c14",
-    "at": "2026-12-24",
-    "region": "us-central1"
-  },
-  "shippingRateCheck": {
-    "sha": "6434c792e841620bc19ed410178d9db10ffb98f2",
-    "at": "2026-12-24",
-    "region": "us-central1"
   }
 }
