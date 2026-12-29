@@ -126,7 +126,8 @@ test("2026-12-28: On In Two is a second store, log only until its own flag says 
   const fdb = {doc: (p) => ({get: async () => ({data: () => flags[p]}), set: async () => {}})};
   await hourly({sweep: {STORES: sweep.STORES, runStore: async (S, d) => { seen.push([S.key, d.write]); return {store: S.key, write: d.write, off: [], back: [], skipped: []}; }},
     db: fdb, FieldValue: {serverTimestamp: () => 0}, vault: null, getJson: async () => ({}), alert: async () => {}, log: {info() {}, error() {}}});
-  assert.deepEqual(seen, [["blake", true], ["onintwo", false]]);
+  assert.deepEqual(seen.slice(0, 2), [["blake", true], ["onintwo", false]]);
+  assert.deepEqual(seen[2], ["sticksngrips", false], "12-29: Sticks & Grips is log only too");
 });
 
 test("2026-12-29: On In Two stops above 25 in one run (its own limit); 25 goes through", async () => {

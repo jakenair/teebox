@@ -20,6 +20,11 @@ const STORES = Object.freeze([
   Object.freeze({key: "onintwo", name: "On In Two", uid: "xsytteR8c8ZPNAU1f9gDFOyods23",
     store: "https://onintwo.com", ledger: "bulkUploads/onintwo_shopify_2026-12-27/rows",
     flagDoc: "opsFlags/onintwoStockCheck", minProducts: 1000, maxOff: 25}),
+  // 2026-12-29 (Jake): log only first. 382 listings loaded 12-29 with no store check (his store refused the Mac).
+  // minProducts is a floor until the first log run shows his real product count.
+  Object.freeze({key: "sticksngrips", name: "Sticks & Grips", uid: "djKtG7jYaTah9c0M8RBUd66E0xf1",
+    store: "https://shop.sticksngrips.com", ledger: "bulkUploads/sticksngrips_shopify_2026-12-29/rows",
+    flagDoc: "opsFlags/sticksngripsStockCheck", minProducts: 300, maxOff: 25}),
 ]);
 const OUR_REASON = "seller_sold_elsewhere";
 // At most this many listings change in one run, each way. More than that at once is not a normal hour: stop and alert.
