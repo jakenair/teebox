@@ -11,6 +11,7 @@
 //   node scripts/shopify-app.cjs --project teebox-market allow teebox-sync-test.myshopify.com <teeboxUid>
 //   node scripts/shopify-app.cjs --project teebox-market disallow teebox-sync-test.myshopify.com <teeboxUid>
 //   node scripts/shopify-app.cjs --project teebox-market pause | unpause
+//   node scripts/shopify-app.cjs --project teebox-market markup teebox-sync-test.myshopify.com 5.5
 //
 // The client SECRET is never passed to, read by or printed by this script: it
 // lives only in Secret Manager under the --secret-name (default
@@ -49,7 +50,7 @@ const now = admin.firestore.FieldValue.serverTimestamp();
     }
     case "list": {
       for (const a of await registry.list(db)) {
-        console.log(`${a.shop}  ${a.status}  clientId=${a.clientId}  secret=${a.secretName}  uid=${a.expectedUid}`);
+        console.log(`${a.shop}  ${a.status}  clientId=${a.clientId}  secret=${a.secretName}  uid=${a.expectedUid}  markup=${a.priceMarkupPct || 0}%`);
       }
       const cfg = await db.doc("config/shopifySync").get();
       const c = cfg.exists ? cfg.data() : {};
@@ -66,13 +67,19 @@ const now = admin.firestore.FieldValue.serverTimestamp();
       console.log(`test shops: ${r.testShops.join(", ") || "(none)"}; test uids: ${r.testUids.length}; paused: ${r.paused}`);
       break;
     }
+    case "markup": {
+      const r = await registry.setMarkup(db, {shop, pct: rest[0], now});
+      console.log(`${r.shop} price markup is now ${r.priceMarkupPct}% (0 = Shopify price unchanged). ` +
+        "Already-listed items pick it up on the next product update or reconcile.");
+      break;
+    }
     case "pause": case "unpause": {
       const r = await registry.setPaused(db, {paused: cmd === "pause", now});
       console.log(`Shopify sync writes ${r.paused ? "paused" : "allowed"}`);
       break;
     }
     default:
-      console.error("commands: register | list | disable | enable | allow | disallow | pause | unpause");
+      console.error("commands: register | list | disable | enable | allow | disallow | pause | unpause | markup");
       process.exit(2);
   }
 })().catch((e) => { console.error("error:", e.message); process.exit(1); });

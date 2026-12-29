@@ -21,6 +21,7 @@ const shopApi = require("./shopApi");
 const edit = require("../listingEdit");
 const {inCheckout, heldUnits} = require("../checkoutHold");
 const {MAX_QTY} = require("./mapping");
+const {applyMarkup, markupFromApp} = require("./markup");
 const vault = require("../listingVault");
 
 const ITEM_LEASE_MS = 60000;
@@ -38,7 +39,7 @@ const PARKED_REASONS = ["refunded_relist_pending", "refunded_not_relisted", "sel
  * @param {object} s shopApi.parseItemState result @param {object} o {nowMs, currency}
  * @return {{kind: "none"|"end"|"edit"|"ended_by_seller"|"sold_out", reason?: string, body?: object, available?: number}}
  */
-function plan(l, item, s, {currency, nowMs = 0}) {
+function plan(l, item, s, {currency, nowMs = 0, markupPct = 0}) {
   const status = (l && l.status) || "missing";
   if (!l) return {kind: "ended_by_seller", reason: "listing_missing"};
   // 2026-12-11: parked by a refund (waiting for the seller's "put it back on sale?" answer).
@@ -61,7 +62,10 @@ function plan(l, item, s, {currency, nowMs = 0}) {
   if (want <= 0) return {kind: "none"}; // already at the 99 cap
   const nowAvail = (Number(l.quantity) || 0) - taken;
   if (want !== nowAvail) body.quantity_available = want;
-  if (Number(s.price) !== Number(l.ask)) body.price = Number(s.price);
+  // Compare against the marked-up Shopify price so a configured markup is kept
+  // on PRODUCTS_UPDATE and reconcile, and is not treated as a price change.
+  const wantPrice = Number(applyMarkup(s.price, markupPct));
+  if (wantPrice !== Number(l.ask)) body.price = wantPrice;
   return Object.keys(body).length ? {kind: "edit", body, available} : {kind: "none", available};
 }
 
@@ -155,7 +159,8 @@ async function syncItem(deps, itemId) {
     return "retry";
   }
   const lsnap = await vault.get(deps.db, item.listingId);
-  const p = plan(lsnap.exists ? lsnap.data() : null, item, s, {currency: ctx.connection.currency, nowMs: deps.now()});
+  const p = plan(lsnap.exists ? lsnap.data() : null, item, s, {currency: ctx.connection.currency, nowMs: deps.now(),
+    markupPct: markupFromApp(ctx.app)});
   const base = {lastAvailable: s.exists ? s.available : null, lastSyncedAt: deps.serverNow(), lastError: null};
   let outcome = p.kind;
   try {

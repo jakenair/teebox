@@ -74,7 +74,7 @@ test("the double-sale refund lives outside the Shopify files, behind the $500 an
 
 const PILOT = ["shopifyAuth", "shopifyWebhook", "shopifyGetStatus", "shopifyClaimConnection", "shopifyDisconnect", "shopifyStartImport",
   "shopifyListItems", "shopifySaveReview", "shopifySetItem", "shopifyPublishItems", "shopifyImportWorker", "shopifyPublishWorker",
-  "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyStockCheck",
+  "shopifyEventWorker", "shopifyReconcile", "shopifyOnListingSold", "shopifyOnRestockRequest", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyStockCheck",
   "shopifyRevokeWorker"];
 
 test("functions/index.js exports the pilot's Shopify functions by name, on one line", () => {
@@ -87,7 +87,7 @@ test("functions/index.js exports the pilot's Shopify functions by name, on one l
 test("index.js loads with the Shopify exports and nothing else from shopifySync", () => {
   const m = require(path.join(FN, "shopifySync.js"));
   assert.deepEqual(Object.keys(m).sort(), ["shopifyAuth", "shopifyClaimConnection", "shopifyDisconnect", "shopifyDoubleSaleAlert", "shopifyDoubleSaleWorker", "shopifyEventWorker",
-    "shopifyGetStatus", "shopifyImportWorker", "shopifyListItems", "shopifyOnListingSold", "shopifyPublishItems", "shopifyPublishWorker", "shopifyReconcile",
+    "shopifyGetStatus", "shopifyImportWorker", "shopifyListItems", "shopifyOnListingSold", "shopifyOnRestockRequest", "shopifyPublishItems", "shopifyPublishWorker", "shopifyReconcile",
     "shopifyRevokeWorker", "shopifySaveReview", "shopifySetItem", "shopifyStartImport", "shopifyStockCheck", "shopifyWebhook"]);
   const index = require(path.join(FN, "index.js"));
   assert.deepEqual(Object.keys(m).sort(), [...PILOT].sort(), "every Shopify function is in the pilot list");
