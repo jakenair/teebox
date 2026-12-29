@@ -121,14 +121,9 @@
     }
   },
   "capiRelay": {
-    "sha": "2826f2a2d749357a6e0005f59dec619e939b5809",
-    "at": "2026-12-21",
-    "region": "us-central1",
-    "flags": {
-      "secrets": [
-        "META_CAPI_TOKEN"
-      ]
-    }
+    "sha": "3eaf27adc78c0511a7b47a49fcbe0e73c4ed973d",
+    "at": "2026-12-29",
+    "region": "us-central1"
   },
   "checkEmailUsage": {
     "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
@@ -175,13 +170,13 @@
     "sha": "e915da1b28b1eb2010c261f3e18dd1fa3ddf6d9b"
   },
   "createPaymentIntent": {
-    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
-    "at": "2026-12-24",
+    "sha": "3eaf27adc78c0511a7b47a49fcbe0e73c4ed973d",
+    "at": "2026-12-29",
     "region": "us-central1"
   },
   "createShippingLabel": {
-    "sha": "98f3646f9136af24a8e184240ee6745955edcfed",
-    "at": "2026-12-22",
+    "sha": "f6b5107391bceec3b87647df63cde79391d3a63c",
+    "at": "2026-12-25",
     "region": "us-central1"
   },
   "createStripeLoginLink": {
@@ -333,8 +328,8 @@
     "sha": null
   },
   "getShippingEstimate": {
-    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
-    "at": "2026-12-24",
+    "sha": "952164ff46790ec87d8936959baebdccbf1a6a42",
+    "at": "2026-12-25",
     "region": "us-central1"
   },
   "getShippingFeatureFlag": {
@@ -343,8 +338,8 @@
     "sha": null
   },
   "getShippingQuote": {
-    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
-    "at": "2026-12-24",
+    "sha": "952164ff46790ec87d8936959baebdccbf1a6a42",
+    "at": "2026-12-25",
     "region": "us-central1"
   },
   "getStripeAccountStatus": {
@@ -724,6 +719,11 @@
     "at": "2026-12-17",
     "region": "us-central1"
   },
+  "refundUnusedLabels": {
+    "sha": "d02e05fb7fed8b453e8985b6b09ee71364f24c14",
+    "at": "2026-12-24",
+    "region": "us-central1"
+  },
   "regenerateSitemap": {
     "sha": "e9e470c3f62eda298bb22de06a3d6cf5812c06bc",
     "at": "2026-11-17",
@@ -812,8 +812,8 @@
     "region": "us-central1"
   },
   "saveCartReminder": {
-    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
-    "at": "2026-12-24",
+    "sha": "952164ff46790ec87d8936959baebdccbf1a6a42",
+    "at": "2026-12-25",
     "region": "us-central1"
   },
   "savedSearchMatchSchedulerV2": {
@@ -840,8 +840,8 @@
     "region": "us-central1"
   },
   "sendCartReminders": {
-    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
-    "at": "2026-12-24",
+    "sha": "952164ff46790ec87d8936959baebdccbf1a6a42",
+    "at": "2026-12-25",
     "region": "us-central1"
   },
   "sendMessage": {
@@ -897,6 +897,11 @@
   "shippingAdjustmentsDigest": {
     "sha": "1b2d33cde95f7f5e0e0b0c50f82dc4f8e7904ab4",
     "at": "2026-12-17",
+    "region": "us-central1"
+  },
+  "shippingRateCheck": {
+    "sha": "6434c792e841620bc19ed410178d9db10ffb98f2",
+    "at": "2026-12-24",
     "region": "us-central1"
   },
   "shippoTrackingWebhook": {
@@ -1094,8 +1099,8 @@
     "region": "us-central1"
   },
   "updateCheckoutShipping": {
-    "sha": "30ee310dd3361df38fca9cfc03e8f6d11310a719",
-    "at": "2026-12-24",
+    "sha": "952164ff46790ec87d8936959baebdccbf1a6a42",
+    "at": "2026-12-25",
     "region": "us-central1"
   },
   "updateEmailPreferences": {

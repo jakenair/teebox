@@ -84,9 +84,9 @@ const FLAT_SHIPPING_CENTS = {
   apparel: 1000,      // $10  (real long-haul ~$8.76)
   headcovers: 1000,   // $10
   accessories: 1200,  // $12
-  balls: 1200,        // $12
+  balls: 1400,        // $14  (founder 2026-12-24 night: $12 lost money to the West Coast, label $12.32)
   shoes: 1400,        // $14
-  shafts: 1000,       // $10  same as one driver in the wood box (founder 2026-12-21)
+  shafts: 1200,       // $12  (founder 2026-12-24 night: $10 lost money to the West Coast, label $10.39)
   // clubs, bags → flat by box, flatShippingCentsFor below (2026-12-21)
 };
 
@@ -97,13 +97,20 @@ const FLAT_SHIPPING_CENTS = {
 const CLUB_FLAT_CENTS = {
   // 2026-12-24 (founder): 900 -> 1300 and 1000 -> 1400. Two club orders in a
   // row cost more to label (UPS $11.54, $12.73) than the buyer paid.
-  short: 1300, // one blade or mid-mallet putter, iron or wedge (club box)
-  long: 1400, // one driver, fairway wood, hybrid or mallet putter (wood box)
+  // 2026-12-24 night (founder): priced to cover the farthest city tested
+  // (Bay Golf, Blake, Pin High -> six cities): 48" club box $14, wood box $16.
+  short: 1300, // 42 x 4 x 4 club box: one putter, iron or wedge up to 39"
+  short48: 1400, // 48 x 4 x 4 club box
+  long: 1600, // one driver, fairway wood, hybrid or mallet putter (wood box)
+  // Sets and bags are NOT flat any more (same ruling): they are priced from
+  // the buyer's address by lib/shippingPrice.js, and these are the minimums.
   bundle: 1500, // 2-3 clubs (48 x 8 x 8 box)
   partial: 1500, // 4-7 clubs
   full: 2500, // 8+ clubs
 };
 const BAG_FLAT_CENTS = 3500;
+const SPRICE = require("./lib/shippingPrice");
+const {computeFees} = require("./lib/fees");
 
 /**
  * The flat shipping price for a listing, in cents, or null for a live rate.
@@ -114,18 +121,46 @@ const BAG_FLAT_CENTS = 3500;
 function flatShippingCentsFor(listing) {
   const cat = String((listing && listing.cat) || "").toLowerCase();
   if (Number.isFinite(FLAT_SHIPPING_CENTS[cat])) return FLAT_SHIPPING_CENTS[cat];
-  if (cat === "bags") return BAG_FLAT_CENTS;
-  if (cat !== "clubs") return null;
+  if (cat !== "clubs") return null; // bags: live rate by address
   const key = SP.parcelForListing(listing).key;
-  if (key === SP.PARTIAL_KEY || key === "clubs:partial") return CLUB_FLAT_CENTS.partial;
-  if (key === "clubs:full") return CLUB_FLAT_CENTS.full;
-  if (key === "clubs:single") return CLUB_FLAT_CENTS.bundle;
   // One club: priced by its box. A mallet putter (specs.headStyle "Mallet",
   // or no head style given) ships in the wood box, so it pays $14 (founder
   // 2026-12-21); blade and mid-mallet putters ship in the club box.
   if (key === "clubs:wood48") return CLUB_FLAT_CENTS.long;
-  if (key === "clubs:iron42" || key === "clubs:iron48") return CLUB_FLAT_CENTS.short;
-  return null; // a box we don't know: live rate, as before
+  if (key === "clubs:iron42") return CLUB_FLAT_CENTS.short;
+  if (key === "clubs:iron48") return CLUB_FLAT_CENTS.short48;
+  return null; // 2-3 clubs, partial and full sets, unknown boxes: live rate by address
+}
+
+/**
+ * The least a buyer pays to ship a listing, before protection: its flat
+ * price, or for an address-priced box (sets, bags) the old flat price.
+ * @param {Object} listing
+ * @return {number} cents (0 when the box has no minimum)
+ */
+function flatMinimumCentsFor(listing) {
+  const flat = flatShippingCentsFor(listing);
+  if (Number.isFinite(flat)) return flat;
+  const cat = String((listing && listing.cat) || "").toLowerCase();
+  if (cat === "bags") return BAG_FLAT_CENTS;
+  if (cat !== "clubs") return 0;
+  const key = SP.parcelForListing(listing).key;
+  if (key === SP.PARTIAL_KEY || key === "clubs:partial") return CLUB_FLAT_CENTS.partial;
+  if (key === "clubs:full") return CLUB_FLAT_CENTS.full;
+  if (key === "clubs:single") return CLUB_FLAT_CENTS.bundle;
+  return 0;
+}
+
+// Alaska, Hawaii, Puerto Rico and the other territories, and military mail:
+// never tested at a flat price, so every box is priced from the address.
+const REMOTE_STATES = new Set(["AK", "HI", "PR", "VI", "GU", "AS", "MP", "AA", "AE", "AP"]);
+function isRemoteDestination(toAddr) {
+  const a = toAddr || {};
+  if (REMOTE_STATES.has(String(a.state || "").trim().toUpperCase())) return true;
+  if (/^(APO|FPO|DPO)$/i.test(String(a.city || "").trim())) return true;
+  const z = parseInt(String(a.zip || "").replace(/\D/g, "").slice(0, 3), 10);
+  if (!Number.isFinite(z)) return false;
+  return (z >= 6 && z <= 9) || (z >= 90 && z <= 98) || z === 340 || (z >= 962 && z <= 969) || (z >= 995 && z <= 999);
 }
 
 // Returns {cents, method:'flat'|'live', carrier, service, parcelKey} or
@@ -133,10 +168,10 @@ function flatShippingCentsFor(listing) {
 // categories rate-shop with pickRate (cheapest overall <70lb). The parcel
 // (dims AND weight) comes from the listing: clubs by box type.
 // `cents` is the carrier rate only; protection is added by the caller.
-async function quoteShippingCents(apiKey, listing, fromAddress, toAddress, cfg) {
+async function quoteShippingCents(apiKey, listing, fromAddress, toAddress, cfg, forceLive = false) {
   const {key: parcelKey, parcel} = SP.parcelForListing(listing);
   const flat = flatShippingCentsFor(listing);
-  if (Number.isFinite(flat)) {
+  if (Number.isFinite(flat) && !forceLive) {
     return {cents: flat, method: "flat", carrier: null, service: null, parcelKey};
   }
   const shipmentRes = await shippoFetch(apiKey, "/shipments/", {
@@ -390,7 +425,17 @@ function labelDeltaDoc({orderId, order, rate, parcelKey, env, carrier}) {
   const quotedCents = Math.round(Number(order.shippingCents) || 0);
   const actualCents = Math.round(Number(rate.amount || 0) * 100);
   const delta = actualCents - quotedCents;
+  // 2026-12-24: what TeeBox keeps on the order once the label is bought (seller
+  // fee + buyer shipping - label - Shippo's label fee - the payment fee). The
+  // label amount already includes protection. Card rate unless the order
+  // records a pay-later method; null when the order has no item/fee split.
+  const itemC = Number(order.itemCents); const feeC = Number(order.platformFeeCents);
+  const payLater = /klarna|affirm|afterpay/i.test(String(order.paymentMethodType || ""));
+  const netCents = Number.isFinite(itemC) && itemC > 0 && Number.isFinite(feeC) ?
+    require("./lib/shippingPrice").netCents({itemCents: itemC, shippingCents: quotedCents, feeCents: feeC, labelCents: actualCents,
+      ...(payLater ? {} : {rateBps: 290, fixedCents: 30})}) : null;
   return {
+    netCents,
     // 2026-12-21: what TeeBox paid over the buyer's shipping (0 when the
     // label cost less), so /admin/stats can total it by week.
     overageCents: Math.max(0, delta),
@@ -419,9 +464,13 @@ async function recordLabelDelta(db, args) {
     ...doc, createdAt: admin.firestore.FieldValue.serverTimestamp(),
   }, {merge: true});
   const cfg = await SP.getShippingConfig(db);
-  if (doc.deltaCents <= cfg.labelDeltaAlertCents) return {doc, emailed: false};
-  const usd = (c) => `$${(c / 100).toFixed(2)}`;
+  // 2026-12-24: also alert on ANY order that nets TeeBox under $0, not only a
+  // label $5 over what the buyer paid.
+  const lost = Number.isFinite(doc.netCents) && doc.netCents < 0;
+  if (doc.deltaCents <= cfg.labelDeltaAlertCents && !lost) return {doc, emailed: false};
+  const usd = (c) => `${c < 0 ? "-" : ""}$${(Math.abs(c) / 100).toFixed(2)}`;
   const lines = [
+    ...(lost ? [`TeeBox LOSES ${usd(-doc.netCents)} on this order after the label and the payment fee.`] : []),
     `Order ${doc.orderId}: the label cost ${usd(doc.actualCents)}; the buyer paid ${usd(doc.quotedCents)} for shipping` +
       (doc.protectionCents ? ` (incl. ${usd(doc.protectionCents)} protection)` : "") + `.`,
     `Difference: ${usd(doc.deltaCents)} (TeeBox's Shippo account pays it; nothing was taken from the seller).`,
@@ -431,7 +480,8 @@ async function recordLabelDelta(db, args) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"}[ch]));
   await sendEmail({
     to: cfg.opsEmail,
-    subject: `Label ${usd(doc.deltaCents)} over buyer shipping`,
+    subject: lost ? `Order nets ${usd(doc.netCents)}: label ${usd(doc.actualCents)}, buyer paid ${usd(doc.quotedCents)}` :
+      `Label ${usd(doc.deltaCents)} over buyer shipping`,
     text: lines.join("\n"),
     html: `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#14301a">${lines.map((l) => `<p style="margin:0 0 10px">${esc(l)}</p>`).join("")}</div>`,
     category: "transactional",
@@ -965,9 +1015,85 @@ exports.createShippingLabel = onCall(
 //   and the label delta can show and compare the parts.
 // itemCents = the order's item total (unit price x qty); protection
 // applies when it is over the config/shipping threshold.
-async function quoteForListing(db, listing, toAddr, itemCents) {
-  const q = await carrierQuoteForListing(db, listing, toAddr);
-  return withProtection(q, itemCents, await SP.getShippingConfig(db));
+// 2026-12-24 (founder): ONE place prices shipping for every path that has
+// an address (signed-in, guest, wallet, offers, any quantity, any tier):
+//   flat boxes to the lower 48  -> the flat price
+//   sets, bags, and every box to AK/HI/PR/military -> the no-loss rule
+//     (lib/shippingPrice.js), never under the flat minimum.
+// o.feeCents: the order's real seller fee when the caller has it (an open
+// checkout); otherwise it is worked out from the seller's tier.
+// o.qty (2026-12-24 night, founder): shipping is charged PER ITEM. Two of
+// a listing are two boxes; the label and the flat price are multiplied.
+function shipQty(v) {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n > 1 ? Math.min(99, n) : 1;
+}
+
+async function quoteForListing(db, listing, toAddr, itemCents, o = {}) {
+  const cfg = await SP.getShippingConfig(db);
+  const n = shipQty(o.qty);
+  const remote = isRemoteDestination(toAddr);
+  let q;
+  try {
+    q = await carrierQuoteForListing(db, listing, toAddr, {forceLive: remote});
+  } catch (e) {
+    // A flat box going to AK/HI/PR/military from a seller with no ship-from
+    // (flat boxes never needed one): the safe high price, not a refusal.
+    if (!remote || !Number.isFinite(flatShippingCentsFor(listing))) throw e;
+    const cat = String((listing && listing.cat) || "").toLowerCase();
+    const parcelKey = SP.parcelForListing(listing).key;
+    const safe = SPRICE.safeHighLabelCents(cat === "clubs" ? parcelKey : cat);
+    await noteNoRate(db, listing, toAddr, parcelKey, safe);
+    q = {shippingCents: safe, method: "live", carrier: null, service: null, category: cat, parcelKey, noRate: true};
+  }
+  let feeCents = Number(o.feeCents);
+  if (!Number.isFinite(feeCents) || feeCents < 0) feeCents = await sellerFeeCents(db, listing, itemCents);
+  if (q.method === "live") return priceLive(q, listing, itemCents, feeCents, cfg, n);
+  // 2026-12-24 night (founder): a flat box is checked against a LIVE label
+  // quote for this buyer's real address (rural surcharges, a far seller, a
+  // seller in AK/HI/PR). The flat price stands unless the order would net
+  // under $0 at that label; then the no-loss rule prices it, and the buyer
+  // sees that total before paying. No ship-from or no carrier answer: the
+  // flat price (the approved price), since there is nothing to check against.
+  const flatQ = withProtection(perItem(q, n), itemCents, cfg);
+  let live = null;
+  try {
+    live = await carrierQuoteForListing(db, listing, toAddr, {forceLive: true});
+  } catch (_e) {
+    live = null;
+  }
+  if (!live || live.noRate || !(live.shippingCents > 0)) return flatQ;
+  if (!SPRICE.wouldLoseMoney({itemCents, shippingCents: flatQ.shippingCents, feeCents,
+    labelCents: live.shippingCents * n, protectionCostCents: flatQ.protectionCents})) {
+    return {...flatQ, labelQuoteCents: live.shippingCents * n};
+  }
+  logger.warn("shipping: flat price would lose money at the live label, no-loss price used",
+      {listingId: (listing && listing.id) || null, parcelKey: live.parcelKey, flatCents: flatQ.shippingCents, labelCents: live.shippingCents * n});
+  return priceLive(live, listing, itemCents, feeCents, cfg, n);
+}
+
+// Pure. A flat quote for n items: n times the one-box price.
+function perItem(q, n) {
+  return n > 1 ? {...q, shippingCents: q.shippingCents * n, quantity: n} : q;
+}
+
+async function sellerFeeCents(db, listing, itemCents) {
+  const s = await db.collection("users").doc(String((listing && listing.sellerId) || "_")).get();
+  const tier = s.exists && s.data().tier === "pro" ? "pro" : "free";
+  return computeFees(Math.round(Number(itemCents) || 0), tier).platformFeeCents;
+}
+
+// Pure. q.shippingCents is the carrier's label price (or the safe high
+// price when no rate came back). The buyer's whole shipping line is the
+// higher of (flat minimum + protection) and the cost-plus rule.
+function priceLive(q, listing, itemCents, feeCents, cfg, qty) {
+  const n = shipQty(qty);
+  const {protectionCents, insuredCents} = SP.protectionFor(itemCents, cfg);
+  const labelCents = q.shippingCents * n;
+  const r = SPRICE.buyerShipping({flatCents: flatMinimumCentsFor(listing) * n + protectionCents, labelCents,
+    protectionCostCents: protectionCents, itemCents, feeCents});
+  return {...q, labelQuoteCents: labelCents, priceBasis: r.basis, shippingCents: r.cents,
+    carrierCents: r.cents - protectionCents, protectionCents, insuredCents, ...(n > 1 ? {quantity: n} : {})};
 }
 
 function withProtection(q, itemCents, cfg) {
@@ -978,20 +1104,20 @@ function withProtection(q, itemCents, cfg) {
 
 // Flat price (no address needed) for a flat-tier listing, with protection.
 // Returns null for live-rate categories.
-async function flatQuoteForListing(db, listing, itemCents) {
+async function flatQuoteForListing(db, listing, itemCents, qty) {
   const cat = String((listing && listing.cat) || "").toLowerCase();
   const flat = flatShippingCentsFor(listing);
   if (!Number.isFinite(flat)) return null;
-  return withProtection({shippingCents: flat, method: "flat", carrier: null, service: null,
-    category: cat, parcelKey: SP.parcelForListing(listing).key}, itemCents, await SP.getShippingConfig(db));
+  return withProtection(perItem({shippingCents: flat, method: "flat", carrier: null, service: null,
+    category: cat, parcelKey: SP.parcelForListing(listing).key}, shipQty(qty)), itemCents, await SP.getShippingConfig(db));
 }
 
-async function carrierQuoteForListing(db, listing, toAddr) {
+async function carrierQuoteForListing(db, listing, toAddr, o = {}) {
   const cat = String(listing.cat || "").toLowerCase();
 
   // Flat categories: no seller address / Shippo call needed.
   const flat = flatShippingCentsFor(listing);
-  if (Number.isFinite(flat)) {
+  if (Number.isFinite(flat) && !o.forceLive) {
     return {shippingCents: flat, method: "flat",
       carrier: null, service: null, category: cat,
       parcelKey: SP.parcelForListing(listing).key};
@@ -1018,16 +1144,34 @@ async function carrierQuoteForListing(db, listing, toAddr) {
         "failed-precondition",
         "Live shipping quotes aren't available right now.");
   }
-  const q = await quoteShippingCents(apiKey, listing, fromAddr, toAddr, await SP.getShippingConfig(db));
+  let q = await quoteShippingCents(apiKey, listing, fromAddr, toAddr, await SP.getShippingConfig(db), o.forceLive === true);
   if (q.error) {
-    throw new HttpsError(
-        "unavailable",
-        "Couldn't get a shipping rate right now. Please try again.");
+    // 2026-12-24 (founder): no rate came back. Never guess low: use the safe
+    // high label price for this box, and log it.
+    const parcelKey = SP.parcelForListing(listing).key;
+    const safe = SPRICE.safeHighLabelCents(cat === "clubs" ? parcelKey : cat);
+    await noteNoRate(db, listing, toAddr, parcelKey, safe);
+    q = {cents: safe, method: "live", carrier: null, service: null, parcelKey, noRate: true};
   }
   if (SP.isHighSingleQuote(q.parcelKey, q.cents)) await noteHighQuote(db, listing, toAddr, q);
   return {shippingCents: q.cents, method: q.method,
     carrier: q.carrier, service: q.service, category: cat,
-    parcelKey: q.parcelKey, estimatedDays: q.estimatedDays == null ? null : q.estimatedDays};
+    parcelKey: q.parcelKey, estimatedDays: q.estimatedDays == null ? null : q.estimatedDays,
+    ...(q.noRate ? {noRate: true} : {})};
+}
+
+// A live-rate quote that fell back to the safe high price. Never breaks a quote.
+async function noteNoRate(db, listing, toAddr, parcelKey, cents) {
+  const zip3 = String((toAddr && toAddr.zip) || "").replace(/\D/g, "").slice(0, 3) || "none";
+  const id = String((listing && listing.id) || "unknown").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 100);
+  logger.warn("shipping: no carrier rate, safe high price used", {listingId: id, parcelKey, zip3, cents});
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    await db.collection("shippingFlags").doc(`${day}_${id}_${zip3}_norate`).create({listingId: id, zip3, cents, parcelKey, reason: "no_rate_safe_high",
+      at: admin.firestore.FieldValue.serverTimestamp()});
+  } catch (e) {
+    if (!(e && e.code === 6)) logger.warn("shippingFlags not saved", {error: String(e && e.message || e)});
+  }
 }
 
 // Counted on /admin/stats. Once per listing, destination area and day, however
@@ -1089,7 +1233,7 @@ exports.getShippingQuote = onCall(
         throw new HttpsError("not-found", "Listing not found.");
       }
       const listing = lSnap.data() || {};
-      return await quoteForListing(db, {...listing, id: listingId}, toAddr, listingItemCents(listing, quantity));
+      return await quoteForListing(db, {...listing, id: listingId}, toAddr, listingItemCents(listing, quantity), {qty: quantity});
     },
 );
 
@@ -1167,12 +1311,13 @@ async function repriceCheckout(request) {
       if (!lSnap.exists) {
         throw new HttpsError("not-found", "Listing not found.");
       }
-      const q = await quoteForListing(db, {...(lSnap.data() || {}), id: String(md.listingId)}, toAddr, itemCents);
+      const q = await quoteForListing(db, {...(lSnap.data() || {}), id: String(md.listingId)}, toAddr, itemCents, {feeCents: platformFeeCents, qty: md.quantity});
       // 2026-12-24: a checkout opened at a flat price keeps that price when the
       // flat table changes under it (the buyer was already shown it).
       const heldCents = Number(md.shippingCents);
       const heldCarrier = Number(md.shippingCarrierCents);
-      if (md.shippingMethod === "flat" && q.method === "flat" && Number.isFinite(heldCents) && heldCents > 0 &&
+      // Same when the box stopped being flat (sets and bags, 2026-12-24 night).
+      if (md.shippingMethod === "flat" && Number.isFinite(heldCents) && heldCents > 0 &&
           Number.isFinite(heldCarrier) && heldCarrier > 0 && heldCents !== q.shippingCents) {
         q.shippingCents = heldCents;
         q.carrierCents = heldCarrier;
@@ -1264,6 +1409,12 @@ module.exports._internal = {
   CLUB_FLAT_CENTS,
   BAG_FLAT_CENTS,
   flatShippingCentsFor,
+  flatMinimumCentsFor,
+  isRemoteDestination,
+  shipQty,
+  perItem,
+  priceLive,
+  sellerFeeCents,
   // r421: guest checkout quotes live-rate items at PaymentIntent create.
   quoteForListing,
   // 2026-11-21: flat price + protection for createPaymentIntent; metadata
