@@ -480,7 +480,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   await realFetch(`http://127.0.0.1:${PORT}/__stub/confirm`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pi: r4.body.paymentIntentId})});
   const o4 = (await db.doc("orders/" + r4.body.paymentIntentId).get()).data();
   check("existing email: order stays on the guest id until the tap", o4 && G.isGuestBuyerId(o4.buyerId) && o4.buyerId !== existing.uid, o4 && o4.buyerId);
-  check("order keeps the shipping split + the box the label uses", o4 && o4.shippingCarrierCents === 1000 && o4.shippingProtectionCents === 375 &&
+  check("order keeps the shipping split + the box the label uses", o4 && o4.shippingCarrierCents === 1400 && o4.shippingProtectionCents === 375 &&
     o4.insuredValueCents === 30000 && o4.shippingParcelKey === "clubs:wood48", o4 && {c: o4.shippingCarrierCents, p: o4.shippingProtectionCents, k: o4.shippingParcelKey});
   MAIL.length = 0;
   await triggerCreated(fns.onOrderCreatedEmail, {orderId: r4.body.paymentIntentId}, o4);
@@ -612,6 +612,57 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     check("events: a payment form that fails to load logs payment_form_error with the reason and listing", e && e.path === "guest" && e.stage === "load" && e.reason === "stub_load_failed" && e.listingId === "gHat", e);
     await LE.ctx.close();
   }
+  // 2026-12-29: checkout is made ready when a guest opens the listing (Stripe
+  // + the price, nothing held), and three things are logged that weren't:
+  // typing started (which field, never the text), checkout closed (seconds
+  // open, form loaded or not). Our own devices log none of it.
+  {
+    const T = await newCtx(M);
+    const quotes = [];
+    T.page.on("request", (r) => { if (/createPaymentIntent/.test(r.url()) && r.method() === "POST") { let b = {}; try { b = JSON.parse(r.postData() || "{}"); } catch (_e) {} quotes.push(!!b.quoteOnly); } });
+    await boot(T.page, "?listing=gHat");
+    await T.page.waitForFunction(() => window.__tbWarmState && window.__tbWarmState().id === "gHat" && window.__tbWarmState().stripe, null, {timeout: 15000}).catch(() => {});
+    const before = await T.page.evaluate(() => ({warm: window.__tbWarmState(), open: document.getElementById("checkoutBackdrop").classList.contains("open")}));
+    check("ready before Buy: Stripe loaded and one price check sent (quote only) while the guest is still on the listing", before.warm.id === "gHat" && before.warm.stripe && !before.open && quotes.length === 1 && quotes[0] === true, {before, quotes});
+    const holds = (await db.doc("listings/gHat").get()).data();
+    check("ready before Buy: nothing held on the listing", holds.status === "active" && !holds.pendingPaymentIntentId && !holds.pendingUntil, {status: holds.status});
+    await T.page.evaluate(() => {
+      window.__stubAddrEmpty = true; window.__stubCardEmpty = true; window.__ev = [];
+      const orig = window.tbStatStep;
+      window.tbStatStep = function (n, p) { window.__ev.push([n, JSON.stringify(p || {})]); return orig.apply(this, arguments); };
+    });
+    await T.page.click("#detailBuyNowBtn");
+    await T.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
+    check("ready before Buy: checkout uses that price (no second price check at the tap)", quotes.length === 1, quotes);
+    await T.page.waitForTimeout(600);
+    const ev = () => T.page.evaluate(() => window.__ev.slice());
+    check("typing: nothing logged before the guest types", !(await ev()).some(([n]) => n === "typing_started"), await ev());
+    await T.page.fill("#guest-email-element input", "typing.test@example.test");
+    await T.page.evaluate(() => { window.__stubFillAddr(); window.__stubFillCard(); });
+    await T.page.waitForTimeout(300);
+    await T.page.fill("#guest-email-element input", "typing.test2@example.test");
+    await T.page.evaluate(() => { window.__stubFillAddr(); window.__stubFillCard(); });
+    await T.page.waitForTimeout(300);
+    const typed = (await ev()).filter(([n]) => n === "typing_started");
+    check("typing: one typing_started each for email, address and card (once per checkout)", JSON.stringify(typed.map(([, p]) => JSON.parse(p).reason).sort()) === JSON.stringify(["address", "card", "email"]), typed);
+    check("typing: the events carry the field name only, nothing that was typed", typed.every(([, p]) => JSON.stringify(Object.keys(JSON.parse(p))) === '["reason"]') && !/example\.test|Main St|4242/.test(JSON.stringify(typed)), typed);
+    await T.page.waitForTimeout(1100);
+    await T.page.evaluate(() => window.closeCheckoutDirect());
+    await T.page.waitForTimeout(300);
+    const closed = (await ev()).filter(([n]) => n === "checkout_closed").map(([, p]) => JSON.parse(p));
+    check("closed: one checkout_closed with the seconds it was open and that the form had loaded", closed.length === 1 && Number.isInteger(closed[0].seconds) && closed[0].seconds >= 1 &&
+      closed[0].formLoaded === true && closed[0].reason === "form_loaded" && closed[0].how === "closed", closed);
+    // Our own device: marked once with ?tb_own=1, then no checkout events at all.
+    await T.page.evaluate(() => { localStorage.setItem("tb_own_device", "1"); window.__ev = []; });
+    await T.page.evaluate(() => { const d = document.getElementById("detailBackdrop"); if (!d.classList.contains("open")) (window.openDetailModal || window.openDetail)("gHat"); });
+    await T.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 8000}).catch(() => {});
+    await T.page.click("#detailBuyNowBtn").catch(() => {});
+    await T.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000}).catch(() => {});
+    await T.page.evaluate(() => window.closeCheckoutDirect());
+    check("own device: a device marked as ours logs no checkout events", (await ev()).length === 0, await ev());
+    check("ready/typing/closed: no page errors", T.errors.length === 0, T.errors);
+    await T.ctx.close();
+  }
   // 2026-12-21: real price first. Clubs (live rate): no "From" price and no
   // ZIP box; Ship to sits above email and card; the total says "+ shipping"
   // until the address is in, then the exact total, before any card is typed.
@@ -631,16 +682,17 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
         zipShown: !!zip && zip.getBoundingClientRect().height > 0, addrAboveEmail: top("checkoutShipRow") < top("guestCoRows"), addrAboveCard: top("checkoutShipRow") < top("coCardLabel"),
         pay: t("payBtn").trim()};
     });
-    // 2026-12-21: a blade putter ships flat ($9), so the exact total shows before any address.
-    check("real price first: before the address — exact $9.00 shipping and $89.00 total, no From/≈, no ZIP box, Ship to above email and card, Pay shows the total",
-      pre.ship === "$9.00" && pre.total === "$89.00" && !pre.from && !pre.zipShown && pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter shipping address · $89.00", pre);
+    // 2026-12-21: a blade putter ships flat ($13 since 12-24), so the exact total shows before any address.
+    // 2026-12-29: Email is first, then Ship to, then the card; Pay asks for the email first.
+    check("real price first: before the address — exact $13.00 shipping and $93.00 total, no From/≈, no ZIP box, Email above Ship to above card, Pay shows the total",
+      pre.ship === "$13.00" && pre.total === "$93.00" && !pre.from && !pre.zipShown && !pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter your email · $93.00", pre);
     await shot(RP.page, "F-guest-realprice-390-1-before-address");
     await RP.page.evaluate(() => window.__stubFillAddr());
     await RP.page.waitForFunction(() => /^Enter your email/.test((document.getElementById("payBtn") || {}).textContent || ""), null, {timeout: 15000});
     const post = await RP.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent, total: document.getElementById("checkoutTotal").textContent,
       cardOk: window.__guestCheckoutState().cardOk, pay: document.getElementById("payBtn").textContent.trim()}));
     const shipC = Math.round(Number(post.ship.replace(/[^0-9.]/g, "")) * 100), totC = Math.round(Number(post.total.replace(/[^0-9.]/g, "")) * 100);
-    check("real price first: address in → the same $9.00 / $89.00, card still empty, Pay moves on to email", shipC === 900 && totC === 8900 && !post.cardOk && post.pay === "Enter your email · " + post.total, post);
+    check("real price first: address in → the same $13.00 / $93.00, card still empty, Pay still asks for the email", shipC === 1300 && totC === 9300 && !post.cardOk && post.pay === "Enter your email · " + post.total, post);
     await shot(RP.page, "F-guest-realprice-390-2-after-address");
     await RP.ctx.close();
   }
@@ -648,9 +700,9 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   // price, and checkout shows the exact total before any address is typed.
   {
     const C5 = [
-      ["cBlade", {title: "QA Scotty Cameron Newport 2", brand: "Titleist", cat: "clubs", specCategory: "putter", specs: {headStyle: "Blade"}, ask: 60}, 900, "blade putter"],
-      ["cMallet", {title: "QA Odyssey Ai-One 2-Ball", brand: "Odyssey", cat: "clubs", specCategory: "putter", specs: {headStyle: "Mallet"}, ask: 150}, 1000, "mallet putter"],
-      ["cDriver", {title: "QA Ping G430 Max Driver", brand: "Ping", cat: "clubs", specCategory: "driver", ask: 200}, 1000, "driver"],
+      ["cBlade", {title: "QA Scotty Cameron Newport 2", brand: "Titleist", cat: "clubs", specCategory: "putter", specs: {headStyle: "Blade"}, ask: 60}, 1300, "blade putter"],
+      ["cMallet", {title: "QA Odyssey Ai-One 2-Ball", brand: "Odyssey", cat: "clubs", specCategory: "putter", specs: {headStyle: "Mallet"}, ask: 150}, 1400, "mallet putter"],
+      ["cDriver", {title: "QA Ping G430 Max Driver", brand: "Ping", cat: "clubs", specCategory: "driver", ask: 200}, 1400, "driver"],
       ["cSetIrons", {title: "QA Titleist T200 Irons", brand: "Titleist", cat: "clubs", specCategory: "iron-set", specs: {setFrom: "4", setTo: "PW"}, ask: 350}, 1500, "7-iron set"],
       ["cBagStand", {title: "QA Sun Mountain 4.5 LS Stand Bag", brand: "Sun Mountain", cat: "bags", ask: 90}, 3500, "bag"],
     ];
@@ -682,7 +734,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
           pay: document.getElementById("payBtn").textContent.trim(), addr: window.__guestCheckoutState().addrComplete}));
         // The Shipping line is the flat rate; protection has its own line (unchanged).
         check(`C ${dev} ${what}: checkout before any address — shipping ${usd(flat)}, total ${usd(total)}, on the Pay button too`,
-          co.ship === usd(flat) && co.total === usd(total) && !co.addr && co.pay === "Enter shipping address · " + usd(total), co);
+          co.ship === usd(flat) && co.total === usd(total) && !co.addr && co.pay === "Enter your email · " + usd(total), co);
         await X.page.waitForTimeout(900);
         await shot(X.page, `C-${dev}-${id}-2-checkout`);
         check(`C ${dev} ${what}: no page errors`, X.errors.length === 0, X.errors);
@@ -799,9 +851,9 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("paid: order at the offer price and the offer marked used", oo && oo.buyerId === offerBuyer.uid && offAfter.fulfilledOrderId === po.id, {order: !!oo, f: offAfter.fulfilledOrderId});
   await shot(O.page, "O-offer-android-fb-390");
 
-  // 9. F (2026-12-21): Android Facebook → Chrome. The switch fires inside the
-  // Buy Now tap (before any await); when it doesn't happen, checkout opens here
-  // with a one-tap "Open in Chrome" card, and every step is logged with a reason.
+  // 9. F (2026-12-21, changed 2026-12-29): Android Facebook. Buy Now no longer
+  // jumps to Chrome by itself; checkout opens here at once with the one-tap
+  // "Open in Chrome" card, and every step is logged with a reason.
   const statSpy = async (page) => page.evaluate(() => {
     window.__stat = [];
     const orig = window.tbStatStep;
@@ -820,21 +872,21 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   await HA.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
   // The intent must be set synchronously in the tap: read it in the same task as the click.
   const sync = await HA.page.evaluate(() => { document.getElementById("detailBuyNowBtn").click(); return window.__tbLastHandoff || null; });
-  check("F: Chrome intent fires inside the Buy tap itself (no wait first)", !!sync, {sync});
-  check("F: intent targets Chrome, carries listing + co=1 + fbclid/utm, falls back with tb_ho_fail=1", /^intent:\/\/teeboxmarket\.com\/\?listing=gHat&co=1/.test(sync || "") &&
-    /package=com\.android\.chrome;/.test(sync || "") && /fbclid=IwAR_test123/.test(sync || "") && /utm_source=facebook/.test(sync || "") &&
-    /S\.browser_fallback_url=[^;]*tb_ho_fail%3D1/.test(sync || ""), sync);
+  check("F: the Buy tap does not jump to Chrome by itself (no intent, no navigation)", !sync && !HA.nav.some((u) => /^intent:/.test(u)), {sync, nav: HA.nav.filter((u) => /^intent:/.test(u))});
   await shot(HA.page, "F9-android-fb-tap-390");
-  // Headless Chromium can't open Chrome: after 2.5 s the page is still here.
+  // No 2.5 s wait any more: the checkout is open well inside 2 s.
+  const tOpen = Date.now();
   await HA.page.waitForFunction(() => document.getElementById("checkoutBackdrop").classList.contains("open"), null, {timeout: 12000}).catch(() => {});
+  check("F: checkout opens straight away (under 2 s, no reload)", Date.now() - tOpen < 2000, Date.now() - tOpen);
   await HA.page.waitForFunction(() => { const c = document.getElementById("coChromeCard"); return c && !c.hidden; }, null, {timeout: 8000}).catch(() => {});
   await HA.page.waitForTimeout(900);
   const fa = await fView(HA.page);
-  check("F: switch refused → checkout opens here with the Open in Chrome card on top", fa.open && fa.card && fa.btn === "Open in Chrome" && /Google Pay in Chrome/.test(fa.title || ""), fa);
-  check("F: card button is a real link to the Chrome intent (the user's own tap)", /^intent:\/\/teeboxmarket\.com\/.*package=com\.android\.chrome;/.test(fa.href || ""), fa.href);
+  check("F: checkout opens here with the Open in Chrome card on top", fa.open && fa.card && fa.btn === "Open in Chrome" && /Google Pay in Chrome/.test(fa.title || ""), fa);
+  check("F: card button is a real link to the Chrome intent (the user's own tap), carrying listing + co=1 + fbclid/utm", /^intent:\/\/teeboxmarket\.com\/\?listing=gHat&co=1.*package=com\.android\.chrome;/.test(fa.href || "") &&
+    /fbclid=IwAR_test123/.test(fa.href || "") && /utm_source=facebook/.test(fa.href || ""), fa.href);
   check("F: the small grey 'Open in browser' link is replaced by the card", !fa.smallLink);
-  check("F: logged handoff_attempted, fallback_used (no_switch), handoff_banner_shown (no_switch)", JSON.stringify(fa.stat.filter(([n]) => /^(handoff|fallback)/.test(n)).slice(0, 3)) ===
-    JSON.stringify([["handoff_attempted", ""], ["fallback_used", "no_switch"], ["handoff_banner_shown", "no_switch"]]), fa.stat);
+  check("F: logged handoff_banner_shown only (no handoff_attempted, no fallback_used)", JSON.stringify(fa.stat.filter(([n]) => /^(handoff|fallback)/.test(n))) ===
+    JSON.stringify([["handoff_banner_shown", "in_app"]]), fa.stat);
   await HA.page.evaluate(() => document.getElementById("coChromeCard").scrollIntoView({block: "start"}));
   await shot(HA.page, "F9-android-fb-card-390");
   // Tapping the card: the intent link is followed; still here after 2.5 s → help line.
@@ -850,7 +902,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   // Second Buy tap in the same tab: no second automatic switch, card again.
   await HA.page.evaluate(() => { window.__tbLastHandoff = null; window.closeCheckoutDirect && window.closeCheckoutDirect(); });
   await HA.page.waitForTimeout(600);
-  await HA.page.evaluate(() => { const d = document.getElementById("detailBackdrop"); if (!d.classList.contains("open")) window.openDetail && window.openDetail("gHat"); });
+  await HA.page.evaluate(() => { const d = document.getElementById("detailBackdrop"); if (!d.classList.contains("open")) (window.openDetailModal || window.openDetail)("gHat"); });
   await HA.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 8000}).catch(() => {});
   await HA.page.click("#detailBuyNowBtn").catch(() => {});
   await HA.page.waitForFunction(() => { const c = document.getElementById("coChromeCard"); return c && !c.hidden; }, null, {timeout: 12000}).catch(() => {});

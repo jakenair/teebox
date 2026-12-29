@@ -45,17 +45,35 @@
     const what = Number(e.protectionCents) > 0 ? 'shipping + protection' : 'shipping';
     return '≈ ' + usd(e.totalCents) + ' ' + what + ' to ' + e.zip + ' · est. delivery ' + niceDay(e.from) + (e.to && e.to !== e.from ? ' to ' + niceDay(e.to) : '');
   }
-  async function fetchEstimate(listingId, zip) {
-    const { getFunctions, httpsCallable } = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js');
-    const r = await httpsCallable(getFunctions(), 'getShippingEstimate')(zip ? { listingId: listingId, zip: zip } : { listingId: listingId, lowest: true });
-    return r.data;
+  // 2026-12-29: one answer per listing + ZIP is kept for 10 minutes, so the
+  // checkout shows the listing's number at once instead of asking again.
+  const estMemo = new Map();
+  function fetchEstimate(listingId, zip) {
+    const k = listingId + '|' + (zip || '');
+    const hit = estMemo.get(k);
+    if (hit && Date.now() - hit.at < 600000) return hit.p;
+    const p = (async () => {
+      const { getFunctions, httpsCallable } = await import('https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js');
+      const r = await httpsCallable(getFunctions(), 'getShippingEstimate')(zip ? { listingId: listingId, zip: zip } : { listingId: listingId, lowest: true });
+      return r.data;
+    })();
+    estMemo.set(k, { at: Date.now(), p });
+    p.catch(() => { if (estMemo.get(k) && estMemo.get(k).p === p) estMemo.delete(k); });
+    return p;
+  }
+  // 2026-12-29: shipping beside the price in the bar that holds Buy Now.
+  function stick(my, text) {
+    if (my !== seq) return;
+    const el = typeof document !== 'undefined' && document.getElementById('detailStickyShip');
+    if (el) el.textContent = text || '';
   }
   /** Fill the line under the price on a listing. */
   function mountEstimate(p, el) {
     if (!el) return;
     const my = ++seq;
+    stick(my, '');
     const tier = (w.FLAT_SHIPPING_DOLLARS_BY_CAT || {})[String(p.cat || '').toLowerCase()];
-    if (Number.isFinite(tier)) { el.innerHTML = '+ $' + tier + ' shipping' + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; return; }
+    if (Number.isFinite(tier)) { el.innerHTML = '+ $' + tier + ' shipping' + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; stick(my, '+ $' + tier + ' shipping'); return; }
     if (!isLive(p) || typeof p.id !== 'string') { el.innerHTML = 'Shipping calculated at checkout · ' + LINK; return; }
     // 2026-12-21: clubs and bags ship at one flat price per box. The server
     // knows the box; ask it, and show the same number checkout charges.
@@ -64,6 +82,7 @@
       if (my !== seq || !el.isConnected) return;
       if (e && e.flat && Number.isFinite(e.shippingCents)) {
         el.innerHTML = '+ ' + esc(usd(e.shippingCents)) + ' shipping' + (Number(e.protectionCents) > 0 ? ' + ' + esc(usd(e.protectionCents)) + ' protection' : '') + ' · ' + LINK;
+        stick(my, '+ ' + usd(Number(e.shippingCents) + (Number(e.protectionCents) || 0)) + ' shipping');
       } else mountZipEstimate(p, el, my);
     }).catch(() => { if (my === seq && el.isConnected) mountZipEstimate(p, el, my); });
   }
@@ -79,6 +98,7 @@
         if (my !== seq) return;
         keepZip(zip);
         out.innerHTML = '<strong>' + esc(estimateText(e)) + '</strong>';
+        stick(my, '+ ≈ ' + usd(e.totalCents) + ' shipping to ' + e.zip);
       } catch (err) {
         if (my !== seq) return;
         const m = String(err && err.message || '');
@@ -95,7 +115,7 @@
     if (/^\d{5}$/.test(z)) { input.value = z; setTimeout(() => { if (my === seq && el.isConnected) go(z); }, 300); return; }
     // No ZIP yet: the cheapest this box ships for.
     fetchEstimate(p.id, '').then((e) => {
-      if (my === seq && !out.textContent && e && e.lowest) out.innerHTML = '<strong>Shipping from ' + esc(usd(e.totalCents)) + '</strong> <span class="ship-est-note">Enter your ZIP for your price.</span>';
+      if (my === seq && !out.textContent && e && e.lowest) { out.innerHTML = '<strong>Shipping from ' + esc(usd(e.totalCents)) + '</strong> <span class="ship-est-note">Enter your ZIP for your price.</span>'; stick(my, '+ shipping from ' + usd(e.totalCents)); }
     }).catch(() => { /* the ZIP box still works */ });
   }
 
@@ -126,6 +146,7 @@
       if (co !== mine) return;
       if (zip) keepZip(zip);
       mine.est = e; coPaint();
+      if (typeof w.tbShipEstimateReady === 'function') w.tbShipEstimateReady();
     } catch (err) {
       if (co !== mine || !zip) return;
       const m = String(err && err.message || '');
@@ -144,7 +165,13 @@
       if (!co.live && Number.isFinite(tier) && co.itemCents <= 10000) co.exact = { amountCents: co.itemCents + tier * 100, shippingCents: tier * 100 };
       const ih = $id('guestIabHint'); if (ih) ih.hidden = !(w.tbInAppBrowser && w.tbInAppBrowser());
       coPaint();
+      // 2026-12-29: a price that depends on the ZIP shows as "from", or as an
+      // estimate to the ZIP typed on the listing, until the address prices it.
+      if (co.live && !co.exact && typeof p.id === 'string') coFetch(z);
     },
+    /** The estimate for the open checkout, or null: {lowest|zip, totalCents}. */
+    estimate() { return co && !co.exact && co.est && Number.isFinite(Number(co.est.totalCents)) ? co.est : null; },
+    savedZip() { return /^\d{5}$/.test(savedZip()) ? savedZip() : ''; },
     /** The server priced it, or (null) the address is incomplete again. */
     price(d) {
       if (!co) return;

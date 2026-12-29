@@ -15,6 +15,10 @@ const TYPES = {AddToCart: "add_to_cart", InitiateCheckout: "checkout_started", A
 // capiRelay as "Stat:<type>", saved here, never forwarded to Meta or TikTok.
 const CHECKOUT_TYPES = Object.fromEntries([
   "checkout_sheet_shown", "payment_form_ready", "pay_tapped", "pay_blocked", "wallet_unavailable",
+  // 2026-12-29: reason = which field (address, email or card). Never its contents.
+  "typing_started",
+  // 2026-12-29: checkout ended; reason = form_loaded or form_not_loaded, seconds = how long it was open.
+  "checkout_closed",
   "handoff_attempted", "handoff_success", "fallback_used", "handoff_banner_shown", "handoff_banner_tap",
 ].map((t) => [`Stat:${t}`, t]));
 const ALL_TYPES = {...TYPES, ...CHECKOUT_TYPES};
@@ -37,7 +41,7 @@ function outsideUS(tz) {
  * The document for one event, or null when it isn't one we keep; pure.
  * The id comes from the browser's event id, so a retry writes the same document.
  */
-function build({name, eventId, listingId, valueCents, platform, guest, internal, source, tz, reason, sid, device, iab}) {
+function build({name, eventId, listingId, valueCents, platform, guest, internal, source, tz, reason, sid, device, iab, seconds}) {
   const type = ALL_TYPES[name];
   const listing = String(listingId || "");
   if (!type || !eventId || !ID_RE.test(listing)) return null;
@@ -53,6 +57,7 @@ function build({name, eventId, listingId, valueCents, platform, guest, internal,
         ...(REASON_RE.test(String(reason || "")) ? {reason: String(reason)} : {}),
         ...(SID_RE.test(String(sid || "")) ? {sid: String(sid)} : {}),
         ...(DEVICES.has(device) ? {device} : {}),
+        ...(Number.isInteger(seconds) && seconds >= 0 && seconds <= 86400 ? {seconds} : {}),
         iab: IABS.has(iab) ? iab : null,
       } : {})},
   };

@@ -3422,6 +3422,27 @@ window.tbEvent = function (name, surface) {
     .co-v2 .modal-body { padding: 12px 16px 8px; }
     #checkoutBackdrop .modal-footer.co-foot { padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); gap: 4px; }
   }
+  /* 2026-12-29, phones: the item and the total stay short so the first field
+     (email) shows without scrolling, in an in-app browser too. */
+  @media (max-width: 600px) {
+    .co-item { padding: 6px 8px; gap: 10px; border-radius: 12px; }
+    .co-item-img { width: 44px; height: 44px; flex-basis: 44px; border-radius: 8px; }
+    .co-item-title { -webkit-line-clamp: 1; font-size: .95rem; margin: 0 0 1px; }
+    .co-item-meta { display: none; }
+    .co-ships { margin: 6px 2px 8px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .co-sum { padding: 6px 12px 8px; margin-bottom: 12px; border-radius: 12px; }
+    .co-sum-row { font-size: 13px; padding: 1px 0; }
+    .co-sum-total { margin-top: 4px; padding-top: 6px; }
+    .co-sum-total > span:last-child { font-size: 1.3rem; }
+    .co-v2 .co-top { margin: 0; }
+    .co-chrome { padding: 10px 12px; margin-bottom: 10px; }
+    .co-chrome .co-chrome-title { font-size: 14px; margin: 0 0 8px; }
+    .co-chrome .co-chrome-sub { display: none; }
+    .co-chrome .co-chrome-here { min-height: 30px; margin-top: 4px; font-size: 12.5px; }
+    .co-chrome .co-chrome-btn { min-height: 44px; }
+    .co-field, .co-v2 .guest-co-rows { margin-bottom: 14px; }
+    .guest-co-note { margin-top: 4px; font-size: 12px; }
+  }
   /* Short phone screens: tighten so the total and the wallet button sit above the fold. */
   @media (max-width: 600px) and (max-height: 760px) {
     .co-item { padding: 8px; gap: 12px; }
@@ -3755,6 +3776,10 @@ window.tbEvent = function (name, surface) {
     .detail-sticky-bar.is-on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 160ms ease, visibility 0s; }
     .detail-sticky-price { flex: 1 1 auto; min-width: 0; font-family: var(--font-display, var(--font-body)); font-size: 20px; font-weight: 800; color: var(--gray-900); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .detail-sticky-bar .btn-buy-now { flex: 0 0 auto; width: auto; min-width: 150px; height: 46px; padding: 0 22px; font-size: 16px; }
+    /* 2026-12-29: shipping under the price, beside Buy Now. */
+    .detail-sticky-amt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+    .detail-sticky-ship { font-size: 12.5px; line-height: 1.25; color: var(--gray-600); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .detail-sticky-ship:empty { display: none; }
     /* 2026-12-03: a long label ("Seller is finishing setup — tap to get
        notified") ran off the right edge of a phone. The price keeps its width,
        the button may shrink and wrap onto two lines. "Buy Now" is unchanged. */
@@ -9195,7 +9220,7 @@ window.tbEvent = function (name, surface) {
        buyable; it mirrors that button and taps it, so every guard
        (auth, 18+, payout-ready, sold/pending) stays in one place. -->
   <div class="detail-sticky-bar" id="detailStickyBar" aria-hidden="true">
-    <div class="detail-sticky-price" id="detailStickyPrice"></div>
+    <div class="detail-sticky-amt"><div class="detail-sticky-price" id="detailStickyPrice"></div><div class="detail-sticky-ship" id="detailStickyShip"></div></div>
     <button type="button" class="btn-buy-now" id="detailStickyBuyBtn" data-action="detail-sticky-buy" tabindex="-1">Buy Now</button>
   </div>
 </div>
@@ -9882,22 +9907,24 @@ window.tbEvent = function (name, surface) {
         <div class="co-or"><span>or pay with card</span></div>
       </div>
 
-      <!-- 2026-12-21: Ship-to first (before email and card) so the exact total
-           shows before any card field. Stripe Address Element (with address autocomplete). privacy.html
+      <!-- r421 guest checkout (web only): email (Stripe Link-aware) instead of
+           a sign-up wall. Hidden for signed-in buyers and in the iOS app.
+           2026-12-29: first in the form, so a cart reminder can reach a guest
+           who stops at the address. -->
+      <div class="modal-input-row guest-co-rows co-field" id="guestCoRows" hidden>
+        <div class="guest-co-label co-label">Email</div>
+        <div class="co-slot co-slot-email"><div id="guest-email-element"></div></div>
+        <p class="guest-co-note">For your receipt and tracking. No account needed. We’ll send you a reminder if you don’t finish.</p>
+      </div>
+
+      <!-- 2026-12-29: Ship-to after the email and before the card, so the exact
+           total still shows before any card field. Stripe Address Element (with address autocomplete). privacy.html
            promises we collect shipping addresses; handlePaymentSucceeded reads
            pi.shipping. -->
       <div class="modal-input-row co-field" id="checkoutShipRow">
         <div class="co-label">Ship to</div>
         <div class="co-slot co-slot-addr"><div id="address-element" style="min-height:48px;"></div></div>
         <div id="coAddrError" class="co-field-error" role="alert" aria-live="polite"></div>
-      </div>
-
-      <!-- r421 guest checkout (web only): email (Stripe Link-aware) instead of
-           a sign-up wall. Hidden for signed-in buyers and in the iOS app. -->
-      <div class="modal-input-row guest-co-rows co-field" id="guestCoRows" hidden>
-        <div class="guest-co-label co-label">Email</div>
-        <div class="co-slot co-slot-email"><div id="guest-email-element"></div></div>
-        <p class="guest-co-note">For your receipt and tracking. No account needed. We’ll send you a reminder if you don’t finish.</p>
       </div>
 
       <!-- Stripe Payment Element (card). Skeleton holds its space while it loads. -->
@@ -10812,11 +10839,22 @@ window.tbAddPaymentInfo = function (product, key) {
 // never forwarded to Meta/TikTok) so /admin/stats doesn't depend on PostHog.
 // No identity: listing, price, reason, phone/desktop, in-app browser and this
 // tab's random session id. Fire and forget.
-const TB_STAT_STEPS = new Set(['checkout_sheet_shown', 'payment_form_ready', 'pay_tapped', 'pay_blocked', 'wallet_unavailable',
+const TB_STAT_STEPS = new Set(['checkout_sheet_shown', 'payment_form_ready', 'typing_started', 'checkout_closed', 'pay_tapped', 'pay_blocked', 'wallet_unavailable',
   'handoff_attempted', 'handoff_success', 'fallback_used', 'handoff_banner_shown', 'handoff_banner_tap']);
+// 2026-12-29: our own phones and laptops stay out of the checkout numbers.
+// Open any page once with ?tb_own=1 on a device to mark it (?tb_own=0 undoes).
+window.tbOwnDevice = function () {
+  try {
+    const v = new URLSearchParams(location.search).get('tb_own');
+    if (v === '1') localStorage.setItem('tb_own_device', '1');
+    else if (v === '0') localStorage.removeItem('tb_own_device');
+    return localStorage.getItem('tb_own_device') === '1';
+  } catch (_e) { return false; }
+};
+window.tbOwnDevice();
 window.tbStatStep = function (name, props) {
   try {
-    if (!TB_STAT_STEPS.has(name)) return;
+    if (!TB_STAT_STEPS.has(name) || window.tbOwnDevice()) return;
     const pr = props || {};
     const C = window.Capacitor;
     const ios = !!(C && C.isNativePlatform && C.isNativePlatform());
@@ -10836,6 +10874,7 @@ window.tbStatStep = function (name, props) {
       params: {
         listingId, sid: sid.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64),
         reason: String(pr.reason || '').slice(0, 40),
+        ...(Number.isInteger(pr.seconds) ? { seconds: pr.seconds } : {}),
         valueCents: Number.isFinite(unit) && unit > 0 ? Math.round(unit * 100) : null,
         device: /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) ? 'iphone' : 'desktop',
         iab: (window.tbInAppBrowser && window.tbInAppBrowser()) || null,
@@ -10878,6 +10917,8 @@ window.tbSaveCartReminder = function (listingId, email) {
   } catch (_e) { /* never block checkout */ }
 };
 window.coEvent = function (name, props) {
+  if (name === 'payment_form_ready' && window.__tbCoOpen) window.__tbCoOpen.formLoaded = true;
+  try { if (window.tbOwnDevice()) return; } catch (_e) {}
   try { window.tbStatStep(name, props); } catch (_e) {}
   try {
     const C = window.Capacitor;
@@ -11102,6 +11143,7 @@ window.openCheckout = async function(productId, qty, opts) {
   if (_payEl0) _payEl0.style.minHeight = '0';
 
   document.getElementById('checkoutBackdrop').classList.add('open');
+  window.__tbCoOpen = { at: Date.now(), formLoaded: false, listingId: String(checkoutProduct.id) };
   window.coEvent('checkout_sheet_shown', { offer: !!checkoutProduct.__offerId });
   if (window.CURRENT_USER && !checkoutProduct.__offerId && window.tbSaveCartReminder) window.tbSaveCartReminder(checkoutProduct.id);
 
@@ -11155,10 +11197,15 @@ window.openCheckout = async function(productId, qty, opts) {
         return;
       }
       window.coEvent('checkout_blocked', { step: 'payment_form', reason: String((err && err.message) || 'unknown').slice(0, 120) });
-      setCheckoutError((err && err.message) || 'Could not start payment. Try again.');
+      // 2026-12-29: the guest form's blocked look stayed on the button, so
+      // "Try again" looked dead. Cleared, and the reason sits above the button.
+      const _why = (err && err.message === 'Stripe failed to load.') ? 'Secure payment didn’t load. Check your connection and try again.'
+        : ((err && err.message) || 'Could not start payment. Try again.');
+      setCheckoutError('');
       payBtn.disabled = false;
       payBtn.textContent = 'Try again';
       payBtn.dataset.action = 'retry-checkout';
+      if (window.tbGuestMountFailed) window.tbGuestMountFailed(_why); else setCheckoutError(_why);
     }
     return;
   }
@@ -11220,7 +11267,19 @@ window.openCheckout = async function(productId, qty, opts) {
 window.closeCheckout = function(e) {
   if (e.target === document.getElementById('checkoutBackdrop')) closeCheckoutDirect();
 };
+// 2026-12-29: one event when a checkout ends without the sheet staying up:
+// how long it was open and whether the payment form had loaded. `how` is
+// "closed" (the X or the backdrop) or "left_page" (tab closed, app switched).
+window.tbCheckoutClosed = function (how) {
+  const o = window.__tbCoOpen;
+  if (!o) return;
+  window.__tbCoOpen = null;
+  const seconds = Math.max(0, Math.round((Date.now() - o.at) / 1000));
+  try { window.coEvent('checkout_closed', { seconds, formLoaded: o.formLoaded, how, listingId: o.listingId, reason: o.formLoaded ? 'form_loaded' : 'form_not_loaded' }); } catch (_e) {}
+};
+window.addEventListener('pagehide', () => { window.tbCheckoutClosed('left_page'); });
 window.closeCheckoutDirect = function() {
+  window.tbCheckoutClosed('closed');
   document.getElementById('checkoutBackdrop').classList.remove('open');
   // Tear the Element down so the next open creates a fresh PI / mount.
   if (paymentElement) {

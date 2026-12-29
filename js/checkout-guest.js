@@ -29,6 +29,11 @@
 (function () {
   'use strict';
   const GUEST_CHECKOUT_ON = true;
+  // 2026-12-29: the Buy Now tap no longer jumps to Chrome by itself. Since
+  // 12-21 it was tried 20 times, opened Chrome 6, and 7 shoppers left during
+  // the 2.5 s wait before any form showed. The "Open in Chrome" card and the
+  // Chrome landing stay (HANDOFF_ON).
+  const AUTO_HANDOFF_ON = false;
   const HANDOFF_ON = true;
   const WALLET_QUOTE_MS = 9000; // Stripe allows 20 s to answer the sheet; give up well before
   const EXPRESS_ON = true;
@@ -55,7 +60,8 @@
   try {
     const sp = new URLSearchParams(location.search);
     const got = {};
-    UTM_KEYS.forEach((k) => { const v = sp.get(k); if (v) got[k] = v.slice(0, 200); });
+    // Click ids run past 200 characters; the hand-off link already carries 500.
+    UTM_KEYS.forEach((k) => { const v = sp.get(k); if (v) got[k] = v.slice(0, (k === 'fbclid' || k === 'ttclid') ? 500 : 200); });
     if (Object.keys(got).length) sessionStorage.setItem('tb_landing_utm', JSON.stringify(got));
   } catch (_e) {}
   function landingUtm() {
@@ -220,7 +226,7 @@
    * never eligible, and the fallback page carries tb_ho_fail=1.
    */
   window.tbTryChromeHandoff = function (p, qty) {
-    if (!handoffEligible() || !p || p.id == null) return false;
+    if (!AUTO_HANDOFF_ON || !handoffEligible() || !p || p.id == null) return false;
     try { if (sessionStorage.getItem('tb_ho_tried_' + p.id) === '1') { chromeWhy = chromeWhy || 'retry'; return false; } } catch (_e) {}
     try { sessionStorage.setItem('tb_ho_tried_' + p.id, '1'); } catch (_e) {}
     const n = Math.max(1, Math.floor(Number(qty) || 1));
@@ -410,7 +416,7 @@
   // ── The checkout sheet ────────────────────────────────────────────────
   let G = null; // per-open guest state
 
-  async function postCPI(body) {
+  async function postCPI(body, quiet) {
     // A guest coming back to an item they already tapped Pay on: this shows the
     // server the hold on it is theirs (2026-12-15).
     const held = window.tbMyHoldPayment && window.tbMyHoldPayment(body.listingId);
@@ -422,7 +428,7 @@
     let data = {};
     try { data = await res.json(); } catch (_e) {}
     if (!res.ok || data.error) {
-      window.coEvent && window.coEvent('checkout_blocked', { step: body.quoteOnly ? 'guest_quote' : 'create_payment', status: res.status, reason: String(data.code || data.error || '').slice(0, 120) });
+      if (!quiet) window.coEvent && window.coEvent('checkout_blocked', { step: body.quoteOnly ? 'guest_quote' : 'create_payment', status: res.status, reason: String(data.code || data.error || '').slice(0, 120) });
       const e = new Error(data.error || `Payment server error (${res.status})`);
       e.status = res.status;
       // 2026-11-30: the server's code (seller_not_ready) goes to the caller.
@@ -450,15 +456,20 @@
     if (!G) return;
     const q = G.quote || {};
     const shipEl = $('checkoutShipPrice');
-    // 2026-12-21: never a "From" price. Until the address is priced the total
-    // reads "$X + shipping"; then the exact number.
-    if (shipEl) shipEl.textContent = q.shippingPending ? (G.addrComplete ? 'Calculating…' : 'Enter address below') : (q.shippingCents > 0 ? fmtC(q.shippingCents) : 'Free');
+    // 2026-12-29: while shipping waits on the address, show what we know: an
+    // estimate to the ZIP typed on the listing, else the lowest ("from")
+    // price, else "$X + shipping". The exact number replaces it.
+    const est = q.shippingPending && !G.addrComplete && window.TBShip && window.TBShip.checkout.estimate ? window.TBShip.checkout.estimate() : null;
+    const estPre = est ? (est.lowest ? 'From ' : '≈ ') : '';
+    if (shipEl) shipEl.textContent = q.shippingPending ? (G.addrComplete ? 'Calculating…' : (est ? estPre.toLowerCase() + fmtC(est.totalCents) + (est.lowest ? '' : ' to ' + est.zip) : 'Enter address below')) : (q.shippingCents > 0 ? fmtC(q.shippingCents) : 'Free');
     if (window.renderShipBreakdown) window.renderShipBreakdown(q.shippingPending ? null : q, fmtC);
     const totalEl = $('checkoutTotal');
-    if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = q.shippingPending ? fmtC(q.itemCents) + ' + shipping' : fmtC(q.itemCents + (q.shippingCents || 0));
+    if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = q.shippingPending ? (est ? estPre + fmtC(q.itemCents + Number(est.totalCents)) : fmtC(q.itemCents) + ' + shipping') : fmtC(q.itemCents + (q.shippingCents || 0));
     if (window.TBShip && Number.isFinite(q.itemCents)) window.TBShip.checkout.price(q.shippingPending ? null : { amountCents: q.itemCents + (q.shippingCents || 0), shippingCents: q.shippingCents });
     updatePayButton();
   }
+
+  window.tbShipEstimateReady = () => { if (G && G.mounted) renderGuestTotals(); };
 
   // 2026-12-19: no 18+ box. “By paying, you confirm you’re 18 or older and
   // agree to the Terms” sits beside Pay; paying is the confirmation, and the
@@ -480,10 +491,10 @@
   function blockReason() {
     const q = G.quote || {};
     if (!G.mounted) return 'loading';
-    // Same order as the form (2026-12-21): address, email, card.
+    // Same order as the form (2026-12-29): email, address, card.
+    if (!G.emailOk) return 'email_incomplete';
     if (!G.addrComplete) return 'address_incomplete';
     if (q.shippingPending || G.quoting) return 'quoting';
-    if (!G.emailOk) return 'email_incomplete';
     if (!G.cardOk) return 'card_incomplete';
     return '';
   }
@@ -493,7 +504,7 @@
   }
   function updatePayButton() {
     const btn = $('payBtn');
-    if (!btn || !G) return;
+    if (!btn || !G || G.failed) return; // failed: the button is "Try again" (index.html)
     btn.dataset.action = 'guest-pay';
     const q = G.quote || {};
     const guard = $('coExpressGuard'); if (guard) guard.hidden = true;
@@ -760,6 +771,73 @@
     } catch (_e) {}
   }
 
+  // ── Ready before Buy (2026-12-29) ─────────────────────────────────────
+  // When a guest opens a listing: load Stripe, ask it once whether this
+  // browser has Apple Pay / Google Pay, and get the price with shipping. The
+  // price check holds nothing and sends no events; the checkout uses it if
+  // Buy comes within a minute. Before this, all three started at the Buy tap.
+  let walletMemo = null;
+  function walletOnce() {
+    if (!walletMemo) {
+      walletMemo = Promise.resolve(ensureStripeLoaded())
+        .then(() => (stripeInstance ? walletAvailable() : null))
+        .catch(() => null)
+        .then((v) => { if (!stripeInstance) walletMemo = null; return v; });
+    }
+    return walletMemo;
+  }
+  const WARM_MS = 60000;
+  let warm = null;
+  function warmCheckout(id, tries) {
+    if (!id || window.CURRENT_USER || isNative()) return;
+    if (!(window.tbGuestCheckoutEligible && window.tbGuestCheckoutEligible())) {
+      // The guest-checkout flag may still be loading on a direct landing.
+      if ((tries || 0) < 10) setTimeout(() => { if (warmWanted === String(id)) warmCheckout(id, (tries || 0) + 1); }, 300);
+      return;
+    }
+    walletOnce();
+    if (warm && warm.id === String(id) && Date.now() - warm.at < WARM_MS) return;
+    const w = warm = { id: String(id), at: Date.now(), quote: null };
+    w.quote = postCPI({ quoteOnly: true, listingId: String(id), quantity: 1, shippingAware: true }, true);
+    w.quote.then((q) => walletOnce().then(() => primeStripeFrames(q && q.amountCents)), () => { if (warm === w) warm = null; });
+  }
+  // Stripe's card form is a set of frames that each download on first use
+  // (about 0.9 s on a phone). Drawing one off-screen once, while the guest
+  // reads the listing, puts those files in the browser's cache so the real
+  // form appears at once. Nothing is shown, sent or charged; removed when drawn.
+  let primed = false;
+  function primeStripeFrames(amount) {
+    if (primed || !stripeInstance || G) return;
+    primed = true;
+    try {
+      const host = document.createElement('div');
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = 'position:absolute;left:-9999px;top:0;width:320px;height:1px;overflow:hidden;visibility:hidden;';
+      document.body.appendChild(host);
+      const els = stripeInstance.elements({ mode: 'payment', currency: 'usd', amount: Math.max(50, Number(amount) || 100), paymentMethodTypes: ['card', 'link'] });
+      const pe = els.create('payment', { wallets: { applePay: 'never', googlePay: 'never', link: 'never' } });
+      let gone = false;
+      const done = () => { if (gone) return; gone = true; try { pe.destroy(); } catch (_e) {} try { host.remove(); } catch (_e) {} };
+      pe.on('ready', () => setTimeout(done, 400));
+      pe.on('loaderror', done);
+      setTimeout(done, 15000);
+      pe.mount(host);
+    } catch (_e) { /* the real form still loads the normal way */ }
+  }
+  let warmWanted = null;
+  window.__tbWarmState = () => ({ id: warm && warm.id, stripe: !!stripeInstance }); // test hook (no behaviour)
+
+  // The checkout could not start (Stripe did not load, or the price check
+  // failed). index.html turns Pay into "Try again"; this takes the greyed,
+  // disabled look off it and puts the reason right above it (2026-12-29).
+  window.tbGuestMountFailed = function (msg) {
+    if (G) G.failed = true;
+    document.body.classList.remove('co-loading');
+    const btn = $('payBtn');
+    if (btn) { btn.classList.remove('is-blocked'); btn.removeAttribute('aria-disabled'); btn.disabled = false; }
+    setPayHint(msg || '');
+  };
+
   // Called by openCheckout (index.html) in place of mountPaymentElement.
   window.mountGuestCheckout = async function mountGuestCheckout(product) {
     const mine = G = { product, quote: null, quoteSeq: 0, emailOk: false, email: '', cardOk: false, addrComplete: false, mounted: false, exactByZip: {} };
@@ -777,17 +855,36 @@
     setExpressError(''); setAddrError('');
     updatePayButton();
 
-    await ensureStripeLoaded();
-    if (G !== mine) return null;
-    if (!stripeInstance) throw new Error('Stripe failed to load.');
-    // Price check first (no hold): flat shipping is known now; clubs/bags
-    // wait for the address. The wallet check runs alongside it.
+    // 2026-12-29: the price check (no hold) starts at once, alongside the
+    // Stripe script, instead of after it. Flat shipping is known now;
+    // clubs/bags wait for the address. The wallet check follows the script.
+    // A script that has not arrived in 10 s is logged: before this, a checkout
+    // stuck here sent nothing (2 of 50 since 12-22 sat 13 s and 60 s).
+    const slowT = setTimeout(() => { if (G === mine && !stripeInstance && window.coEvent) window.coEvent('payment_form_error', { path: 'guest', stage: 'stripe_js', reason: 'slow_10s' }); }, 10000);
+    const stripeReady = Promise.resolve(ensureStripeLoaded()).then((v) => { clearTimeout(slowT); return v; }, (e) => { clearTimeout(slowT); throw e; });
+    const qty1 = Number(product.__qty || 1);
+    const freshQuote = () => postCPI({ quoteOnly: true, listingId: String(product.id), quantity: qty1, shippingAware: true });
+    // The price fetched when the listing opened, if it is under a minute old.
+    const pre = warm && warm.id === String(product.id) && qty1 === 1 && Date.now() - warm.at < WARM_MS ? warm.quote : null;
+    warm = null;
     const [q, wallet] = await Promise.all([
-      postCPI({ quoteOnly: true, listingId: String(product.id), quantity: Number(product.__qty || 1), shippingAware: true }),
-      walletAvailable(),
+      pre ? pre.catch(freshQuote) : freshQuote(),
+      stripeReady.then(() => (G === mine && stripeInstance ? walletOnce() : null)),
     ]);
     if (G !== mine) return null;
+    if (!stripeInstance) {
+      window.coEvent && window.coEvent('payment_form_error', { path: 'guest', stage: 'stripe_js', reason: 'load_failed' });
+      throw new Error('Stripe failed to load.');
+    }
     G.quote = q;
+    // 2026-12-29: one event per field the first time the shopper puts anything
+    // in it. Only that typing started and in which field; never what was typed.
+    const typed = {};
+    const typingStarted = (field) => {
+      if (G !== mine || typed[field]) return;
+      typed[field] = true;
+      window.coEvent && window.coEvent('typing_started', { reason: field });
+    };
 
     G.appearance = {
       theme: 'stripe',
@@ -817,6 +914,7 @@
       if (G !== mine) return;
       G.email = (ev.value && ev.value.email) || '';
       G.emailOk = !!ev.complete;
+      if (ev.empty === false || G.email) typingStarted('email');
       updatePayButton();
       // Cart reminder (2026-12-21): a valid email, saved a moment after typing stops.
       clearTimeout(G.crTimer);
@@ -847,18 +945,27 @@
       if (G !== mine) return;
       setCheckoutError(ev.error ? ev.error.message : '');
       G.cardOk = !!(ev && ev.complete);
+      if (ev && (ev.empty === false || ev.complete)) typingStarted('card');
       if (ev && ev.complete && window.tbAddPaymentInfo) window.tbAddPaymentInfo(G.product, apiKey);
       updatePayButton();
     });
 
-    // Ship-to after the card. Stripe's Address Element suggests addresses as
-    // the buyer types (autocomplete), US only.
-    addressElement = G.elements.create('address', { mode: 'shipping', allowedCountries: ['US'] });
+    // Stripe's Address Element suggests addresses as the buyer types, US only.
+    // 2026-12-29: suggestions and the US default are set outright, so the
+    // city, state and ZIP boxes are there from the start.
+    addressElement = G.elements.create('address', {
+      mode: 'shipping', allowedCountries: ['US'],
+      autocomplete: { mode: 'automatic' },
+      // The ZIP typed for the listing's shipping estimate comes along.
+      defaultValues: { address: Object.assign({ country: 'US' }, window.TBShip && window.TBShip.checkout.savedZip && window.TBShip.checkout.savedZip() ? { postal_code: window.TBShip.checkout.savedZip() } : {}) },
+    });
     addressElement.mount('#address-element');
     addressElement.on('change', (ev) => {
       if (G !== mine) return;
       G.addrComplete = !!ev.complete;
       G.addr = ev.complete ? addrPayload(ev.value) : null;
+      { const a = (ev.value && ev.value.address) || {};
+        if (ev.complete || (ev.value && ev.value.name) || a.line1 || a.line2 || a.city || a.state || a.postal_code) typingStarted('address'); }
       if (ev.complete && window.TBShip) window.TBShip.checkout.zip(ev.value && ev.value.address && ev.value.address.postal_code);
       if (G.quote && G.quote.shippingMethod !== 'flat' && G.addrComplete) {
         clearTimeout(G.qT); G.qT = setTimeout(() => requote(G.addr), 350);
@@ -1046,7 +1153,10 @@
     new MutationObserver(() => {
       if (bd.classList.contains('open')) openId = g.dataset.listingId || openId;
       else if (openId) { lastListing = { id: openId, at: Date.now() }; openId = null; }
-    }).observe(bd, { attributes: true, attributeFilter: ['class'] });
+      // 2026-12-29: a guest has a listing open: get checkout ready (above).
+      const now = bd.classList.contains('open') ? (g.dataset.listingId || null) : null;
+      if (now !== warmWanted) { warmWanted = now; if (now) setTimeout(() => { if (warmWanted === now) warmCheckout(now, 0); }, 250); }
+    }).observe(bd, { attributes: true, attributeFilter: ['class', 'data-listing-id'], subtree: true });
   })();
   document.addEventListener('click', (ev) => {
     const t = ev.target && ev.target.closest && ev.target.closest('[data-action="show-auth"]');

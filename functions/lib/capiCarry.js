@@ -43,7 +43,9 @@ function capiFromRequest(body, headers) {
     capiPlatform: platformFromHeaders(h),
     adAttr,
     capiFbp: String(b.fbp || "").slice(0, 200),
-    capiFbc: String(b.fbc || "").slice(0, 200),
+    // 2026-12-29: fb.1.<time>.<fbclid> runs past 200 characters with today's
+    // click ids, and a cut one matches nothing. Stripe metadata holds 500.
+    capiFbc: String(b.fbc || "").slice(0, 500),
     // identical to the pre-2026-10-29 inline expression: first x-forwarded-for hop
     capiIp: String(h["x-forwarded-for"] || "").split(",")[0].trim().slice(0, 64),
     capiUa: String(h["user-agent"] || "").slice(0, 300),
