@@ -128,3 +128,19 @@ test("2026-12-28: On In Two is a second store, log only until its own flag says 
     db: fdb, FieldValue: {serverTimestamp: () => 0}, vault: null, getJson: async () => ({}), alert: async () => {}, log: {info() {}, error() {}}});
   assert.deepEqual(seen, [["blake", true], ["onintwo", false]]);
 });
+
+test("2026-12-29: On In Two stops above 25 in one run (its own limit); 25 goes through", async () => {
+  const O = {...sweep.STORES.find((x) => x.key === "onintwo"), minProducts: 3};
+  assert.equal(O.maxOff, 25);
+  const seedN = (n) => { const s = {}; for (let i = 0; i < n; i++) s["listings/o" + i] = {...L("h" + i), sellerId: O.uid}; return s; };
+  const gone = (n) => Array.from({length: n}, (_, i) => prod("h" + i, false));
+  const runO = (db, st) => sweep.runStore(O, {db, FieldValue, vault, getJson: st.getJson, write: true, now: () => 1e12});
+  let db = mk(seedN(26));
+  const many = await runO(db, store(gone(26)));
+  assert.match(many.stoppedBy, /26 listings look out of stock at once \(limit 25 a run\); nothing changed/);
+  assert.ok([...db.store.entries()].every(([k, v]) => !k.startsWith("listings/") || v.status === "active"), "nothing taken down");
+  db = mk(seedN(25));
+  const ok = await runO(db, store(gone(25)));
+  assert.equal(ok.stoppedBy || null, null);
+  assert.equal([...db.store.entries()].filter(([k, v]) => k.startsWith("listings/") && v.status === "removed").length, 25);
+});

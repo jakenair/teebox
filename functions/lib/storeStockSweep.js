@@ -16,9 +16,10 @@ const STORES = Object.freeze([
     store: "https://blakesgolfshop.myshopify.com", ledger: "bulkUploads/blake_shopify_2026-12-21/rows",
     flagDoc: "opsFlags/blakeStockCheck", minProducts: 3000}),
   // 2026-12-28 (Jake): log only. Nothing changes until opsFlags/onintwoStockCheck.write is true.
+  // 2026-12-29 (Jake): his limit is 25 a run (a smaller shop), not the default 40.
   Object.freeze({key: "onintwo", name: "On In Two", uid: "xsytteR8c8ZPNAU1f9gDFOyods23",
     store: "https://onintwo.com", ledger: "bulkUploads/onintwo_shopify_2026-12-27/rows",
-    flagDoc: "opsFlags/onintwoStockCheck", minProducts: 1000}),
+    flagDoc: "opsFlags/onintwoStockCheck", minProducts: 1000, maxOff: 25}),
 ]);
 const OUR_REASON = "seller_sold_elsewhere";
 // At most this many listings change in one run, each way. More than that at once is not a normal hour: stop and alert.
@@ -117,8 +118,9 @@ async function runStore(S, deps) {
     backs.push({d, l});
   }
 
-  if (confirmed.length > MAX_OFF) {
-    out.stoppedBy = `${confirmed.length} listings look out of stock at once (limit ${MAX_OFF} a run); nothing changed`;
+  const maxOff = Number.isInteger(S.maxOff) && S.maxOff > 0 ? Math.min(S.maxOff, MAX_OFF) : MAX_OFF;
+  if (confirmed.length > maxOff) {
+    out.stoppedBy = `${confirmed.length} listings look out of stock at once (limit ${maxOff} a run); nothing changed`;
     out.wouldTakeOff = confirmed.slice(0, 60).map((g) => String(g.l.title).slice(0, 60));
     return out;
   }
