@@ -8908,6 +8908,8 @@ Object.assign(exports, require("./buyerChecks"));
 Object.assign(exports, require("./deleteListing"));
 // Seller takes a listing off sale or puts it back; nothing is deleted. See setListingRemoved.js.
 Object.assign(exports, require("./setListingRemoved"));
+// Seller bulk price-lowering ('Run a Sale' in My Shop). See bulkLowerListingPrices.js.
+Object.assign(exports, require("./bulkLowerListingPrices"));
 // Seller API v1. Sandbox only until sellerApiConfig.LIVE_API_ENABLED. The
 // Connected tools callables list and revoke connections; they refuse to make
 // new ones until then.

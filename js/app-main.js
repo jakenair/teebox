@@ -5266,11 +5266,18 @@ function renderShopTables() {
     const emptyCount = T
       ? Math.max(T.noPhotos, active.filter(l => l.status !== 'removed' && (!Array.isArray(l.photos) || l.photos.length === 0)).length)
       : active.filter(l => l.status !== 'removed' && (!Array.isArray(l.photos) || l.photos.length === 0)).length;
-    const purgeBar = emptyCount > 0
-      ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;color:var(--gray-600)">
+    const hasSaleable = (T && T.active > 0) || active.some(l => (l.status || 'active') === 'active') || (pg && pg.hasMore);
+    const emptyTools = emptyCount > 0
+      ? `<div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--gray-600)">
            <span>${emptyCount} listing${emptyCount === 1 ? '' : 's'} with no photos</span>
            <button class="renew-btn" style="background:var(--red-500);color:#fff;border:none" data-action="purge-empty-listings">Remove all empty</button>
          </div>`
+      : '';
+    const saleBtnHtml = hasSaleable
+      ? `<button type="button" class="shop-sale-btn" data-action="open-run-sale">Run a Sale</button>`
+      : '';
+    const purgeBar = (saleBtnHtml || emptyTools)
+      ? `<div class="shop-bulk-bar">${saleBtnHtml}${emptyTools}</div>`
       : '';
     // r422: listings saved before payouts. One banner with the button
     // straight into Stripe onboarding (A['stripe-connect']).
