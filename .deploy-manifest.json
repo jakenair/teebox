@@ -121,9 +121,14 @@
     }
   },
   "capiRelay": {
-    "sha": "3eaf27adc78c0511a7b47a49fcbe0e73c4ed973d",
-    "at": "2026-12-29",
-    "region": "us-central1"
+    "sha": "c69cd068911693dbd6f8db91980412af40a8e7d8",
+    "at": "2026-12-31",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "checkEmailUsage": {
     "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
