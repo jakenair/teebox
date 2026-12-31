@@ -118,8 +118,24 @@
   }
   const waiting = () => !remote.items && !remote.failed;
 
+  // One key per brand however it is written (2026-12-31): "L.A.B. Golf",
+  // "L.A.B", "LAB" and "lab golf" are one brand, as are "RAM" and "Ram".
+  // Same rule as the server (functions/lib/listingSearch.js brandKey).
+  function brandKey(b) {
+    const w = String(b == null ? '' : b).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/['’]/g, '')
+      .replace(/(?<![a-z0-9.])[a-z](?:\.[a-z])+(?![a-z0-9])\.?/g, (m) => m.replace(/\./g, '') + ' ')
+      .match(/\d+\.\d+|[a-z0-9]+/g) || [];
+    if (w.length > 1 && w[w.length - 1] === 'golf') w.pop();
+    return w.join('');
+  }
+  window.tbBrandKey = brandKey; // tests
+
   function filtered(f) {
     if (typeof window.applyFilters !== 'function') return [];
+    // The brand is matched here by its key; the app's own filter compares spellings.
+    const brand = f.brand ? brandKey(f.brand) : '';
+    if (brand) f = Object.assign({}, f, { brand: null });
     // Chips need the server's answer: only its listings carry a kind.
     const kind = remote.items && f.q ? f.kind : null;
     // The server has already matched the search words.
@@ -136,6 +152,7 @@
       const hc = new Set(window.applyFilters(pool(), blank('headcovers')).map((p) => String(p.id)));
       if (hc.size) out = out.filter((p) => !hc.has(String(p.id)));
     }
+    if (brand) out = out.filter((p) => brandKey(p.brand) === brand);
     if (kind) out = out.filter((p) => inKind(p, kind));
     // Best match is the server's order; applyFilters does not know it.
     if (f.sort === 'best' && remote.rank) out = out.slice().sort((a, b) => remote.rank.get(String(a.id)) - remote.rank.get(String(b.id)));
@@ -280,17 +297,18 @@
     $('browseLoft').innerHTML = '<option value="">Any loft</option>' +
       loftRows.map(([v, n]) => `<option value="${esc(v)}"${v === bf.loft ? ' selected' : ''}>${esc(loftLabel(v))}${exact && n ? ` (${n})` : ''}</option>`).join('');
     // Brands present in this category, most listings first.
-    // One entry per brand whatever the capitals ("RAM" / "Ram": the filter
-    // itself ignores case), shown in its most common spelling.
+    // One entry per brand however it is written ("RAM" / "Ram", "LAB" /
+    // "L.A.B. Golf"), shown in its most common spelling.
     const groups = new Map();
     base.forEach((p) => {
       const b = String(p.brand || '').trim(); if (!b) return;
-      const g = groups.get(b.toLowerCase()) || { n: 0, spell: new Map() };
-      g.n++; g.spell.set(b, (g.spell.get(b) || 0) + 1); groups.set(b.toLowerCase(), g);
+      const k = brandKey(b) || b.toLowerCase();
+      const g = groups.get(k) || { n: 0, spell: new Map() };
+      g.n++; g.spell.set(b, (g.spell.get(b) || 0) + 1); groups.set(k, g);
     });
     const brands = [...groups.values()].map((g) => [[...g.spell.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0], g.n])
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    const sameBrand = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+    const sameBrand = (a, b) => (brandKey(a) || String(a || '').toLowerCase()) === (brandKey(b) || String(b || '').toLowerCase());
     if (bf.brand && !brands.some(([b]) => sameBrand(b, bf.brand))) brands.unshift([bf.brand, 0]);
     $('browseBrand').innerHTML = '<option value="">Any brand</option>' +
       brands.map(([b, n]) => `<option value="${esc(b)}"${sameBrand(b, bf.brand) ? ' selected' : ''}>${esc(b)}${exact && n ? ` (${n})` : ''}</option>`).join('');
