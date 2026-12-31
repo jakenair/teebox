@@ -702,7 +702,10 @@ exports.capiRelay = onCall(
         }
       }
       if (d.fbp) ud.fbp = String(d.fbp).slice(0, 200);
-      if (d.fbc) ud.fbc = String(d.fbc).slice(0, 200);
+      // 2026-12-31: fb.1.<time>.<fbclid> runs past 200 characters with today's
+      // click ids, and a cut one matches nothing (Events Manager "modified
+      // fbclid"). Same 500 limit as the Purchase copy (lib/capiCarry.js).
+      if (d.fbc) ud.fbc = String(d.fbc).slice(0, 500);
       const ip = request.rawRequest &&
         (request.rawRequest.ip ||
          (request.rawRequest.headers || {})["x-forwarded-for"]);

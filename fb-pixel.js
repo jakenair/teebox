@@ -95,7 +95,13 @@ var TEEBOX_META_PIXEL_ID = '4535316483381655';
     // (1.5s on direct ad/listing landings) so _fbp/_fbc cookies exist before
     // ViewContent and AddToCart relay to CAPI.
     const isAdOrListingLanding = /[?&](fbclid|listing)=/i.test(location.search || '');
-    if (!document.getElementById('productGrid')) { idle(boot, isAdOrListingLanding ? 200 : 600); }
+    // 2026-12-31 Meta ads audit: static listing pages (/listing/<id>/ and the
+    // /s/<id>/ share copy) are where catalog ads land, and a fast tap on
+    // "Buy Now" left before the idle boot, so no PageView fired at all. These
+    // pages have no feed to compete with, so boot right away.
+    const isStaticListingPage = /^\/(listing|s)\/[^/]+/.test(location.pathname || '');
+    if (isStaticListingPage) { boot(); }
+    else if (!document.getElementById('productGrid')) { idle(boot, isAdOrListingLanding ? 200 : 600); }
     else {
       let started = false;
       const go = function () { if (started) return; started = true; idle(boot, 100); };
