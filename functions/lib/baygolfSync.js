@@ -24,6 +24,8 @@ const COLD_EVERY_MS = 12 * 3600e3;
 const DUE_SLACK_MS = 15 * 60e3;
 const PER_RUN = 250;
 const DAILY_CAP = 3600;
+// More than this many ended listings for one shop in a single run: pause that shop and alert, remove nothing (founder 12-24).
+const BRAKE_PER_RUN = 25;
 const MAX_ERRORS_IN_A_ROW = 10; // eBay is down or refusing us: stop, the next hourly run tries again
 const MAX_RUN_MS = 7 * 60e3; // the function is killed at 9 minutes
 const HOT_PRICE = 75;
@@ -80,7 +82,7 @@ async function runSync(deps, o = {}) {
   const write = o.write !== false;
   const perRun = o.perRun || PER_RUN; const dailyCap = o.dailyCap || DAILY_CAP; const maxRunMs = o.maxRunMs || MAX_RUN_MS;
   const out = {at: new Date(now).toISOString(), mode: write ? "WRITE" : "dry run", live: 0, hot: 0, due: 0, checked: 0, ok: 0,
-    removed: [], priceChanges: [], errors: [], skippedMidCheckout: [], budget: null, stoppedBy: null, capReachedFirst: false, sellers: {}};
+    removed: [], priceChanges: [], errors: [], skippedMidCheckout: [], braked: [], budget: null, stoppedBy: null, capReachedFirst: false, sellers: {}};
   const flag = (await db.doc("opsFlags/baygolfEbaySync").get()).data() || {};
   if (flag.enabled === false) return {...out, stoppedBy: "disabled (opsFlags/baygolfEbaySync)"};
   const paused = Array.isArray(flag.pausedSellers) ? flag.pausedSellers : [];
@@ -114,6 +116,7 @@ async function runSync(deps, o = {}) {
   const queue = [...inTurn(shops.map((s) => s.due.filter((x) => x.hot))), ...inTurn(shops.map((s) => s.due.filter((x) => !x.hot)))];
 
   let errorsInARow = 0;
+  const gone = [];
   for (const x of queue) {
     if (out.checked >= perRun) { out.stoppedBy = `per-run cap ${perRun}`; break; }
     if (left <= 0) { out.stoppedBy = `daily cap ${dailyCap} reached`; break; }
@@ -135,7 +138,31 @@ async function runSync(deps, o = {}) {
         } else st.priceFlag = FieldValue.delete();
       }
     }
-    if (v.state === "gone") {
+    // 2026-12-24 (founder): nothing is removed inside the loop. A shop that would lose more than BRAKE_PER_RUN
+    // listings in one run is paused instead (a bulk relist under new item numbers looks exactly like this).
+    if (v.state === "gone") { gone.push({x, v, st}); errorsInARow = 0; continue; }
+    if (write) await db.doc(`${STATE}/${x.id}`).set(st, {merge: true});
+    errorsInARow = v.state === "error" ? errorsInARow + 1 : 0;
+    if (errorsInARow >= MAX_ERRORS_IN_A_ROW) { out.stoppedBy = `${MAX_ERRORS_IN_A_ROW} eBay errors in a row`; break; }
+  }
+  const goneBy = new Map();
+  for (const g of gone) goneBy.set(g.x.seller.key, (goneBy.get(g.x.seller.key) || 0) + 1);
+  for (const [key, n] of goneBy) {
+    if (n <= (o.brakePerRun || BRAKE_PER_RUN)) continue;
+    const mine = gone.filter((g) => g.x.seller.key === key);
+    out.braked.push({seller: key, count: n, sample: mine.slice(0, 10).map((g) => `${g.x.itemId} ${String(g.x.l.title || "").slice(0, 60)} (${g.v.why})`)});
+    out.sellers[key].braked = n;
+    if (write) {
+      if (!paused.includes(key)) paused.push(key);
+      await db.doc("opsFlags/baygolfEbaySync").set({pausedSellers: [...paused],
+        brake: {[key]: {at: FieldValue.serverTimestamp(), count: n}}}, {merge: true});
+      await db.collection(LOG).add({at: FieldValue.serverTimestamp(), action: "brake", seller: key, count: n});
+    }
+  }
+  const brakedKeys = new Set(out.braked.map((b) => b.seller));
+  for (const {x, v, st} of gone) {
+    if (brakedKeys.has(x.seller.key)) continue; // nothing removed, nothing stamped: all still due when the shop is unpaused
+    {
       let did = "removed";
       if (write) {
         did = await db.runTransaction(async (tx) => {
@@ -159,8 +186,6 @@ async function runSync(deps, o = {}) {
       }
     }
     if (write) await db.doc(`${STATE}/${x.id}`).set(st, {merge: true});
-    errorsInARow = v.state === "error" ? errorsInARow + 1 : 0;
-    if (errorsInARow >= MAX_ERRORS_IN_A_ROW) { out.stoppedBy = `${MAX_ERRORS_IN_A_ROW} eBay errors in a row`; break; }
   }
   if (!out.stoppedBy && shops.some((s) => out.sellers[s.seller.key].heldBack)) out.stoppedBy = `daily cap ${dailyCap}: what is left is kept for the other shop`;
   if (write && out.checked) await countCalls(db, FieldValue, out.checked, "sync", now);
@@ -182,6 +207,11 @@ async function runSync(deps, o = {}) {
  */
 function alertsFor(out) {
   const alerts = [];
+  for (const b of (out.braked || [])) {
+    alerts.push({title: `eBay sync PAUSED for ${b.seller}: ${b.count} listings ended on eBay in one run, nothing was removed`,
+      details: {why: "More than " + BRAKE_PER_RUN + " at once usually means a bulk relist under new item numbers, not real sales.",
+        toResume: "Check the shop on eBay, then remove it from opsFlags/baygolfEbaySync.pausedSellers.", sample: b.sample}});
+  }
   if (out.skippedMidCheckout.length) {
     alerts.push({title: "eBay sync: item ended on eBay while a buyer is paying for it on TeeBox",
       details: {items: out.skippedMidCheckout.map((r) => `${r.seller}: ${r.itemId} ${r.title} (${r.why})`)}});
@@ -214,5 +244,5 @@ async function dailySummary(db, now = Date.now(), sellers = EBAY_SELLERS) {
   return out;
 }
 
-module.exports = {runSync, alertsFor, dailySummary, isHot, inTurn, reserveFor, countCalls, dayKey,
+module.exports = {BRAKE_PER_RUN, runSync, alertsFor, dailySummary, isHot, inTurn, reserveFor, countCalls, dayKey,
   HOT_EVERY_MS, COLD_EVERY_MS, DUE_SLACK_MS, PER_RUN, DAILY_CAP};

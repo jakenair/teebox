@@ -57,11 +57,27 @@ async function estimate(db, a, quote, flatFor = SI.flatShippingCentsFor) {
   // 2026-12-21: clubs and bags ship flat by box. The same price checkout
   // charges, with no ZIP and no carrier call.
   const flat = flatFor(l);
-  if (Number.isFinite(flat)) {
-    const fp = SP.protectionFor(itemCents, cfg);
-    return {zip: "", lowest: false, flat: true, shippingCents: flat, protectionCents: fp.protectionCents,
-      totalCents: flat + fp.protectionCents, ...deliveryWindow(null, a.nowMs)};
+  // 2026-12-24: AK/HI/PR/military ZIPs are priced from the address on every box.
+  const remote = !lowest && SI.isRemoteDestination({zip: a.zip});
+  const fp = SP.protectionFor(itemCents, cfg);
+  const flatAnswer = () => ({zip: "", lowest: false, flat: true, shippingCents: flat, protectionCents: fp.protectionCents,
+    totalCents: flat + fp.protectionCents, ...deliveryWindow(null, a.nowMs)});
+  // 2026-12-24 night: with a ZIP, a flat box is checked against a live label
+  // for that ZIP, the way checkout does (SI.quoteForListing). The flat price
+  // stands unless the order would lose money there. Any failure: the flat price.
+  const checkFlat = Number.isFinite(flat) && !remote && !lowest;
+  if (Number.isFinite(flat) && !remote && !checkFlat) return flatAnswer();
+  if (checkFlat) {
+    try {
+      return await priced();
+    } catch (_e) {
+      return flatAnswer();
+    }
   }
+  return priced();
+
+  /** @return {Promise<object>} the address-priced answer */
+  async function priced() {
   const seller = await db.collection("users").doc(String(l.sellerId || "_")).get();
   const fromAddr = SI.normalizeAddress((seller.exists ? seller.data() : {}).shippingFrom) || {};
   const fromZip = String(fromAddr.zip || "").slice(0, 5);
@@ -74,13 +90,22 @@ async function estimate(db, a, quote, flatFor = SI.flatShippingCentsFor) {
   if (!c || c.parcelKey !== parcelKey || a.nowMs - c.atMs > ESTIMATE_TTL_MS) {
     const [ip, all] = await Promise.all([guestRateLimit(db, FV, `est:${a.ip}`, LIMITS.ip, a.nowMs), guestRateLimit(db, FV, "est:all", LIMITS.all, a.nowMs)]);
     if (!ip.ok || !all.ok) throw new HttpsError("resource-exhausted", "Too many estimates. Try again in a few minutes.");
-    const q = await quote(db, {...l, id: a.listingId}, {zip, country: "US"});
+    const q = await quote(db, {...l, id: a.listingId}, {zip, country: "US"}, {forceLive: remote || checkFlat});
+    if (checkFlat && q.noRate) return flatAnswer();
     c = {carrierCents: q.shippingCents, days: q.estimatedDays == null ? null : q.estimatedDays, parcelKey, atMs: a.nowMs};
-    await ref.set({...c, zip, expireAt: new Date(a.nowMs + 7 * 864e5)});
+    if (!q.noRate) await ref.set({...c, zip, expireAt: new Date(a.nowMs + 7 * 864e5)}); // a safe high fallback is never cached
   }
-  const p = SP.protectionFor(itemCents, cfg);
-  return {zip: lowest ? "" : zip, lowest, shippingCents: c.carrierCents, protectionCents: p.protectionCents, totalCents: c.carrierCents + p.protectionCents,
+  // 2026-12-24 (founder): the same no-loss rule checkout uses (SI.priceLive),
+  // so the listing and checkout show one number for one ZIP. c.carrierCents
+  // is the carrier's label price; the buyer's price is worked out from it.
+  const tier = seller.exists && seller.data().tier === "pro" ? "pro" : "free";
+  const feeCents = require("./lib/fees").computeFees(itemCents, tier).platformFeeCents;
+  if (checkFlat && !require("./lib/shippingPrice").wouldLoseMoney({itemCents, shippingCents: flat + fp.protectionCents, feeCents,
+    labelCents: c.carrierCents, protectionCostCents: fp.protectionCents})) return flatAnswer();
+  const pr = SI.priceLive({shippingCents: c.carrierCents}, l, itemCents, feeCents, cfg);
+  return {zip: lowest ? "" : zip, lowest, shippingCents: pr.carrierCents, protectionCents: pr.protectionCents, totalCents: pr.shippingCents,
     ...deliveryWindow(c.days, a.nowMs)};
+  }
 }
 
 exports.getShippingEstimate = onCall(
