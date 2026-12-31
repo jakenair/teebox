@@ -35,6 +35,7 @@ const admin = require("firebase-admin");
 const metaGate = require("./lib/metaGate");
 const statsEvents = require("./lib/statsEvents");
 const tiktok = require("./tiktokEvents");
+const {opsAlert, OPS_ALERT_WEBHOOK} = require("./opsAlert");
 
 // Created by the founder in Secret Manager. Until it exists this module is
 // inert by design, so it is safe to deploy before the token is minted.
@@ -554,6 +555,21 @@ async function recordCheckoutStep(auth, d, eventName) {
     const saved = await statsEvents.record(admin.firestore(), admin.firestore.FieldValue.serverTimestamp(), {
       name: eventName, eventId, listingId, valueCents: Number(sp.valueCents), platform: ios ? "ios" : "web",
       guest: !auth, internal, tz: d.tz, reason: sp.reason, sid: sp.sid, device: sp.device, iab: sp.iab, seconds: sp.seconds});
+    // 2026-12-31: a payment refused because OUR request was wrong (not a card decline) emails the founder.
+    if (saved === "saved" && eventName === "Stat:payment_failed") {
+      const psa = require("./lib/paymentSetupAlert");
+      const reason = String(sp.reason || "").slice(0, 40);
+      if (psa.isSetupError(reason)) {
+        const a = await psa.admit(admin.firestore());
+        if (a.alert) {
+          await opsAlert("critical", "Checkout: a payment failed with a Stripe setup error", {
+            reason, buyer: auth ? "signed in" : "guest", platform: ios ? "ios" : "web", device: String(sp.device || ""),
+            listingId, ourOwnTest: internal ? "yes" : "no", sinceLastEmail: a.count,
+            note: "Not a card decline: our request to Stripe was refused. Look at Stripe > Developers > Logs.",
+          }, {timeoutMs: 5000});
+        }
+      }
+    }
     return {ok: saved === "saved" || saved === "duplicate", saved};
   } catch (e) {
     logger.warn("capiRelay: checkout step not saved", {eventName, error: String(e && e.message || e)});
@@ -562,7 +578,7 @@ async function recordCheckoutStep(auth, d, eventName) {
 }
 
 exports.capiRelay = onCall(
-    {...LIGHT, secrets: [META_CAPI_TOKEN, tiktok.TIKTOK_EVENTS_API_TOKEN]},
+    {...LIGHT, secrets: [META_CAPI_TOKEN, tiktok.TIKTOK_EVENTS_API_TOKEN, OPS_ALERT_WEBHOOK]},
     async (request) => {
       const auth = request.auth;
       const d = request.data || {};

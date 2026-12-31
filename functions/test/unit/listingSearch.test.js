@@ -169,3 +169,87 @@ test("a search that names a kind of item gets that kind first", () => {
   assert.equal(order(list, "scotty putter")[0], "Scotty Putter W/ Headcover");
   assert.equal(order(list, "putter grip")[0], "Scotty Putter Grip");
 });
+
+// 2026-12-31: dotted initials. "lab putter" found 4 of the live L.A.B. putters.
+const LAB = () => [
+  L({title: "L.A.B DF2.1 Putter", brand: "L.A.B", specCategory: "putter"}),
+  L({title: "L.A.B. Golf MEZZ.1 Max Putter RH", brand: "L.A.B. Golf", specCategory: "putter", specs: {model: "MEZZ.1 Max"}}),
+  L({title: "LAB DF3 Putter", brand: "LAB", specCategory: "putter", specs: {model: "DF3"}}),
+  L({title: "L.A.B. Golf DF3 Copper Putter 34.5” Accra Shaft", brand: "LAB", specCategory: "putter"}),
+  L({title: "Crazy LAB DF 2.1 Putter", brand: "LAB", specCategory: "putter", specs: {model: "DF 2.1"}}),
+  L({title: "Ping G430 Driver 10.5", brand: "Ping", specCategory: "driver"}),
+];
+test("lab, lab putter, lab golf and l.a.b. all find L.A.B, L.A.B. Golf and LAB listings", () => {
+  const list = LAB(); const all = list.slice(0, 5).map((d) => d.title).sort();
+  for (const q of ["lab", "lab putter", "l.a.b.", "L.A.B", "l.a.b putter", "LAB PUTTERS"]) {
+    assert.deepEqual(titles(list, q).sort(), all, q);
+  }
+  // "lab golf": every listing whose title or brand says Golf, plus none that are not L.A.B.
+  const golf = titles(list, "lab golf");
+  assert.ok(golf.includes("L.A.B. Golf MEZZ.1 Max Putter RH") && golf.includes("L.A.B. Golf DF3 Copper Putter 34.5” Accra Shaft"), JSON.stringify(golf));
+  assert.ok(!golf.includes("Ping G430 Driver 10.5"));
+  assert.deepEqual(S.words("L.A.B. Golf"), ["lab", "golf"]);
+  assert.deepEqual(S.words("L.A.B DF2.1"), ["lab", "df2", "1"]);
+});
+test("pxg finds P.X.G.; decimals and dotted model names still work", () => {
+  const list = [L({title: "P.X.G. 0311 Gen6 Irons", brand: "P.X.G."}), L({title: "PXG 0211 Driver", brand: "PXG"}),
+    L({title: "Ping G430 Driver 10.5"}), L({title: "Vokey SM9 Wedge 54.10 S Grind"}), L({title: "L.A.B. Golf MEZZ.1 Putter"}),
+    L({title: "LAB OZ.1i HS Putter"}), L({title: "LAB B.2 Putter"})];
+  assert.deepEqual(titles(list, "pxg").sort(), ["P.X.G. 0311 Gen6 Irons", "PXG 0211 Driver"]);
+  assert.deepEqual(titles(list, "p.x.g."), titles(list, "pxg"));
+  assert.deepEqual(titles(list, "10.5"), ["Ping G430 Driver 10.5"]);
+  assert.deepEqual(titles(list, "54.10"), ["Vokey SM9 Wedge 54.10 S Grind"]);
+  assert.deepEqual(titles(list, "MEZZ.1"), ["L.A.B. Golf MEZZ.1 Putter"]);
+  assert.deepEqual(titles(list, "mezz"), ["L.A.B. Golf MEZZ.1 Putter"]);
+  assert.deepEqual(titles(list, "oz.1i"), ["LAB OZ.1i HS Putter"]);
+  assert.deepEqual(titles(list, "b.2"), ["LAB B.2 Putter"]);
+  assert.deepEqual(S.words("10.5 54.10 MEZZ.1 OZ.1i e.g. U.S.A. a.b"), ["10.5", "54.10", "mezz", "1", "oz", "1i", "eg", "usa", "ab"]);
+  assert.deepEqual(S.words("v1.x St. Andrews"), ["v1", "x", "st", "andrews"]);
+});
+test("directed force finds DF2.1 and DF3", () => {
+  const list = LAB();
+  assert.deepEqual(titles(list, "directed force").sort(),
+      ["Crazy LAB DF 2.1 Putter", "L.A.B DF2.1 Putter", "L.A.B. Golf DF3 Copper Putter 34.5” Accra Shaft", "LAB DF3 Putter"]);
+  assert.deepEqual(titles(list, "directed force putter").length, 4);
+  assert.deepEqual(titles(list.concat([L({title: "DFX Driver Headcover"})]), "directed force").length, 4);
+});
+test("the brand filter treats L.A.B., L.A.B. Golf, LAB and lab golf as one brand", () => {
+  const list = LAB();
+  for (const brand of ["LAB", "L.A.B.", "L.A.B. Golf", "lab golf", "L.A.B"]) {
+    assert.equal(S.search(entries(list), {brand}).length, 5, brand);
+  }
+  assert.equal(S.search(entries(list), {brand: "ping"}).length, 1);
+  assert.equal(S.search(entries([L({brand: "Golf Pride"}), L({brand: "LA Golf"}), L({brand: "Golf"})]), {brand: "Golf Pride"}).length, 1);
+  assert.equal(S.brandKey("Golf"), "golf");
+  assert.equal(S.brandKey("P.X.G."), S.brandKey("PXG"));
+});
+
+// 2026-12-31: short words. "lab" still finds "Label" titles, but below the real thing.
+test("a short word ranks the brand first, then the word itself, then longer words that start with it", () => {
+  const list = [
+    L({title: "Tour Edge Backdraft Mallet Putter Steel With Label", brand: "Tour Edge", specCategory: "putter", ask: 900}),
+    L({title: "Odyssey Stroke Lab Seven Putter", brand: "Odyssey", specCategory: "putter", ask: 800}),
+    L({title: "Ping PLD Putting Lab Design Putter", brand: "Ping", specCategory: "putter", ask: 700}),
+    L({title: "LAB DF3 Putter", brand: "LAB", specCategory: "putter", ask: 20, photos: ["https://x/1.jpg"]}),
+    L({title: "L.A.B. Golf MEZZ.1 Putter RH", brand: "L.A.B. Golf", specCategory: "putter", ask: 30}),
+    L({title: "L.A.B DF2.1 Putter", brand: "L.A.B", specCategory: "putter", ask: 25}),
+    L({title: "Odyssey Stroke Lab Putter Head Cover", brand: "Odyssey", specCategory: "headcover", ask: 25}),
+  ];
+  for (const q of ["lab putter", "lab", "l.a.b.", "lab putters"]) {
+    const got = titles(list, q);
+    assert.equal(got.length, q === "lab" || q === "l.a.b." ? 7 : 7, q); // nothing is hidden
+    assert.deepEqual(got.slice(0, 3).sort(), ["L.A.B DF2.1 Putter", "L.A.B. Golf MEZZ.1 Putter RH", "LAB DF3 Putter"], q);
+    assert.ok(got.indexOf("Tour Edge Backdraft Mallet Putter Steel With Label") > got.indexOf("Ping PLD Putting Lab Design Putter"), q);
+    assert.ok(got.indexOf("Tour Edge Backdraft Mallet Putter Steel With Label") > got.indexOf("Odyssey Stroke Lab Seven Putter"), q);
+  }
+  assert.equal(titles(list, "lab putter").pop(), "Tour Edge Backdraft Mallet Putter Steel With Label");
+});
+test("short words leave other searches alone: longer words, numbers, split names and plurals", () => {
+  const list = [L({title: "Ping G430 Driver 10.5", brand: "Ping", ask: 400}), L({title: "Pinger Tool", ask: 900}),
+    L({title: "T100 Iron Set", brand: "Titleist", specCategory: "iron-set"}), L({title: "TaylorMade SIM2 Max 3 Wood", ask: 50}), L({title: "Callaway 3H Hybrid 30 day", ask: 500})];
+  assert.deepEqual(titles(list, "ping"), ["Pinger Tool", "Ping G430 Driver 10.5"].sort((a, b) => titles(list, "ping").indexOf(a) - titles(list, "ping").indexOf(b)));
+  assert.equal(titles(list, "ping").length, 2);
+  assert.deepEqual(titles(list, "t 100"), ["T100 Iron Set"]);
+  assert.equal(titles(list, "3 wood")[0], "TaylorMade SIM2 Max 3 Wood");
+  assert.deepEqual(titles(list, "sim"), ["TaylorMade SIM2 Max 3 Wood"]); // a partial match alone is still shown
+});

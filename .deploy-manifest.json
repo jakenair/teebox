@@ -126,9 +126,14 @@
     }
   },
   "capiRelay": {
-    "sha": "3eaf27adc78c0511a7b47a49fcbe0e73c4ed973d",
-    "at": "2026-12-29",
-    "region": "us-central1"
+    "sha": "c69cd068911693dbd6f8db91980412af40a8e7d8",
+    "at": "2026-12-31",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "SMOKE_ALERT_WEBHOOK"
+      ]
+    }
   },
   "checkEmailUsage": {
     "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
@@ -215,14 +220,24 @@
     "region": "us-central1"
   },
   "dailyEmailSmoke": {
-    "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
-    "at": "2026-11-24",
-    "region": "us-central1"
+    "sha": "17ad78f77da737186bedaf2c1b34125ae65c38ae",
+    "at": "2026-12-29",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "RESEND_WEBHOOK_SECRET"
+      ]
+    }
   },
   "dailyEmailSmokeManual": {
-    "sha": "c328c25bd49959468cec9f781c856ffc22bb5917",
-    "at": "2026-11-24",
-    "region": "us-central1"
+    "sha": "17ad78f77da737186bedaf2c1b34125ae65c38ae",
+    "at": "2026-12-29",
+    "region": "us-central1",
+    "flags": {
+      "secrets": [
+        "RESEND_WEBHOOK_SECRET"
+      ]
+    }
   },
   "dailyFounderBriefing": {
     "sha": "3f4b36f0c1b6bf42277edee27ef5d3c089f5a389",
@@ -772,8 +787,8 @@
     "region": "us-central1"
   },
   "requestSellerVerification": {
-    "sha": "4a40dcccd4eb1189fdc68e1ba5ecb8b3307852fd",
-    "at": "2026-11-03",
+    "sha": "876956da8fed7be7a6b32f17fe7a74fdedd887be",
+    "at": "2026-12-31",
     "region": "us-central1"
   },
   "resendWebhook": {
@@ -826,8 +841,8 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "searchListings": {
-    "sha": "25dca7fa8c3be7b6d4d5f793318f880449416da1",
-    "at": "2026-12-17",
+    "sha": "876956da8fed7be7a6b32f17fe7a74fdedd887be",
+    "at": "2026-12-31",
     "region": "us-central1"
   },
   "sellerApi": {

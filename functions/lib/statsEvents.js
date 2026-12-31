@@ -20,6 +20,8 @@ const CHECKOUT_TYPES = Object.fromEntries([
   // 2026-12-29: checkout ended; reason = form_loaded or form_not_loaded, seconds = how long it was open.
   "checkout_closed",
   "handoff_attempted", "handoff_success", "fallback_used", "handoff_banner_shown", "handoff_banner_tap",
+  // 2026-12-31: a payment that failed; reason = Stripe's error code only. A setup error emails the founder (lib/paymentSetupAlert).
+  "payment_failed",
 ].map((t) => [`Stat:${t}`, t]));
 const ALL_TYPES = {...TYPES, ...CHECKOUT_TYPES};
 const REASON_RE = /^[a-z][a-z0-9_]{0,39}$/;

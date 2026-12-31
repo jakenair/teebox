@@ -39,11 +39,31 @@ const SEARCHED_SPECS = [
   "bagType", "apparelType", "hcType", "itemType", "grip",
 ];
 
-/** Lowercase words: letters and digits, decimals kept ("10.5"). */
+/**
+ * Lowercase words: letters and digits, decimals kept ("10.5"). Dotted initials
+ * are one word (2026-12-31): "L.A.B." and "L.A.B" read "lab", "P.X.G." reads
+ * "pxg". "MEZZ.1", "OZ.1i" and "54.10" are left alone.
+ */
 function words(s) {
   return String(s == null ? "" : s).normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
-      .replace(/['’]/g, "").match(/\d+\.\d+|[a-z0-9]+/g) || [];
+      .replace(/['’]/g, "")
+      .replace(/(?<![a-z0-9.])[a-z](?:\.[a-z])+(?![a-z0-9])\.?/g, (m) => m.replace(/\./g, "") + " ")
+      .match(/\d+\.\d+|[a-z0-9]+/g) || [];
 }
+
+/**
+ * One key per brand however it is written: "L.A.B. Golf", "L.A.B", "LAB" and
+ * "lab golf" are the same brand. A trailing "golf" is dropped unless it is
+ * the whole name.
+ */
+function brandKey(s) {
+  const w = words(s);
+  if (w.length > 1 && w[w.length - 1] === "golf") w.pop();
+  return w.join("");
+}
+
+// L.A.B.'s DF putters are "Directed Force" putters; listings rarely spell it out.
+const DIRECTED_FORCE = /\bdf[ -]?(2\.1|3)/i;
 
 /** The words of a text plus each neighbouring pair joined ("t 100" also as "t100"). */
 function index(text) {
@@ -65,6 +85,20 @@ function matchesAll(idx, q) {
   return q.length > 0 && q.every((w, i) => starts(idx, w) ||
     (i > 0 && starts(idx, q[i - 1] + w)) ||
     (i + 1 < q.length && starts(idx, w + q[i + 1])));
+}
+
+// Short words (2026-12-31). A word of three letters or fewer often starts a
+// longer, unrelated one ("lab" starts "label"). Those still match, but a
+// listing that has the word itself comes first, and one whose BRAND is the
+// word comes before both: 0 = brand, 1 = the word itself, 2 = only a longer word.
+const SHORT = 3;
+function exactness(e, q) {
+  const short = q.filter((w) => w.length <= SHORT && !/^\d+$/.test(w));
+  if (!short.length) return 0;
+  const has = (idx, w) => forms(w).some((f) => idx.includes(f));
+  const brand = index(e.card.brand);
+  if (short.every((w) => has(brand, w))) return 0;
+  return short.every((w) => has(e.main, w)) ? 1 : 2;
 }
 
 const millis = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : Number(t) || 0);
@@ -101,8 +135,9 @@ function toEntry(id, d, isTest) {
   if (d.priceEstimate && Number(d.priceEstimate.mid) > 0) card.mid = Number(d.priceEstimate.mid);
   if (d.badge) card.badge = d.badge;
   const specText = SEARCHED_SPECS.map((k) => card.specs[k]).filter(Boolean).join(" | ");
+  const also = DIRECTED_FORCE.test(card.title + " | " + specText) ? "directed force" : "";
   const main = [card.title, card.brand, CATEGORY_WORDS[card.specCategory] || "",
-    CATEGORY_WORDS[card.cat] || card.cat, specText].flatMap(index);
+    CATEGORY_WORDS[card.cat] || card.cat, specText, also].flatMap(index);
   const kind = card.kind = kindOf(d);
   return {card, main: [...new Set(main)], desc: words(d.desc), at, kind};
 }
@@ -276,7 +311,7 @@ function shopAndItem(shops, entries, q) {
  */
 function search(entries, query, shops, now = Date.now()) {
   const q = words(String(query.q || "").slice(0, MAX_QUERY)).slice(0, MAX_WORDS);
-  const brand = String(query.brand || "").trim().toLowerCase();
+  const brand = brandKey(query.brand);
   let out = entries;
   let own = null;
   if (String(query.q || "").trim()) {
@@ -292,13 +327,13 @@ function search(entries, query, shops, now = Date.now()) {
     if (!out.length) out = entries.filter((e) => matchesAll(e.main.concat(e.desc), q));
   }
   if (query.cat && query.cat !== "all") out = out.filter((e) => inCategory(e.card, query.cat));
-  if (brand) out = out.filter((e) => e.card.brand.trim().toLowerCase() === brand);
+  if (brand) out = out.filter((e) => brandKey(e.card.brand) === brand);
   const late = (e) => (own && own.size && !own.has(e) ? 1 : 0);
   if (!q.length) return out.slice().sort((a, b) => b.at - a.at).map((e) => e.card);
   const asked = askedKinds(q);
   const tier = (e) => (asked && asked.includes(e.kind) ? -1 : (TIER[e.kind] || 0));
-  return out.map((e) => ({e, l: late(e), t: tier(e), s: score(e, q, now)}))
-      .sort((a, b) => a.l - b.l || a.t - b.t || b.s - a.s || b.e.at - a.e.at).map((x) => x.e.card);
+  return out.map((e) => ({e, l: late(e), x: exactness(e, q), t: tier(e), s: score(e, q, now)}))
+      .sort((a, b) => a.l - b.l || a.x - b.x || a.t - b.t || b.s - a.s || b.e.at - a.e.at).map((x) => x.e.card);
 }
 
-module.exports = {FIELDS, MAX_QUERY, words, index, matchesAll, toEntry, inCategory, kindOf, search, toShop, searchShops};
+module.exports = {FIELDS, MAX_QUERY, words, brandKey, index, matchesAll, toEntry, inCategory, kindOf, search, toShop, searchShops};
