@@ -19,7 +19,7 @@ const admin = require("firebase-admin");
 const core = require("./lib/bulkUploadCore");
 const {ListingCreateError} = require("./lib/listingCreate");
 const {fetchPhoto, storeListingPhoto} = require("./lib/photoFetch");
-const {adminGate} = require("./lib/adminGate");
+const {adminGate, bulkAdminGate} = require("./lib/adminGate");
 const {opsAlert, OPS_ALERT_WEBHOOK} = require("./opsAlert");
 const {RESEND_API_KEY} = require("./lib/email");
 
@@ -96,6 +96,67 @@ async function relocateTeamPhoto(bucket, {url, fromUid, toUid, listingId}) {
   });
   return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(destPath)}?alt=media&token=${token}`;
 }
+
+// Team upload for a shop (2026-12-28). The same core, the same checks and the
+// same content screen as the seller's own upload; the listings belong to the
+// shop, are born hidden, and nothing is emailed. Photo links only (a team
+// member cannot write files into the shop's folder).
+async function resolveSeller(forSeller) {
+  const v = String(forSeller || "").trim();
+  if (!v) throw new HttpsError("invalid-argument", "Choose a shop.");
+  try {
+    const u = v.includes("@") ? await admin.auth().getUserByEmail(v.toLowerCase()) : await admin.auth().getUser(v);
+    return u.uid;
+  } catch (_e) { throw new HttpsError("not-found", "No account found for that shop."); }
+}
+
+exports.adminBulkCreateListings = onCall(
+    {region: REGION, memory: "1GiB", cpu: 1, timeoutSeconds: 120, concurrency: 20, maxInstances: 5,
+      secrets: [OPS_ALERT_WEBHOOK]},
+    async (req) => {
+      bulkAdminGate(req);
+      const d = req.data || {};
+      const uid = await resolveSeller(d.forSeller);
+      const db = admin.firestore();
+      const bucket = admin.storage().bucket("teebox-market.firebasestorage.app");
+      const rows = (Array.isArray(d.rows) ? d.rows : []).map((r) => ({...r, photoFiles: 0}));
+      try {
+        const result = await core.processBatch({
+          db, auth: admin.auth(),
+          FieldValue: admin.firestore.FieldValue, Timestamp: admin.firestore.Timestamp,
+          scan: (fields) => scanListingText(fields, uid),
+          importPhoto: async ({url, listingId, index}) => {
+            const p = await fetchPhoto(url);
+            return storeListingPhoto({bucket, uid, listingId, index, ...p});
+          },
+          onHeld: async ({uploadId}) => {
+            await opsAlert("warn", `Team upload ${uploadId} HELD for review: the first 5 rows were all flagged by the content filter.`,
+                {uploadId, sellerId: uid, uploadedBy: req.auth.uid});
+          },
+        }, {uid, uploadId: d.uploadId, rowsTotal: d.rowsTotal, fileName: d.fileName, aiAssist: false, rows,
+          dryRun: d.dryRun === true, bornHidden: true, uploadedBy: req.auth.uid});
+        logger.info("team upload", {by: req.auth.uid, sellerId: uid, uploadId: d.uploadId, dryRun: d.dryRun === true, rows: rows.length});
+        return {...result, sellerId: uid};
+      } catch (e) {
+        logger.warn("team upload: request refused", core.refusalLog({uid, data: d, error: e}));
+        throw toHttps(e);
+      }
+    },
+);
+
+exports.adminPublishBulkUpload = onCall(
+    {region: REGION, memory: "256MiB", timeoutSeconds: 120},
+    async (req) => {
+      bulkAdminGate(req);
+      const d = req.data || {};
+      try {
+        const r = await core.publishUpload({db: admin.firestore(), FieldValue: admin.firestore.FieldValue, vault: require("./lib/listingVault")},
+            {uploadId: d.uploadId, dryRun: d.dryRun === true});
+        logger.info("team upload publish", {by: req.auth.uid, ...r});
+        return r;
+      } catch (e) { throw toHttps(e); }
+    },
+);
 
 exports.finishBulkListings = onCall(
     {region: REGION, memory: "256MiB", timeoutSeconds: 60, concurrency: 40, maxInstances: 20},

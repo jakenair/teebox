@@ -283,3 +283,86 @@ test("seller photo files in the seller folder still attach unchanged", async () 
     items: [{listingId: id, urls: [PHOTO("u1", id, 0)]}]});
   assert.equal(f.results[0].ok, true);
 });
+
+// 2026-12-28: team upload for a shop (adminBulkCreateListings / adminPublishBulkUpload).
+function withRows(db) {
+  const doc = db.doc.bind(db);
+  db.doc = (p) => ({...doc(p), collection: (c) => ({where: (f, _op, v) => ({get: async () => ({docs: [...db.store.keys()]
+      .filter((k) => k.startsWith(`${p}/${c}/`) && db.store.get(k)[f] === v).map((k) => ({data: () => db.store.get(k)}))})})})});
+  return db;
+}
+const liveSummary = require("../../lib/bulkLiveSummary");
+
+test("team upload: every listing is born hidden for review, with photos, and never goes live by itself", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}});
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1), row(2)], {rowsTotal: 2, bornHidden: true, uploadedBy: "team1"}));
+  assert.deepEqual(r.results.map((x) => x.status), ["created", "created"]);
+  for (const x of r.results) {
+    const l = db.store.get("listings/" + x.listingId);
+    assert.equal(l.status, "hidden");
+    assert.equal(l.hiddenReason, "seller_review");
+    assert.equal(l.sellerId, "u1");
+    assert.equal(l.photos.length, 1);
+  }
+  const up = db.store.get("bulkUploads/upload_abcdefghijkl");
+  assert.equal(up.kind, "admin-upload");
+  assert.equal(up.uploadedBy, "team1");
+  assert.equal(liveSummary.shouldSummarize({...up, rowsTotal: 2, created: 2}), false); // no "listings are live" email
+  assert.equal(liveSummary.shouldSummarize({rowsTotal: 2, created: 2, failed: 0, held: 0}), true); // a seller's own upload still gets it
+});
+
+test("team upload: the same seller checks apply (no Seller Terms -> refused, nothing created)", async () => {
+  const db = fakeDb({"users/u1": {sellerAge18At: 1, stripeChargesEnabled: true}});
+  const {d} = deps(db);
+  await assert.rejects(B.processBatch(d, req([row(1)], {bornHidden: true})), /Seller Terms/);
+  assert.equal([...db.store.keys()].filter((k) => k.startsWith("listings/")).length, 0);
+});
+
+test("team upload: the content screen still runs (first 5 rows all flagged -> upload held, the rest not created)", async () => {
+  const db = fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}});
+  const {d, held} = deps(db, {scan: async () => true});
+  const r = await B.processBatch(d, req([1, 2, 3, 4, 5, 6].map((i) => row(i)), {bornHidden: true}));
+  assert.equal(held.length, 1);
+  assert.equal(r.results[5].status, "held");
+  assert.ok([...db.store.keys()].filter((k) => k.startsWith("listings/")).every((k) => db.store.get(k).status === "hidden"));
+});
+
+test("publish a team upload: dry run changes nothing; publish puts only still-in-review listings on sale", async () => {
+  const db = withRows(fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1, stripeChargesEnabled: true}}));
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1), row(2), row(3)], {rowsTotal: 3, bornHidden: true}));
+  const ids = r.results.map((x) => x.listingId);
+  db.store.set("listings/" + ids[1], {...db.store.get("listings/" + ids[1]), status: "removed"}); // the shop pulled one
+  db.store.set("listings/" + ids[2], {...db.store.get("listings/" + ids[2]), photos: []});
+  const dry = await B.publishUpload({db, FieldValue: {...FV, delete: () => undefined}}, {uploadId: "upload_abcdefghijkl", dryRun: true});
+  assert.deepEqual([dry.published, dry.leftAlone, dry.noPhoto], [1, 1, 1]);
+  assert.equal(db.store.get("listings/" + ids[0]).status, "hidden");
+  const out = await B.publishUpload({db, FieldValue: {...FV, delete: () => undefined}}, {uploadId: "upload_abcdefghijkl"});
+  assert.deepEqual([out.published, out.leftAlone, out.noPhoto], [1, 1, 1]);
+  assert.equal(db.store.get("listings/" + ids[0]).status, "active");
+  assert.equal(db.store.get("listings/" + ids[1]).status, "removed");
+  assert.equal(db.store.get("listings/" + ids[2]).status, "hidden");
+});
+
+test("publish refuses a seller's own upload id; a shop without payouts waits instead of going live", async () => {
+  const db = withRows(fakeDb({"users/u1": {sellerVerified: true, sellerAge18At: 1}, "bulkUploads/upload_sellerownxxxx": {sellerId: "u1"}}));
+  await assert.rejects(B.publishUpload({db, FieldValue: FV}, {uploadId: "upload_sellerownxxxx"}), /No such team upload/);
+  const {d} = deps(db);
+  const r = await B.processBatch(d, req([row(1)], {rowsTotal: 1, bornHidden: true}));
+  assert.equal(db.store.get("listings/" + r.results[0].listingId).hiddenReason, "seller_review"); // not awaiting_payouts: turning payouts on must not publish it
+  const out = await B.publishUpload({db, FieldValue: {...FV, delete: () => undefined}}, {uploadId: "upload_abcdefghijkl"});
+  assert.equal(out.waitingForPayouts, 1);
+  const l = db.store.get("listings/" + r.results[0].listingId);
+  assert.equal(r.results[0].status, "created");
+  assert.equal(l.status, "hidden"); assert.equal(l.hiddenReason, "awaiting_payouts");
+});
+
+test("team upload access: admin claim, or bulkAdmin with a verified email; nothing else", () => {
+  const g = require("../../lib/adminGate");
+  assert.equal(g.isBulkAdminAuth({token: {admin: true}}), true);
+  assert.equal(g.isBulkAdminAuth({token: {bulkAdmin: true, email_verified: true}}), true);
+  assert.equal(g.isBulkAdminAuth({token: {bulkAdmin: true}}), false);
+  assert.equal(g.isBulkAdminAuth({token: {teamStats: true, email_verified: true}}), false);
+  assert.throws(() => g.bulkAdminGate({auth: {token: {}}}), /Team upload access only/);
+});

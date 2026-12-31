@@ -25,7 +25,8 @@ function isComplete(u) {
 
 /** Should this bulkUploads doc state start a summary? Pure. */
 function shouldSummarize(u) {
-  return isComplete(u) && !u.liveSummary && u.status !== "rejected" && n(u.created) > 0;
+  // 2026-12-28: a team upload for a shop is hidden until published; no "live" email for it.
+  return isComplete(u) && !u.liveSummary && u.status !== "rejected" && n(u.created) > 0 && u.kind !== "admin-upload";
 }
 
 /** Resend idempotency key: one per upload. */

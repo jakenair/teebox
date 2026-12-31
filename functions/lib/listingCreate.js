@@ -127,7 +127,7 @@ async function releaseBulkQuota({db, uid, n}) {
  * `withTx(tx, listingId)`, if given, runs in the same transaction as the
  * listing write, before it (so its reads are allowed): all or nothing.
  */
-async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, paymentReady, nowMs, withTx, testAccount}) {
+async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, paymentReady, nowMs, withTx, testAccount, bornHidden}) {
   let doc = schema.buildListingDoc(value, {uid, source, FieldValue, Timestamp, nowMs, paymentReady});
   const failed = schema.rulesCreateCheck(doc);
   if (failed.length) throw new ListingCreateError("invalid-argument", "Listing failed checks: " + failed.join(", "));
@@ -138,6 +138,12 @@ async function createListingDoc({db, FieldValue, Timestamp, uid, value, source, 
   const ta = require("./testAccounts");
   if (testAccount === true || ta.TEST_UID_RE.test(String(uid || ""))) {
     doc = {...doc, ...ta.testHidePatch(doc), hiddenAt: FieldValue.serverTimestamp()};
+  }
+  // 2026-12-28: an upload a team member makes for a shop is born hidden and
+  // stays hidden until it is published (reason "seller_review"); attaching
+  // photos or turning payouts on never changes that. A test account's hide above wins.
+  if (bornHidden === true && doc.hiddenReason !== ta.TEST_HIDDEN_REASON) {
+    doc = {...doc, status: "hidden", hiddenReason: SELLER_REVIEW, hiddenAt: FieldValue.serverTimestamp()};
   }
   const ref = db.collection("listings").doc();
   if (withTx) {
@@ -205,7 +211,10 @@ async function attachListingPhotos({db, FieldValue, uid, listingId, urls, isPhot
   }), {sellerId: uid});
 }
 
+const SELLER_REVIEW = "seller_review";
+
 module.exports = {
+  SELLER_REVIEW,
   assertSellerCanList, reserveBulkQuota, releaseBulkQuota, createListingDoc, attachListingPhotos, hideIfPhotoless,
   bulkCapFor, photoCapFor, ListingCreateError, CAP_STANDARD, CAP_HIGH,
 };

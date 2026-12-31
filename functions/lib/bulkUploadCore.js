@@ -48,7 +48,7 @@ function isOwnListingPhotoUrl(url, uid, listingId) {
  * Open (or resume) an upload. Creates bulkUploads/{uploadId} on first use.
  * @return {Promise<object>} the upload doc data
  */
-async function openUpload({db, FieldValue, uid, uploadId, rowsTotal, fileName, aiAssist}) {
+async function openUpload({db, FieldValue, uid, uploadId, rowsTotal, fileName, aiAssist, extra}) {
   if (!UPLOAD_ID_RE.test(String(uploadId || ""))) throw new BulkError("invalid-argument", "Bad upload id.");
   const n = Number(rowsTotal);
   if (!Number.isInteger(n) || n < 1) throw new BulkError("invalid-argument", "The file has no rows.");
@@ -64,7 +64,7 @@ async function openUpload({db, FieldValue, uid, uploadId, rowsTotal, fileName, a
     }
     const u = {sellerId: uid, rowsTotal: n, fileName: String(fileName || "").slice(0, 120),
       aiAssist: aiAssist === true, status: "open", screened: 0, flaggedFirst: 0,
-      created: 0, failed: 0, held: 0, createdAt: FieldValue.serverTimestamp()};
+      created: 0, failed: 0, held: 0, createdAt: FieldValue.serverTimestamp(), ...(extra || {})};
     tx.set(ref, u);
     return u;
   });
@@ -121,8 +121,13 @@ async function processBatch(deps, req) {
     })};
   }
 
+  // 2026-12-28: a team upload for a shop (adminBulkCreateListings). Same
+  // checks and the same content screen; every listing is born hidden and no
+  // "listings are live" email is sent (lib/bulkLiveSummary skips the kind).
+  const bornHidden = req.bornHidden === true;
   await openUpload({db, FieldValue, uid, uploadId: req.uploadId, rowsTotal: req.rowsTotal,
-    fileName: req.fileName, aiAssist: req.aiAssist});
+    fileName: req.fileName, aiAssist: req.aiAssist,
+    extra: bornHidden ? {kind: ADMIN_UPLOAD, uploadedBy: String(req.uploadedBy || "")} : null});
 
   const results = [];
   const sorted = [...rows].sort((a, b) => Number(a.rowNumber) - Number(b.rowNumber));
@@ -132,7 +137,7 @@ async function processBatch(deps, req) {
       results.push({rowNumber: row.rowNumber, status: "failed", errors: [{field: "row", message: "Bad row number."}]});
       continue;
     }
-    results.push(await processRow(deps, {uid, cap, paymentReady, testAccount, uploadId: req.uploadId, rowNumber, row}));
+    results.push(await processRow(deps, {uid, cap, paymentReady, testAccount, uploadId: req.uploadId, rowNumber, row, bornHidden}));
   }
 
   // Counters for the upload (best-effort summary; per-row docs are the truth).
@@ -148,7 +153,7 @@ async function processBatch(deps, req) {
   return {uploadId: req.uploadId, status: up.status, results};
 }
 
-async function processRow(deps, {uid, cap, paymentReady, testAccount, uploadId, rowNumber, row}) {
+async function processRow(deps, {uid, cap, paymentReady, testAccount, uploadId, rowNumber, row, bornHidden}) {
   const {db, FieldValue, Timestamp} = deps;
   const rowRef = db.doc(`bulkUploads/${uploadId}/rows/r${rowNumber}`);
   const prev = await rowRef.get();
@@ -208,7 +213,7 @@ async function processRow(deps, {uid, cap, paymentReady, testAccount, uploadId, 
     // The row is marked "creating" with its listing id in the SAME write as
     // the listing, so a request that dies after this point can be resumed and
     // a listing can never exist without its row.
-    listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid, value: v.value, source: "csv", paymentReady, testAccount, nowMs: deps.nowMs,
+    listingId = await lc.createListingDoc({db, FieldValue, Timestamp, uid, value: v.value, source: "csv", paymentReady, testAccount, bornHidden, nowMs: deps.nowMs,
       withTx: async (tx, id) => { tx.set(rowRef, {rowNumber, status: "creating", listingId: id, at: FieldValue.serverTimestamp()}); }});
   } catch (e) {
     await lc.releaseBulkQuota({db, uid, n: 1});
@@ -346,6 +351,42 @@ async function sweepPendingPhotos({db, FieldValue}, {olderThanMs, nowMs}) {
 // What to log when a request or a row is refused (2026-12-23: five 400s with
 // no reason in the logs). Ids, row numbers, field names and our own fixed
 // messages only: never what the seller typed (validation messages can quote it).
+/**
+ * Publish a team upload once the shop has approved it: every listing of the
+ * upload that is still hidden for review goes on sale, if it has a photo and
+ * the seller can take payment (otherwise it waits for payouts, like any
+ * listing). Anything edited, sold, removed or hidden for another reason is
+ * left alone. dryRun counts without changing anything.
+ */
+async function publishUpload({db, FieldValue, vault}, {uploadId, dryRun}) {
+  const upRef = db.doc(`bulkUploads/${String(uploadId || "")}`);
+  const up = (await upRef.get()).data();
+  if (!up || up.kind !== ADMIN_UPLOAD) throw new BulkError("not-found", "No such team upload.");
+  const seller = (await db.doc(`users/${up.sellerId}`).get()).data() || {};
+  const ready = seller.stripeChargesEnabled === true;
+  const rows = await upRef.collection("rows").where("status", "==", "created").get();
+  const out = {uploadId, sellerId: up.sellerId, dryRun: dryRun === true, published: 0, waitingForPayouts: 0, noPhoto: 0, leftAlone: 0};
+  for (const r of rows.docs) {
+    const id = r.data().listingId; if (!id) continue;
+    const ref = db.doc(`listings/${id}`);
+    const run = () => db.runTransaction(async (tx) => {
+      const l = (await tx.get(ref)).data();
+      if (!l || l.sellerId !== up.sellerId || l.status !== "hidden" || l.hiddenReason !== lc.SELLER_REVIEW) return "leftAlone";
+      if (!(Array.isArray(l.photos) && l.photos.length)) return "noPhoto";
+      if (dryRun !== true) {
+        tx.update(ref, ready ? {status: "active", hiddenReason: FieldValue.delete(), hiddenAt: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp()} :
+          {hiddenReason: "awaiting_payouts", updatedAt: FieldValue.serverTimestamp()});
+      }
+      return ready ? "published" : "waitingForPayouts";
+    });
+    out[await (vault ? vault.withOpen(db, id, run, {sellerId: up.sellerId}) : run())]++;
+  }
+  if (dryRun !== true) await upRef.update({publishedAt: FieldValue.serverTimestamp(), publishedCount: out.published});
+  return out;
+}
+
+const ADMIN_UPLOAD = "admin-upload";
+
 const rowNumbersOf = (rows) => (Array.isArray(rows) ? rows : []).slice(0, MAX_BATCH)
     .map((r) => Number(r && r.rowNumber)).filter((n) => Number.isInteger(n) && n > 0 && n <= MAX_ROWS);
 const safeUploadId = (id) => (UPLOAD_ID_RE.test(String(id || "")) ? String(id) : null);
@@ -369,5 +410,5 @@ function rejectedRowsLog({uid, data, result}) {
 module.exports = {
   processBatch, finishPhotos, sweepPendingPhotos, openUpload, screenRow, isOwnListingPhotoUrl, listingPhotoObjectPath,
   refusalLog, rejectedRowsLog,
-  BulkError, MAX_ROWS, MAX_BATCH, HOLD_SAMPLE,
+  BulkError, MAX_ROWS, MAX_BATCH, HOLD_SAMPLE, ADMIN_UPLOAD, publishUpload,
 };

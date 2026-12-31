@@ -516,8 +516,8 @@
     "sha": "4a8c2e335efebf8b7f586e12354ba04864af38b9"
   },
   "onBulkUploadLive": {
-    "sha": "3a07701f5e7732223ea612ea0780bf8b59e288ff",
-    "at": "2026-12-06",
+    "sha": "5bf1189e55f1dec8c28f3804e85cb4aefa6de25b",
+    "at": "2026-12-28",
     "region": "us-central1"
   },
   "onDisputeOpenedEmail": {
