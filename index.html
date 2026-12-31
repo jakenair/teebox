@@ -8504,8 +8504,8 @@ window.tbEvent = function (name, surface) {
       // js/app-auth.js), so they can appear near the top at all.
       window.TB_FEED_POOL_SHOPS = { limit: 40, ids: ['tvMKM6jWeif52EUPpLdoWKR1YT22'] }; // It's a Gimmie 609
       </script>
-      <script async src="/js/feed-rank-config.js?v=r521"></script>
-      <script async src="/js/feed-rank.js?v=r521"></script>
+      <script async src="/js/feed-rank-config.js?v=r522"></script>
+      <script async src="/js/feed-rank.js?v=r522"></script>
       <script>
       // 2.6.8: phone-web Filters pill (see .web-filter-toggle).
       (window.__actions = window.__actions || {})['toggle-web-filters'] = function (el) {
@@ -8827,7 +8827,7 @@ window.tbEvent = function (name, surface) {
         <!-- Static build stamp: plain markup, no CSS gate, no JS — readable
              even when the boot wedges on this exact screen. BUMP PER RELEASE
              alongside sw.js CACHE_VERSION (ship-plan step). -->
-        <span class="auth-build" aria-hidden="true">r521</span></div>
+        <span class="auth-build" aria-hidden="true">r522</span></div>
     </div>
   </div>
 </div>
@@ -9927,9 +9927,9 @@ window.tbEvent = function (name, surface) {
         <div id="coAddrError" class="co-field-error" role="alert" aria-live="polite"></div>
       </div>
 
-      <!-- Stripe Payment Element (cards, BNPL, PayPal, Link). Skeleton holds its space while it loads. -->
+      <!-- Stripe Payment Element (card). Skeleton holds its space while it loads. -->
       <div class="modal-input-row co-field">
-        <div class="co-label" id="coCardLabel">Payment</div>
+        <div class="co-label" id="coCardLabel">Card</div>
         <div id="payment-skeleton" class="pay-skeleton" aria-hidden="true">
           <div class="pay-skel-bar"></div>
           <div class="pay-skel-bar short"></div>
@@ -10049,7 +10049,7 @@ let checkoutShipState = null;    // {pending, quoted, paymentIntentId, quoteSeq}
 // "+ $X shipping" line. Categories absent here (clubs, bags) are quoted
 // live at checkout.
 window.FLAT_SHIPPING_DOLLARS_BY_CAT = {
-  apparel: 10, headcovers: 10, accessories: 12, balls: 12, shoes: 14, shafts: 10,
+  apparel: 10, headcovers: 10, accessories: 12, balls: 14, shoes: 14, shafts: 12,
 };
 let paymentElementLoading = false; // guard against double-fire on rapid re-clicks
 
@@ -10194,13 +10194,10 @@ let paymentElementLoading = false; // guard against double-fire on rapid re-clic
               { eventID: 'purchase_' + paymentIntent.id, once: 'purchase_' + paymentIntent.id });
             // Batch-2: persistent sheet on the 3DS return too (no listing
             // context after the redirect — amount comes from the intent).
-            let guestEmail = '';
-            try { guestEmail = sessionStorage.getItem('tb_guest_email') || ''; } catch (_e) {}
-            if (window.showOrderOutcomeSheet) window.showOrderOutcomeSheet({ ok: true, amountCents: paymentIntent.amount, guestEmail: !window.CURRENT_USER ? guestEmail : '' });
-            else if (window.showToast) showToast(guestEmail && !window.CURRENT_USER ? ('Payment successful. Receipt sent to ' + guestEmail + '.') : 'Payment successful. Your order is confirmed.', 'success');
+            if (window.showOrderOutcomeSheet) window.showOrderOutcomeSheet({ ok: true, amountCents: paymentIntent.amount });
+            else if (window.showToast) showToast('Payment successful. Your order is confirmed.', 'success');
           } else if (status === 'processing') {
-            if (window.showOrderOutcomeSheet) window.showOrderOutcomeSheet({ ok: true, amountCents: paymentIntent.amount, processing: true });
-            else if (window.showToast) showToast('Payment is processing. We will email you when it confirms.', 'info');
+            if (window.showToast) showToast('Payment is processing. We will email you when it confirms.', 'info');
           } else if (status === 'requires_payment_method') {
             // Batch-2: a buyer whose payment FAILED must never be left
             // guessing from a vanished toast.
@@ -10401,9 +10398,6 @@ async function mountPaymentElement(product) {
 
     stripeElements = stripeInstance.elements({
       clientSecret: checkoutClientSecret,
-      ...(data && data.customerSessionClientSecret
-        ? { customerSessionClientSecret: data.customerSessionClientSecret }
-        : {}),
       appearance: {
         theme: 'stripe',
         variables: {
@@ -10437,20 +10431,10 @@ async function mountPaymentElement(product) {
     // the signed-in user's displayName when we have it so they don't have
     // to retype it. The backend reads pi.shipping in handlePaymentSucceeded.
     const _displayName = (window.CURRENT_USER && (window.CURRENT_USER.displayName || '')) || '';
-    const _savedShip = data && data.savedShipping && data.savedShipping.address ? data.savedShipping : null;
-    const _addrDefaults = _savedShip ? {
-      name: _savedShip.name || _displayName || undefined,
-      address: Object.assign({ country: 'US' }, _savedShip.address),
-    } : {
-      ...(_displayName ? { name: _displayName } : {}),
-      address: { country: 'US' },
-    };
     addressElement = stripeElements.create('address', {
       mode: 'shipping',
       allowedCountries: ['US'],
-      autocomplete: { mode: 'automatic' },
-      display: { name: 'full' },
-      defaultValues: _addrDefaults,
+      defaultValues: _displayName ? { name: _displayName } : undefined,
     });
     addressElement.mount('#address-element');
     // Live-rate categories: re-price the PI once the address completes.
@@ -10622,17 +10606,10 @@ window.metaMatchIds = function metaMatchIds() {
     const fbp = read('_fbp');
     let fbc = read('_fbc');
     // If the click just happened, _fbc may not be written yet — synthesise it
-    // from the URL exactly as Meta specifies (fb.1.<ms>.<fbclid>), and cache
-    // it per fbclid in sessionStorage so the timestamp stays stable across events.
+    // from the URL exactly as Meta specifies (fb.1.<ms>.<fbclid>).
     if (!fbc) {
       const cid = new URLSearchParams(location.search).get('fbclid');
-      if (cid) {
-        try {
-          const cached = sessionStorage.getItem('tb_synth_fbc') || '';
-          if (cached.endsWith('.' + cid)) fbc = cached;
-          else { fbc = 'fb.1.' + Date.now() + '.' + cid; sessionStorage.setItem('tb_synth_fbc', fbc); }
-        } catch (_e) { fbc = 'fb.1.' + Date.now() + '.' + cid; }
-      }
+      if (cid) fbc = 'fb.1.' + Date.now() + '.' + cid;
     }
     if (fbp) out.fbp = fbp;
     if (fbc) out.fbc = fbc;
@@ -11386,27 +11363,6 @@ window.confirmPayment = async function() {
           return;
         }
         if (av.value) {
-          // 2026-12-29 checkout audit: block PO Boxes and AK/HI for oversized
-          // UPS categories (clubs, bags, shafts) before confirming payment.
-          const _cat = String((checkoutProduct && checkoutProduct.cat) || '').trim().toLowerCase();
-          const _addr = av.value.address || {};
-          if (_cat === 'clubs' || _cat === 'bags' || _cat === 'shafts') {
-            const _poRe = /(?:^|[\s,])(?:p\.?\s*o\.?\s*(?:box|bin|drawer)|post\s+office\s+box|p\.?o\.?b\.?\s*#?\d+)\b/i;
-            const _lines = [_addr.line1, _addr.line2].map((s) => String(s || '').trim()).filter(Boolean);
-            const _st = String(_addr.state || '').trim().toUpperCase();
-            if (_lines.some((l) => _poRe.test(l))) {
-              setCheckoutError('Golf clubs, bags, and shafts ship via UPS/FedEx and cannot be delivered to a PO Box. Please enter a street address.');
-              btn.disabled = false;
-              btn.textContent = originalLabel || 'Pay Now';
-              return;
-            }
-            if (_st === 'AK' || _st === 'HI') {
-              setCheckoutError('Golf clubs, bags, and shafts currently ship to the contiguous 48 US states only (AK/HI shipping coming soon). Email support@teeboxmarket.com for a custom quote.');
-              btn.disabled = false;
-              btn.textContent = originalLabel || 'Pay Now';
-              return;
-            }
-          }
           shippingForStripe = {
             name: av.value.name || (window.CURRENT_USER && window.CURRENT_USER.displayName) || '',
             address: av.value.address || null,
@@ -11521,21 +11477,21 @@ window.confirmPayment = async function() {
      fresh index.html could run against a 10-minute-old bingo.js (seen on r353:
      old row renderer inside new styles). A new revision = new URLs = no skew.
      Keep the value in sync with sw.js CACHE_VERSION — scripts/check-revision-sync.mjs. -->
-<script defer src="/js/ship-info.js?v=r521"></script>
-<script defer fetchpriority="high" src="/js/app-main.js?v=r521"></script>
-<script defer src="/js/checkout-guest.js?v=r521"></script>
-<script defer src="/js/grid-window.js?v=r521"></script>
-<script defer src="/js/search.js?v=r521"></script>
-<script defer src="/js/browse.js?v=r521"></script>
-<script defer src="/js/pull-refresh.js?v=r521"></script>
+<script defer src="/js/ship-info.js?v=r522"></script>
+<script defer fetchpriority="high" src="/js/app-main.js?v=r522"></script>
+<script defer src="/js/checkout-guest.js?v=r522"></script>
+<script defer src="/js/grid-window.js?v=r522"></script>
+<script defer src="/js/search.js?v=r522"></script>
+<script defer src="/js/browse.js?v=r522"></script>
+<script defer src="/js/pull-refresh.js?v=r522"></script>
 <!-- r459: ?sell / ?payouts / ?prefs=email deep links + the game loader. Before app-auth.js so
      the intent is recorded before the auth code looks for it. The two game modules (Logo Bingo,
      Sunday Nine) are injected after the page has loaded; data-* carry their URLs (same ?v=). -->
-<script defer src="/js/deeplinks.js?v=r521" data-bingo="/js/bingo.js?v=r521" data-s9="/js/sunday-nine.js?v=r521"></script>
-<script defer src="/js/refund-relist.js?v=r521"></script>
-<script defer src="/js/shop-remove.js?v=r521"></script>
-<script type="module" src="/js/app-auth.js?v=r521"></script>
-<script type="module" src="/js/featured-shops.js?v=r521"></script>
+<script defer src="/js/deeplinks.js?v=r522" data-bingo="/js/bingo.js?v=r522" data-s9="/js/sunday-nine.js?v=r522"></script>
+<script defer src="/js/refund-relist.js?v=r522"></script>
+<script defer src="/js/shop-remove.js?v=r522"></script>
+<script type="module" src="/js/app-auth.js?v=r522"></script>
+<script type="module" src="/js/featured-shops.js?v=r522"></script>
 
 <!-- r349: marketplace script moved to /js/app-main.js (deferred; tag is placed before app-auth.js so execution order is unchanged). -->
 

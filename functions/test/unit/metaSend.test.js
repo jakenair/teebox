@@ -158,11 +158,3 @@ test("our own copy for /admin/stats: saved once, tagged, no personal data (2026-
   assert.deepEqual(saved().slice(before).map((e) => [e.type, e.platform, e.valueCents]), [["checkout_started", "ios", 2400]]);
   assert.ok(!/uidBuyer|uidStaff|@|203\.0/.test(JSON.stringify(saved())));
 });
-
-test("guest Purchase hashed email respects config/meta.sendGuestHashedEmail flag", () => {
-  const order = {buyerId: "guest_flag", guestCheckout: true, receiptEmail: "buyer@example.com"};
-  const udOff = capi._internal.buildUserData(order, {}, {sendGuestHashedEmail: false});
-  assert.equal(udOff.em, undefined);
-  const udOn = capi._internal.buildUserData(order, {}, {sendGuestHashedEmail: true});
-  assert.equal(udOn.em, capi._internal.hashEmail("buyer@example.com"));
-});

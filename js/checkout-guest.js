@@ -485,43 +485,14 @@
     loading: { label: 'Loading…', msg: 'Checkout is still loading. One moment.', field: null },
     email_incomplete: { label: 'Enter your email', msg: 'Enter your email for the receipt and tracking.', field: 'guestCoRows' },
     address_incomplete: { label: 'Enter shipping address', msg: 'Enter your full shipping address.', field: 'checkoutShipRow' },
-    address_restricted: { label: 'Update shipping address', msg: 'Please update your shipping address to continue.', field: 'checkoutShipRow' },
     quoting: { label: 'Getting shipping rate…', msg: 'Getting the shipping price for your address. One moment.', field: null },
-    card_incomplete: { label: 'Enter payment details', msg: 'Enter your payment details to continue.', field: 'coCardLabel' },
+    card_incomplete: { label: 'Enter card details', msg: 'Enter your card number, expiry and security code.', field: 'coCardLabel' },
   };
-  const OVERSIZE_CATS = { clubs: 1, bags: 1, shafts: 1 };
-  const PO_BOX_RE = /(?:^|[\s,])(?:p\.?\s*o\.?\s*(?:box|bin|drawer)|post\s+office\s+box|p\.?o\.?b\.?\s*#?\d+)\b/i;
-  // Mirror functions/lib/shippingValidation.js so buyers see instant inline feedback
-  // before tapping Pay when shipping clubs/bags/shafts to a PO Box or AK/HI.
-  function oversizeAddressError(product, v) {
-    const cat = String((product && product.cat) || '').trim().toLowerCase();
-    if (!OVERSIZE_CATS[cat]) return '';
-    const a = (v && v.address) || v || {};
-    const lines = [a.line1, a.line2].map((s) => String(s || '').trim()).filter(Boolean);
-    if (lines.some((line) => PO_BOX_RE.test(line))) {
-      return 'Golf clubs, bags, and shafts ship via UPS/FedEx and cannot be delivered to a PO Box. Please enter a street address.';
-    }
-    const st = String(a.state || '').trim().toUpperCase();
-    if (st === 'AK' || st === 'HI') {
-      return 'Golf clubs, bags, and shafts currently ship to the contiguous 48 US states only (AK/HI shipping coming soon). Email support@teeboxmarket.com for a custom quote.';
-    }
-    return '';
-  }
-  // Verify Stripe Address Element returned all required US fields (not a partial autocomplete state).
-  function isFullUsAddress(v) {
-    const a = v && v.address;
-    return !!(v && String(v.name || '').trim() && a &&
-      String(a.line1 || '').trim() &&
-      String(a.city || '').trim() &&
-      String(a.state || '').trim() &&
-      String(a.postal_code || '').trim());
-  }
   function blockReason() {
     const q = G.quote || {};
     if (!G.mounted) return 'loading';
-    // Same order as the form (2026-12-29): email, address, payment.
+    // Same order as the form (2026-12-29): email, address, card.
     if (!G.emailOk) return 'email_incomplete';
-    if (G.addrErr) return 'address_restricted';
     if (!G.addrComplete) return 'address_incomplete';
     if (q.shippingPending || G.quoting) return 'quoting';
     if (!G.cardOk) return 'card_incomplete';
@@ -555,7 +526,7 @@
   // A tap on a blocked Pay: log it, say what's missing, take them there.
   function explainBlocked(r) {
     payBlocked(r);
-    const b = r === 'address_restricted' && G && G.addrErr ? Object.assign({}, BLOCK.address_restricted, { msg: G.addrErr }) : BLOCK[r];
+    const b = BLOCK[r];
     setPayHint(b.msg);
     const el = b.field && $(b.field);
     if (el && el.scrollIntoView) { try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_e) { el.scrollIntoView(); } }
@@ -647,7 +618,6 @@
     if (G !== mine) return;
     G.x = stripeInstance.elements({
       mode: 'payment', currency: 'usd', amount: Math.max(50, xTotal(G.xShip)),
-      // Temporary: align all guest Stripe Elements with the deployed Dec 24 createPaymentIntent until Firebase deploy access is live.
       paymentMethodTypes: ['card'], // Apple Pay / Google Pay ride on card
       ...(q.onBehalfOf ? { onBehalfOf: q.onBehalfOf } : {}),
       appearance: G.appearance,
@@ -656,7 +626,7 @@
       buttonHeight: 48,
       buttonType: { applePay: 'buy', googlePay: 'buy' },
       buttonTheme: { applePay: 'black', googlePay: 'black' },
-      paymentMethods: { applePay: 'auto', googlePay: 'auto', link: 'auto', paypal: 'auto' },
+      paymentMethods: { applePay: 'auto', googlePay: 'auto', link: 'never' }, // card-only group: no PayPal/Klarna/Amazon here
       layout: { maxColumns: 1, maxRows: 0, overflow: 'never' },
     });
     G.ece = ece;
@@ -933,7 +903,7 @@
       mode: 'payment', currency: 'usd',
       amount: Math.max(50, q.amountCents || q.itemCents || 50),
       paymentMethodTypes: ['card', 'link'],
-      // Must match the payment's on_behalf_of or Stripe refuses the payment.
+      // Must match the payment's on_behalf_of or Stripe refuses the card.
       ...(q.onBehalfOf ? { onBehalfOf: q.onBehalfOf } : {}),
       appearance: G.appearance,
     });
@@ -954,9 +924,10 @@
 
     paymentElement = G.elements.create('payment', {
       layout: { type: 'tabs', defaultCollapsed: false },
-      // Enable Stripe Link autofill alongside dynamic BNPL/PayPal/card tabs;
-      // Apple Pay / Google Pay stay in the top express button when available.
-      wallets: { applePay: 'never', googlePay: 'never', link: 'auto' },
+      // link: 'never' removes Stripe's pre-ticked "Save my information" box, which
+      // made a phone number required before a new buyer could pay (2026-12-16).
+      // Apple Pay / Google Pay are the express button, not a tab here.
+      wallets: { applePay: 'never', googlePay: 'never', link: 'never' },
     });
     const shownFrom = Date.now();
     paymentElement.on('ready', () => {
@@ -974,7 +945,6 @@
       if (G !== mine) return;
       setCheckoutError(ev.error ? ev.error.message : '');
       G.cardOk = !!(ev && ev.complete);
-      if (ev && ev.value && ev.value.type) G.payMethod = String(ev.value.type);
       if (ev && (ev.empty === false || ev.complete)) typingStarted('card');
       if (ev && ev.complete && window.tbAddPaymentInfo) window.tbAddPaymentInfo(G.product, apiKey);
       updatePayButton();
@@ -986,28 +956,22 @@
     addressElement = G.elements.create('address', {
       mode: 'shipping', allowedCountries: ['US'],
       autocomplete: { mode: 'automatic' },
-      display: { name: 'full' },
       // The ZIP typed for the listing's shipping estimate comes along.
       defaultValues: { address: Object.assign({ country: 'US' }, window.TBShip && window.TBShip.checkout.savedZip && window.TBShip.checkout.savedZip() ? { postal_code: window.TBShip.checkout.savedZip() } : {}) },
     });
     addressElement.mount('#address-element');
     addressElement.on('change', (ev) => {
       if (G !== mine) return;
+      G.addrComplete = !!ev.complete;
+      G.addr = ev.complete ? addrPayload(ev.value) : null;
       { const a = (ev.value && ev.value.address) || {};
         if (ev.complete || (ev.value && ev.value.name) || a.line1 || a.line2 || a.city || a.state || a.postal_code) typingStarted('address'); }
-      const fullAddr = !!(ev.complete && isFullUsAddress(ev.value));
-      const restrictMsg = oversizeAddressError(G.product, ev.value);
-      G.addrErr = restrictMsg || '';
-      G.addrComplete = fullAddr && !restrictMsg;
-      G.addr = (fullAddr && !restrictMsg) ? addrPayload(ev.value) : null;
-      if (restrictMsg) setAddrError(restrictMsg);
-      else if (fullAddr) setAddrError('');
-      if (fullAddr && window.TBShip) window.TBShip.checkout.zip(ev.value && ev.value.address && ev.value.address.postal_code);
+      if (ev.complete && window.TBShip) window.TBShip.checkout.zip(ev.value && ev.value.address && ev.value.address.postal_code);
       if (G.quote && G.quote.shippingMethod !== 'flat' && G.addrComplete) {
         clearTimeout(G.qT); G.qT = setTimeout(() => requote(G.addr), 350);
       } else if (G.quote && G.quote.shippingMethod !== 'flat' && !G.addrComplete) {
         G.quote = Object.assign({}, G.quote, { shippingPending: true });
-        if (!restrictMsg) setAddrError('');
+        setAddrError('');
       }
       renderGuestTotals();
     });
@@ -1043,11 +1007,7 @@
       const sub = await G.elements.submit();
       if (sub && sub.error) return fail(friendlyStripeError(sub.error), null, 'validation_error', { code: String(sub.error.code || sub.error.type || 'unknown').slice(0, 60) });
       const av = await addressElement.getValue();
-      if (!av || !av.complete || !isFullUsAddress(av.value)) {
-        return fail('Please enter your complete shipping address (street, city, state, and ZIP).', 'addr', 'address_incomplete');
-      }
-      const restrictErr = oversizeAddressError(G.product, av.value);
-      if (restrictErr) return fail(restrictErr, 'addr', 'address_restricted');
+      if (!av || !av.complete) return fail('Please enter a complete shipping address.', 'addr', 'address_incomplete');
       const shipTo = addrPayload(av.value);
       // The PaymentIntent — and the listing hold — start here, not at sheet open.
       const d = await postCPI(Object.assign({
@@ -1064,20 +1024,15 @@
         renderGuestTotals();
         return fail('The total changed to ' + fmtC(d.amountCents) + '. Nothing was charged. Tap Pay to confirm.', null, 'total_changed', { diffCents: d.amountCents - expected });
       }
-      const payMethod = G.payMethod || 'card';
       rememberPayment(d, G.email);
-      window.coEvent && window.coEvent('payment_submitted', { method: payMethod });
+      window.coEvent && window.coEvent('payment_submitted', { method: 'card' });
       const { error, paymentIntent } = await stripeInstance.confirmPayment({
         elements: G.elements, clientSecret: d.clientSecret, redirect: 'if_required',
-        confirmParams: {
-          return_url: 'https://teeboxmarket.com/?checkout=complete',
-          receipt_email: G.email || undefined,
-          shipping: shipTo && shipTo.address ? shipTo : undefined,
-        },
+        confirmParams: { return_url: 'https://teeboxmarket.com/?checkout=complete', shipping: shipTo && shipTo.address ? shipTo : undefined },
       });
-      if (error) { window.coEvent && window.coEvent('payment_failed', { method: payMethod, reason: String(error.decline_code || error.code || error.type || 'unknown').slice(0, 60) }); return fail(friendlyStripeError(error)); }
+      if (error) { window.coEvent && window.coEvent('payment_failed', { method: 'card', reason: String(error.decline_code || error.code || error.type || 'unknown').slice(0, 60) }); return fail(friendlyStripeError(error)); }
       if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'processing')) {
-        return paid(mine, d, paymentIntent, G.email, payMethod);
+        return paid(mine, d, paymentIntent, G.email, 'card');
       }
       fail('Payment was not completed. Please try again.', null, 'not_completed', { status: String((paymentIntent && paymentIntent.status) || 'none') });
     } catch (e) {

@@ -214,10 +214,9 @@ function buildUserData(order, extra, cfg) {
   // one would hash undefined and silently never match, which is exactly how
   // this class of bug hides (the event is accepted by Meta either way).
   // Verified against a live order doc on 2026-10-02.
-  // r421: guest checkout orders omit email by default (founder ruling).
-  // 2026-12-28 checkout audit (P2): config/meta.sendGuestHashedEmail === true
-  // enables SHA-256 hashed guest em to lift Event Match Quality without a redeploy.
-  const em = (order.guestCheckout === true && c.sendGuestHashedEmail !== true) ? null :
+  // r421: guest checkout orders never send the buyer's email (founder
+  // ruling). They match on fbp/fbc/ip/ua/external_id only.
+  const em = order.guestCheckout === true ? null :
     hashEmail(order.receiptEmail || order.buyerEmail || order.email || x.email);
   if (em) ud.em = em;
   if (c.sendHashedPhone === true) {
@@ -240,7 +239,7 @@ function buildUserData(order, extra, cfg) {
 //   internalUids    string[] — team accounts, left out of the daily digest's
 //   internalEmails  string[]   counts. They do NOT stop Meta/TikTok events
 //                             (Jake, 2026-12-16: events fire for every buyer).
-const EMPTY_CFG = {testEventCode: "", sendHashedPhone: false, sendGuestHashedEmail: false, internalUids: [], internalEmails: []};
+const EMPTY_CFG = {testEventCode: "", sendHashedPhone: false, internalUids: [], internalEmails: []};
 let _metaCfg = {at: 0, v: EMPTY_CFG};
 async function metaConfig() {
   if (Date.now() - _metaCfg.at < 60000) return _metaCfg.v;
@@ -250,7 +249,6 @@ async function metaConfig() {
     _metaCfg = {at: Date.now(), v: {
       testEventCode: d.testEventCode ? String(d.testEventCode).slice(0, 60) : "",
       sendHashedPhone: d.sendHashedPhone === true,
-      sendGuestHashedEmail: d.sendGuestHashedEmail === true,
       internalUids: Array.isArray(d.internalUids) ? d.internalUids.map(String).slice(0, 200) : [],
       internalEmails: Array.isArray(d.internalEmails) ? d.internalEmails.map(String).slice(0, 200) : [],
     }};
@@ -870,7 +868,7 @@ async function sendServerInitiateCheckout(p) {
     }
     const ud = {};
     if (au.uid) ud.external_id = hashExternalId(au.uid);
-    const em = hashEmail(au.email || (cfg.sendGuestHashedEmail === true ? p.guestEmail : ""));
+    const em = hashEmail(au.email);
     if (em) ud.em = em;
     if (c.capiFbp) ud.fbp = c.capiFbp;
     if (c.capiFbc) ud.fbc = c.capiFbc;

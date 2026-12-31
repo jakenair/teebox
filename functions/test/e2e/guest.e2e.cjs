@@ -271,9 +271,9 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     check("abuse: 5 per email per hour across IPs, 6th → 429", emailSt.slice(0, 5).every((s) => s === 200) && emailSt[5] === 429, emailSt);
     const guestPis = S.calls.filter((c) => c.op === "pi.create" && c.p.metadata && c.p.metadata.guest === "1");
     const one = guestPis[0] && guestPis[0].p;
-    check("guest PI: automatic payment methods, receipt to guest email, destination charge kept",
-        one && !one.payment_method_types && one.automatic_payment_methods && one.automatic_payment_methods.enabled === true &&
-        one.receipt_email === "rl0@example.test" && one.transfer_data.destination === "acct_stub_s" && !one.on_behalf_of, one && {apm: one.automatic_payment_methods, types: one.payment_method_types, r: one.receipt_email});
+    check("guest PI: card+link types, receipt to guest email, destination charge kept",
+        one && JSON.stringify(one.payment_method_types) === '["card","link"]' && !one.automatic_payment_methods &&
+        one.receipt_email === "rl0@example.test" && one.transfer_data.destination === "acct_stub_s" && one.on_behalf_of === "acct_stub_s", one && {types: one.payment_method_types, r: one.receipt_email});
     check("guest PI metadata: guest buyer id, no uid", one && G.isGuestBuyerId(one.metadata.buyerId) && one.metadata.buyerEmail === "rl0@example.test", one && one.metadata);
   }
 
@@ -793,7 +793,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     await BK.page.fill("#stubEmail", "blocked@example.test");
     await BK.page.waitForTimeout(600);
     const st = await BK.page.evaluate(() => { const b = document.getElementById("payBtn"); return {label: b.textContent.trim(), blocked: b.classList.contains("is-blocked"), aria: b.getAttribute("aria-disabled"), disabled: b.disabled}; });
-    check("blocked Pay: card empty → looks disabled, says 'Enter payment details · $35.00', still tappable", /^Enter payment details · \$35\.00$/.test(st.label) && st.blocked && st.aria === "true" && !st.disabled, st);
+    check("blocked Pay: card empty → looks disabled, says 'Enter card details · $35.00', still tappable", /^Enter card details · \$35\.00$/.test(st.label) && st.blocked && st.aria === "true" && !st.disabled, st);
     await shot(BK.page, "F-guest-pay-blocked-390-before-tap");
     await BK.page.click("#payBtn", {force: true}); // a real browser delivers taps on aria-disabled; Playwright needs force
     await BK.page.waitForTimeout(400);

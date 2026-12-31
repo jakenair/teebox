@@ -290,8 +290,6 @@ export function listingPage(l, now = Date.now(), related = []) {
 <link rel="canonical" href="${url}" />
 ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta name="theme-color" content="#0b1a0e" />
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-<link rel="preconnect" href="https://js.stripe.com" crossorigin />
-<link rel="prefetch" href="/" as="document" />
 <meta name="apple-itunes-app" content="app-id=6763954448, app-argument=${SITE}/?listing=${l.id}" />
 <meta property="og:type" content="product" />
 <meta property="og:site_name" content="TeeBox" />
