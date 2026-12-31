@@ -10305,7 +10305,19 @@ if (__launch || __action || __brandQ || __listingQ || __orderQ || __sellerQ || _
     if (sellerUid) {
       window.openProfile && window.openProfile(sellerUid);
     }
-    if (!__sellerPath) history.replaceState({}, '', location.pathname);
+    // 2026-12-31 Meta ads audit: this tidy used to drop the whole query, so an
+    // ad landing on /?listing=ID&fbclid=… lost fbclid (and the listing) 800ms
+    // in. Keep the listing id and the ad/campaign params; still drop the
+    // consumed deep link params (launch, action, brand, order, seller).
+    if (!__sellerPath) {
+      let __keepQs = '';
+      try {
+        const __keep = new URLSearchParams();
+        __params.forEach((v, k) => { if (k === 'listing' || /^(utm_[a-z]+|fbclid|gclid|ttclid)$/.test(k)) __keep.append(k, v); });
+        __keepQs = __keep.toString();
+      } catch (_e) {}
+      history.replaceState({}, '', location.pathname + (__keepQs ? '?' + __keepQs : ''));
+    }
   }, 800);
 }
 
@@ -16313,13 +16325,32 @@ if (!__TB_NATIVE) (function tbRouter() {
     });
   }
   const split = (t) => { const i = t.indexOf(':'); return i < 0 ? [t, ''] : [t.slice(0, i), t.slice(i + 1)]; };
+  // 2026-12-31 Meta ads audit: the router used to rewrite an ad landing
+  // (/?listing=ID&fbclid=…) to /?listing=ID, dropping fbclid, gclid, ttclid and
+  // utm_* from the address bar. Carry those params from the landing URL onto
+  // every URL the router writes, so attribution survives the rewrite, reloads
+  // and Back/Forward. PageView dedupe (__tbPvKey) already ignores them.
+  const TRACKING_PARAM = /^(utm_[a-z]+|fbclid|gclid|ttclid)$/;
+  const landingTracking = (() => {
+    const keep = [];
+    try { new URLSearchParams(location.search || '').forEach((v, k) => { if (TRACKING_PARAM.test(k)) keep.push([k, v]); }); } catch (_e) {}
+    return keep;
+  })();
+  function withTracking(u) {
+    if (!landingTracking.length) return u;
+    try {
+      const url = new URL(u, location.origin);
+      landingTracking.forEach(([k, v]) => { if (!url.searchParams.has(k)) url.searchParams.append(k, v); });
+      return url.pathname + url.search + url.hash;
+    } catch (_e) { return u; }
+  }
   function urlFor(tokens) {
     for (let i = tokens.length - 1; i >= 0; i--) {
       const [n, a] = split(tokens[i]);
       const u = LAYERS[n] && LAYERS[n].url && LAYERS[n].url(a);
-      if (u) return u;
+      if (u) return withTracking(u);
     }
-    return '/';
+    return withTracking('/');
   }
   function parse(loc) {
     const q = new URLSearchParams(loc.search || '');

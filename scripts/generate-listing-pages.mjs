@@ -234,6 +234,64 @@ export function relatedFor(l, index, max = 6) {
   return out;
 }
 
+// 2026-12-31 Meta ads audit. Static listing pages are written at publish time,
+// so a price drop or a sale after the last publish left a stale price and a
+// buy button on the page. This script runs in the visitor's browser and:
+//   1. carries fbclid, gclid, ttclid and utm_* onto both links into the shop;
+//   2. reads the live listing from the public Firestore REST API and updates
+//      the price, and swaps Buy Now for Pending / Sold when it is not active.
+// Buy Now goes to /?listing=<id>&checkout=1, which js/checkout-guest.js already
+// opens as checkout once the listing is showing. "View details" opens the
+// listing itself. If the read fails, the published page stays as it is.
+export const LISTING_LIVE_SCRIPT = `(function(){
+  var m = location.pathname.match(/^\\/(?:listing|s)\\/([A-Za-z0-9_-]{1,64})\\/?$/);
+  var id = m ? m[1] : '';
+  var cta = document.getElementById('tbCta'), price = document.getElementById('tbPrice');
+  var track = [];
+  try { new URLSearchParams(location.search).forEach(function(v, n) { if (/^(utm_[a-z]+|fbclid|ttclid|gclid)$/.test(n)) track.push(encodeURIComponent(n) + '=' + encodeURIComponent(v)); }); } catch (e) {}
+  function href(checkout) { return '/?listing=' + encodeURIComponent(id) + (checkout ? '&checkout=1' : '') + (track.length ? '&' + track.join('&') : ''); }
+  function links() {
+    var active = price && price.getAttribute('data-status') === 'active';
+    if (cta && id) cta.setAttribute('href', href(active));
+    var d = document.getElementById('tbDetails');
+    if (d && id) d.setAttribute('href', href(false));
+  }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function show(status, ask) {
+    if (!price || !cta) return;
+    price.setAttribute('data-status', status);
+    var amt = price.querySelector('.amt');
+    if (amt && isFinite(ask) && ask > 0) amt.textContent = '$' + Number(ask).toLocaleString();
+    var cond = price.getAttribute('data-condition') || '';
+    var badge = status === 'active' ? cond : status === 'pending' ? 'Pending' : 'Sold';
+    var old = price.querySelector('.cond');
+    if (old) old.parentNode.removeChild(old);
+    if (badge) price.insertAdjacentHTML('beforeend', '<span class="cond">' + esc(badge) + '</span>');
+    var d = document.getElementById('tbDetails');
+    if (status === 'active') {
+      cta.innerHTML = 'Buy Now &rarr;';
+      // Published as sold/pending but live again: add the details link back.
+      if (!d) { d = document.createElement('a'); d.className = 'cta-alt'; d.id = 'tbDetails'; d.textContent = 'View details'; cta.parentNode.insertBefore(d, cta.nextSibling); }
+    } else {
+      cta.innerHTML = 'See similar on TeeBox &rarr;';
+      if (d) d.parentNode.removeChild(d);
+    }
+    links();
+  }
+  links();
+  if (!id || !window.fetch) return;
+  fetch('https://firestore.googleapis.com/v1/projects/teebox-market/databases/(default)/documents/listings/' + encodeURIComponent(id), { cache: 'no-store' })
+    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(doc) {
+      if (!doc || !doc.fields) return;
+      var f = doc.fields;
+      var status = f.status && f.status.stringValue ? f.status.stringValue : 'active';
+      var ask = f.ask ? Number('integerValue' in f.ask ? f.ask.integerValue : f.ask.doubleValue) : NaN;
+      show(status, ask);
+    })
+    .catch(function() {});
+})();`;
+
 export function listingPage(l, now = Date.now(), related = []) {
   const category = CATEGORY_TEXT[l.cat] || "";
   const specRows = SPEC_TEXT.filter(([k]) => l.specs && l.specs[k]).slice(0, 10);
@@ -321,6 +379,7 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
   .cond { display:inline-block; background:#eaf5ee; color:var(--green-700); border-radius:50px; padding:3px 12px; font-size:12px; font-weight:600; margin-left:10px; vertical-align:middle; }
   p.desc { margin:1rem 0 1.5rem; color:#3c3c38; }
   .cta { display:block; text-align:center; background:var(--green-600); color:#fff; border-radius:10px; padding:14px; font-weight:800; font-size:16px; text-decoration:none; }
+  .cta-alt { display:block; text-align:center; margin-top:10px; color:var(--green-700); font-weight:600; font-size:14px; }
   dl.specs { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin:1rem 0 0; font-size:14px; }
   dl.specs dt { color:var(--gray-500); font-weight:600; }
   dl.specs dd { margin:0; }
@@ -337,6 +396,23 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
   .related-grid .rp { display:block; font-weight:800; font-size:14px; margin-top:2px; }
   @media (max-width:480px) { .related-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>
+<!-- 2026-12-31 Meta ads audit: keep the ad click's fbclid. Catalog ads land on
+/listing/<id>/?fbclid=…; save it as _fbc now, in Meta's own format
+(fb.1.<ms>.<fbclid>), before the visitor taps through to the shop. Same rules
+as index.html: web + production host only, skipped for Do Not Sell or Share / GPC. -->
+<script>
+(function(){try{
+  if(navigator.globalPrivacyControl===true)return;
+  try{if(localStorage.getItem('tb_dnsps')==='1')return}catch(e){}
+  if(/(^|;\s*)tb_dnsps=1(;|$)/.test(document.cookie||''))return;
+  if(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform())return;
+  if(!/^(www\.)?teeboxmarket\.com$/.test(location.hostname))return;
+  var c=new URLSearchParams(location.search).get('fbclid');
+  if(!c||!/^[A-Za-z0-9_-]{8,500}$/.test(c))return;
+  var cur=(document.cookie.match(/(?:^|; )_fbc=([^;]*)/)||[])[1]||'';
+  if(!cur||cur.split('.').slice(3).join('.')!==c)document.cookie='_fbc=fb.1.'+Date.now()+'.'+c+'; max-age=7776000; path=/; domain=.teeboxmarket.com; SameSite=Lax; Secure';
+}catch(e){}})();
+</script>
 <!-- Meta Pixel (web only): loader no-ops in the native shell — see /fb-pixel.js -->
 <script defer src="/fb-pixel.js"></script>
 <noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=4535316483381655&ev=PageView&noscript=1" /></noscript>
@@ -348,16 +424,16 @@ ${soldNoindex(l, now) ? `<meta name="robots" content="noindex" />\n` : ""}<meta 
   ${l.photo ? `<img class="photo" src="${heroSrc}" alt="${name}" width="600" height="600" fetchpriority="high" />` : ""}
   ${brand ? `<div class="brand">${brand}</div>` : ""}
   <h1>${name}</h1>
-  <div class="price">$${Number(l.ask).toLocaleString()}${l.status === "pending" ? `<span class="cond">Pending</span>` : l.status !== "active" ? `<span class="cond">Sold</span>` : l.condition ? `<span class="cond">${esc(l.condition)}</span>` : ""}</div>
+  <div class="price" id="tbPrice" data-status="${esc(l.status)}" data-condition="${esc(l.condition || "")}"><span class="amt">$${Number(l.ask).toLocaleString()}</span>${l.status === "pending" ? `<span class="cond">Pending</span>` : l.status !== "active" ? `<span class="cond">Sold</span>` : l.condition ? `<span class="cond">${esc(l.condition)}</span>` : ""}</div>
   ${specRows.length ? `<dl class="specs">${specRows.map(([k, label]) => `<dt>${esc(label)}</dt><dd>${esc(String(l.specs[k]).slice(0, 120))}</dd>`).join("")}</dl>` : ""}
   ${l.desc ? `<p class="desc">${esc(l.desc.slice(0, 600))}</p>` : ""}
-  <a class="cta" href="/?listing=${l.id}">${l.status === "active" ? "View &amp; buy on TeeBox" : "See similar on TeeBox"} &rarr;</a>
+  <a class="cta" id="tbCta" href="/?listing=${l.id}${l.status === "active" ? "&amp;checkout=1" : ""}">${l.status === "active" ? "Buy Now" : "See similar on TeeBox"} &rarr;</a>
+  ${l.status === "active" ? '<a class="cta-alt" id="tbDetails" href="/?listing=' + l.id + '">View details</a>' : ""}
   <div class="fine">Stripe-secured checkout &middot; 7-day dispute window</div>
   ${relatedHtml}
 </main>
 <script>
-// A shared link's campaign tags follow the buyer into the shop.
-(function(){try{var q=new URLSearchParams(location.search),k=[],a=document.querySelector('a.cta');q.forEach(function(v,n){if(/^(utm_[a-z]+|fbclid|ttclid|gclid)$/.test(n))k.push(encodeURIComponent(n)+'='+encodeURIComponent(v))});if(a&&k.length)a.setAttribute('href',a.getAttribute('href')+'&'+k.join('&'))}catch(e){}})();
+${LISTING_LIVE_SCRIPT}
 </script>
 </body>
 </html>
