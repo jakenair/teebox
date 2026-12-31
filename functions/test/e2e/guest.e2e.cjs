@@ -682,17 +682,18 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
         zipShown: !!zip && zip.getBoundingClientRect().height > 0, addrAboveEmail: top("checkoutShipRow") < top("guestCoRows"), addrAboveCard: top("checkoutShipRow") < top("coCardLabel"),
         pay: t("payBtn").trim()};
     });
-    // 2026-12-21: a blade putter ships flat ($13 since 12-24), so the exact total shows before any address.
+    // 2026-12-21: a blade putter ships flat ($13 since 12-24), so the price shows before any address.
     // 2026-12-29: Email is first, then Ship to, then the card; Pay asks for the email first.
-    check("real price first: before the address — exact $13.00 shipping and $93.00 total, no From/≈, no ZIP box, Email above Ship to above card, Pay shows the total",
-      pre.ship === "$13.00" && pre.total === "$93.00" && !pre.from && !pre.zipShown && !pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter your email · $93.00", pre);
+    // 2026-12-31: a far address can cost more, so it reads "from" until the address is priced.
+    check("real price first: before the address — from $13.00 shipping and From $93.00 total, no ≈, no ZIP box, Email above Ship to above card, Pay shows the from total",
+      pre.ship === "from $13.00" && pre.total === "From $93.00" && !/≈/.test(pre.total + pre.ship) && !pre.zipShown && !pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter your email · from $93.00", pre);
     await shot(RP.page, "F-guest-realprice-390-1-before-address");
     await RP.page.evaluate(() => window.__stubFillAddr());
-    await RP.page.waitForFunction(() => /^Enter your email/.test((document.getElementById("payBtn") || {}).textContent || ""), null, {timeout: 15000});
+    await RP.page.waitForFunction(() => /^Enter your email · \$/.test((document.getElementById("payBtn") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
     const post = await RP.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent, total: document.getElementById("checkoutTotal").textContent,
       cardOk: window.__guestCheckoutState().cardOk, pay: document.getElementById("payBtn").textContent.trim()}));
     const shipC = Math.round(Number(post.ship.replace(/[^0-9.]/g, "")) * 100), totC = Math.round(Number(post.total.replace(/[^0-9.]/g, "")) * 100);
-    check("real price first: address in → the same $13.00 / $93.00, card still empty, Pay still asks for the email", shipC === 1300 && totC === 9300 && !post.cardOk && post.pay === "Enter your email · " + post.total, post);
+    check("real price first: address in → exactly $13.00 / $93.00 with no from, card still empty, Pay still asks for the email", post.ship === "$13.00" && post.total === "$93.00" && shipC === 1300 && totC === 9300 && !post.cardOk && post.pay === "Enter your email · $93.00", post);
     await shot(RP.page, "F-guest-realprice-390-2-after-address");
     await RP.ctx.close();
   }
@@ -713,28 +714,38 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
       android: "Mozilla/5.0 (Linux; Android 15; SM-S948U) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36",
     };
     const DEV = [["iphone-390", {...M, userAgent: UA.iphone}], ["android-chrome-390", {...M, userAgent: UA.android}], ["desktop-1280", {viewport: {width: 1280, height: 900}}]];
+    let cIp = 0;
     for (const [dev, opts] of DEV) {
       for (const [id, l, flat, what] of C5) {
         const item = Math.round(l.ask * 100);
         const prot = item > 10000 ? Math.ceil(item * 125 / 10000) : 0;
         const total = item + flat + prot;
+        // Each run is a different shopper: one address may ask for 40 prices in 10 minutes.
+        FAKE_IP = "198.51.100." + (20 + (cIp++ % 200));
         const X = await newCtx(opts);
         await boot(X.page, "?listing=" + id);
         await X.page.waitForFunction(() => /\$\d+\.\d\d shipping/.test((document.getElementById("detailShipNote") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
         const note = await X.page.evaluate(() => ((document.getElementById("detailShipNote") || {}).textContent || "").trim());
-        const want = "+ " + usd(flat) + " shipping" + (prot ? " + " + usd(prot) + " protection" : "");
-        check(`C ${dev} ${what}: listing says "${want}"`, note.startsWith(want) && !/from|≈|ZIP/i.test(note), note);
+        const want = "+ shipping from " + usd(flat) + (prot ? " + " + usd(prot) + " protection" : "");
+        check(`C ${dev} ${what}: listing says "${want}"`, note.startsWith(want) && !/≈|ZIP/i.test(note), note);
         await X.page.waitForTimeout(900); // let the sheet finish opening
         await shot(X.page, `C-${dev}-${id}-1-listing`);
         await X.page.evaluate(() => { window.__stubAddrEmpty = true; window.__stubCardEmpty = true; });
         await X.page.click("#detailBuyNowBtn");
         await X.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
-        await X.page.waitForFunction(() => /^\$\d/.test((document.getElementById("checkoutShipPrice") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
+        await X.page.waitForFunction(() => /^from \$\d/.test((document.getElementById("checkoutShipPrice") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
         const co = await X.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent.trim(), total: document.getElementById("checkoutTotal").textContent.trim(),
           pay: document.getElementById("payBtn").textContent.trim(), addr: window.__guestCheckoutState().addrComplete}));
         // The Shipping line is the flat rate; protection has its own line (unchanged).
-        check(`C ${dev} ${what}: checkout before any address — shipping ${usd(flat)}, total ${usd(total)}, on the Pay button too`,
-          co.ship === usd(flat) && co.total === usd(total) && !co.addr && co.pay === "Enter your email · " + usd(total), co);
+        check(`C ${dev} ${what}: checkout before any address — shipping from ${usd(flat)}, total From ${usd(total)}, on the Pay button too`,
+          co.ship === "from " + usd(flat) && co.total === "From " + usd(total) && !co.addr && co.pay === "Enter your email · from " + usd(total), co);
+        // Address in: the exact price, no "from" anywhere.
+        await X.page.evaluate(() => window.__stubFillAddr());
+        await X.page.waitForFunction(() => /^Enter your email · \$/.test((document.getElementById("payBtn") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
+        const ex = await X.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent.trim(), total: document.getElementById("checkoutTotal").textContent.trim(),
+          pay: document.getElementById("payBtn").textContent.trim(), addr: window.__guestCheckoutState().addrComplete}));
+        check(`C ${dev} ${what}: after the address — exactly ${usd(flat)} shipping and ${usd(total)} total, no from`,
+          ex.ship === usd(flat) && ex.total === usd(total) && ex.addr && ex.pay === "Enter your email · " + usd(total), ex);
         await X.page.waitForTimeout(900);
         await shot(X.page, `C-${dev}-${id}-2-checkout`);
         check(`C ${dev} ${what}: no page errors`, X.errors.length === 0, X.errors);
@@ -742,6 +753,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
       }
     }
   }
+  FAKE_IP = "203.0.113.77"; // a fresh shopper for the steps below
   // 2026-12-21 small fixes. (a) Sign In while a listing is open goes through
   // the sign-in prompt and reopens the listing once signed in. (b) A link to a
   // listing that no longer exists says so instead of a silent home page.
