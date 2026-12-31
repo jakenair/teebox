@@ -777,8 +777,8 @@
     "region": "us-central1"
   },
   "requestSellerVerification": {
-    "sha": "4a40dcccd4eb1189fdc68e1ba5ecb8b3307852fd",
-    "at": "2026-11-03",
+    "sha": "876956da8fed7be7a6b32f17fe7a74fdedd887be",
+    "at": "2026-12-31",
     "region": "us-central1"
   },
   "resendWebhook": {
@@ -831,7 +831,7 @@
     "sha": "d47c4682e1a29fcbea996718e7cafb868f827e39"
   },
   "searchListings": {
-    "sha": "1936d21efbfd530303d27946eff9357baa80cfe8",
+    "sha": "876956da8fed7be7a6b32f17fe7a74fdedd887be",
     "at": "2026-12-31",
     "region": "us-central1"
   },
