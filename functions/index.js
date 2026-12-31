@@ -2568,6 +2568,8 @@ exports.requestSellerVerification = onCall(USER_CALLABLE, async (request) => {
       sellerVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
       termsAgreed: true,
       termsAgreedAt: admin.firestore.FieldValue.serverTimestamp(),
+      // The version of the Seller Terms they agreed to (2026-12-31).
+      sellerTermsVersion: require("./lib/sellerConsent").SELLER_TERMS_VERSION,
       // 18+ to sell (2026-11-03). Optional here so shipped iOS builds
       // without the checkbox can still list; createStripeOnboardingLink
       // enforces it before any Stripe step.

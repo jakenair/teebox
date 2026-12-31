@@ -87,6 +87,20 @@ function matchesAll(idx, q) {
     (i + 1 < q.length && starts(idx, w + q[i + 1])));
 }
 
+// Short words (2026-12-31). A word of three letters or fewer often starts a
+// longer, unrelated one ("lab" starts "label"). Those still match, but a
+// listing that has the word itself comes first, and one whose BRAND is the
+// word comes before both: 0 = brand, 1 = the word itself, 2 = only a longer word.
+const SHORT = 3;
+function exactness(e, q) {
+  const short = q.filter((w) => w.length <= SHORT && !/^\d+$/.test(w));
+  if (!short.length) return 0;
+  const has = (idx, w) => forms(w).some((f) => idx.includes(f));
+  const brand = index(e.card.brand);
+  if (short.every((w) => has(brand, w))) return 0;
+  return short.every((w) => has(e.main, w)) ? 1 : 2;
+}
+
 const millis = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : Number(t) || 0);
 
 /**
@@ -318,8 +332,8 @@ function search(entries, query, shops, now = Date.now()) {
   if (!q.length) return out.slice().sort((a, b) => b.at - a.at).map((e) => e.card);
   const asked = askedKinds(q);
   const tier = (e) => (asked && asked.includes(e.kind) ? -1 : (TIER[e.kind] || 0));
-  return out.map((e) => ({e, l: late(e), t: tier(e), s: score(e, q, now)}))
-      .sort((a, b) => a.l - b.l || a.t - b.t || b.s - a.s || b.e.at - a.e.at).map((x) => x.e.card);
+  return out.map((e) => ({e, l: late(e), x: exactness(e, q), t: tier(e), s: score(e, q, now)}))
+      .sort((a, b) => a.l - b.l || a.x - b.x || a.t - b.t || b.s - a.s || b.e.at - a.e.at).map((x) => x.e.card);
 }
 
 module.exports = {FIELDS, MAX_QUERY, words, brandKey, index, matchesAll, toEntry, inCategory, kindOf, search, toShop, searchShops};

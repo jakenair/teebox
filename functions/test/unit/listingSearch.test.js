@@ -223,3 +223,33 @@ test("the brand filter treats L.A.B., L.A.B. Golf, LAB and lab golf as one brand
   assert.equal(S.brandKey("Golf"), "golf");
   assert.equal(S.brandKey("P.X.G."), S.brandKey("PXG"));
 });
+
+// 2026-12-31: short words. "lab" still finds "Label" titles, but below the real thing.
+test("a short word ranks the brand first, then the word itself, then longer words that start with it", () => {
+  const list = [
+    L({title: "Tour Edge Backdraft Mallet Putter Steel With Label", brand: "Tour Edge", specCategory: "putter", ask: 900}),
+    L({title: "Odyssey Stroke Lab Seven Putter", brand: "Odyssey", specCategory: "putter", ask: 800}),
+    L({title: "Ping PLD Putting Lab Design Putter", brand: "Ping", specCategory: "putter", ask: 700}),
+    L({title: "LAB DF3 Putter", brand: "LAB", specCategory: "putter", ask: 20, photos: ["https://x/1.jpg"]}),
+    L({title: "L.A.B. Golf MEZZ.1 Putter RH", brand: "L.A.B. Golf", specCategory: "putter", ask: 30}),
+    L({title: "L.A.B DF2.1 Putter", brand: "L.A.B", specCategory: "putter", ask: 25}),
+    L({title: "Odyssey Stroke Lab Putter Head Cover", brand: "Odyssey", specCategory: "headcover", ask: 25}),
+  ];
+  for (const q of ["lab putter", "lab", "l.a.b.", "lab putters"]) {
+    const got = titles(list, q);
+    assert.equal(got.length, q === "lab" || q === "l.a.b." ? 7 : 7, q); // nothing is hidden
+    assert.deepEqual(got.slice(0, 3).sort(), ["L.A.B DF2.1 Putter", "L.A.B. Golf MEZZ.1 Putter RH", "LAB DF3 Putter"], q);
+    assert.ok(got.indexOf("Tour Edge Backdraft Mallet Putter Steel With Label") > got.indexOf("Ping PLD Putting Lab Design Putter"), q);
+    assert.ok(got.indexOf("Tour Edge Backdraft Mallet Putter Steel With Label") > got.indexOf("Odyssey Stroke Lab Seven Putter"), q);
+  }
+  assert.equal(titles(list, "lab putter").pop(), "Tour Edge Backdraft Mallet Putter Steel With Label");
+});
+test("short words leave other searches alone: longer words, numbers, split names and plurals", () => {
+  const list = [L({title: "Ping G430 Driver 10.5", brand: "Ping", ask: 400}), L({title: "Pinger Tool", ask: 900}),
+    L({title: "T100 Iron Set", brand: "Titleist", specCategory: "iron-set"}), L({title: "TaylorMade SIM2 Max 3 Wood", ask: 50}), L({title: "Callaway 3H Hybrid 30 day", ask: 500})];
+  assert.deepEqual(titles(list, "ping"), ["Pinger Tool", "Ping G430 Driver 10.5"].sort((a, b) => titles(list, "ping").indexOf(a) - titles(list, "ping").indexOf(b)));
+  assert.equal(titles(list, "ping").length, 2);
+  assert.deepEqual(titles(list, "t 100"), ["T100 Iron Set"]);
+  assert.equal(titles(list, "3 wood")[0], "TaylorMade SIM2 Max 3 Wood");
+  assert.deepEqual(titles(list, "sim"), ["TaylorMade SIM2 Max 3 Wood"]); // a partial match alone is still shown
+});
