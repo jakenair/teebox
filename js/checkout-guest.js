@@ -461,12 +461,24 @@
     // price, else "$X + shipping". The exact number replaces it.
     const est = q.shippingPending && !G.addrComplete && window.TBShip && window.TBShip.checkout.estimate ? window.TBShip.checkout.estimate() : null;
     const estPre = est ? (est.lowest ? 'From ' : '≈ ') : '';
-    if (shipEl) shipEl.textContent = q.shippingPending ? (G.addrComplete ? 'Calculating…' : (est ? estPre.toLowerCase() + fmtC(est.totalCents) + (est.lowest ? '' : ' to ' + est.zip) : 'Enter address below')) : (q.shippingCents > 0 ? fmtC(q.shippingCents) : 'Free');
+    // 2026-12-31: a flat price can go up for a far address (the no-loss
+    // check), so it reads "from $14.00" until this address has been priced.
+    const fromOnly = flatFrom(q);
+    if (shipEl && fromOnly) shipEl.textContent = 'from ' + fmtC(q.shippingCents);
+    else if (shipEl) shipEl.textContent = q.shippingPending ? (G.addrComplete ? 'Calculating…' : (est ? estPre.toLowerCase() + fmtC(est.totalCents) + (est.lowest ? '' : ' to ' + est.zip) : 'Enter address below')) : (q.shippingCents > 0 ? fmtC(q.shippingCents) : 'Free');
     if (window.renderShipBreakdown) window.renderShipBreakdown(q.shippingPending ? null : q, fmtC);
+    // The breakdown splits out protection; the carrier part is the "from" number.
+    if (fromOnly && shipEl && /^\$/.test(shipEl.textContent)) shipEl.textContent = 'from ' + shipEl.textContent;
     const totalEl = $('checkoutTotal');
-    if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = q.shippingPending ? (est ? estPre + fmtC(q.itemCents + Number(est.totalCents)) : fmtC(q.itemCents) + ' + shipping') : fmtC(q.itemCents + (q.shippingCents || 0));
+    if (totalEl && fromOnly) totalEl.textContent = 'From ' + fmtC(q.itemCents + q.shippingCents);
+    else if (totalEl && Number.isFinite(q.itemCents)) totalEl.textContent = q.shippingPending ? (est ? estPre + fmtC(q.itemCents + Number(est.totalCents)) : fmtC(q.itemCents) + ' + shipping') : fmtC(q.itemCents + (q.shippingCents || 0));
     if (window.TBShip && Number.isFinite(q.itemCents)) window.TBShip.checkout.price(q.shippingPending ? null : { amountCents: q.itemCents + (q.shippingCents || 0), shippingCents: q.shippingCents });
     updatePayButton();
+  }
+
+  // Flat price shown before this address was checked against the real label.
+  function flatFrom(q) {
+    return !!(G && q && !q.shippingPending && q.shippingMethod === 'flat' && Number(q.shippingCents) > 0 && Number.isFinite(q.itemCents) && !G.addrPriced);
   }
 
   window.tbShipEstimateReady = () => { if (G && G.mounted) renderGuestTotals(); };
@@ -518,7 +530,7 @@
     // 2026-12-21: flat shipping (now clubs and bags too) is exact before the
     // address, so the total rides on the button from the first screen.
     const exact = !q.shippingPending && Number.isFinite(q.itemCents) && (r === 'email_incomplete' || r === 'card_incomplete' || (r === 'address_incomplete' && q.shippingMethod === 'flat'));
-    if (r) { btn.setAttribute('aria-disabled', 'true'); btn.textContent = BLOCK[r].label + (exact ? ' · ' + fmtC(q.itemCents + (q.shippingCents || 0)) : ''); return; }
+    if (r) { btn.setAttribute('aria-disabled', 'true'); btn.textContent = BLOCK[r].label + (exact ? ' · ' + (flatFrom(q) ? 'from ' : '') + fmtC(q.itemCents + (q.shippingCents || 0)) : ''); return; }
     btn.removeAttribute('aria-disabled');
     setPayHint('');
     btn.textContent = 'Pay ' + fmtC(q.itemCents + (q.shippingCents || 0));
@@ -553,6 +565,7 @@
         shippingAware: true, shipTo: addr || undefined, email: G.email || undefined });
       if (G !== mine || seq !== G.quoteSeq) return;
       G.quote = d;
+      G.addrPriced = !!addr;
       if (!d.shippingPending && G.elements) {
         try { G.elements.update({ amount: d.amountCents }); } catch (_e) {}
       }
@@ -967,7 +980,13 @@
       { const a = (ev.value && ev.value.address) || {};
         if (ev.complete || (ev.value && ev.value.name) || a.line1 || a.line2 || a.city || a.state || a.postal_code) typingStarted('address'); }
       if (ev.complete && window.TBShip) window.TBShip.checkout.zip(ev.value && ev.value.address && ev.value.address.postal_code);
-      if (G.quote && G.quote.shippingMethod !== 'flat' && G.addrComplete) {
+      // 2026-12-31: flat boxes are priced from the address too. The server
+      // raises a flat price that would lose money against the real label, and
+      // the buyer must see that total before Pay, not after tapping it.
+      if (!G.addrComplete) { clearTimeout(G.qT); G.quoting = false; G.addrPriced = false; }
+      if (G.quote && G.addrComplete) {
+        // Pay waits from the first keystroke that completes the address.
+        G.quoting = true;
         clearTimeout(G.qT); G.qT = setTimeout(() => requote(G.addr), 350);
       } else if (G.quote && G.quote.shippingMethod !== 'flat' && !G.addrComplete) {
         G.quote = Object.assign({}, G.quote, { shippingPending: true });
