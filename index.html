@@ -1592,6 +1592,65 @@ window.tbEvent = function (name, surface) {
   .shop-remove-btn::after { content: attr(data-tip); position: absolute; right: 0; bottom: calc(100% + 6px); padding: 4px 8px; border-radius: 6px; background: var(--gray-900); color: var(--white); font-size: 11.5px; font-weight: 600; line-height: 1.3; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
   .shop-remove-btn.show-tip::after, .shop-remove-btn:focus-visible::after { opacity: 1; }
   @media (hover: hover) { .shop-remove-btn:hover::after { opacity: 1; } }
+  /* My Shop "Run a Sale" toolbar & modal (2026-12-30) */
+  .shop-bulk-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+  .shop-sale-btn { background: var(--gold-400); color: var(--green-900); border: none; border-radius: 50px; padding: 7px 16px; font-size: 12.5px; font-weight: 700; cursor: pointer; font-family: inherit; transition: var(--transition); }
+  .shop-sale-btn:hover { background: var(--gold-300); }
+  .dash-sale-link { background: rgba(255,255,255,0.14); color: var(--gold-300); border: 1px solid rgba(255,255,255,0.22); border-radius: 50px; padding: 4px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; font-family: inherit; }
+  .dash-sale-link:hover { background: rgba(255,255,255,0.22); }
+  #runSaleBackdrop .info-modal { max-width: 560px; width: 100%; }
+  #runSaleBackdrop .info-body { max-height: 78vh; overflow-y: auto; }
+  .sale-section { margin-bottom: 14px; }
+  .sale-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--gray-600); margin-bottom: 6px; }
+  .sale-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--gray-100); padding: 4px; border-radius: 10px; margin-bottom: 8px; }
+  .sale-seg-btn { border: none; background: transparent; color: var(--gray-700); padding: 7px 10px; border-radius: 7px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
+  .sale-seg-btn.active { background: var(--white); color: var(--green-900); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .sale-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .sale-pill { border: 1px solid var(--gray-200); background: var(--white); color: var(--gray-700); border-radius: 50px; padding: 6px 13px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
+  .sale-pill.active { background: var(--green-900); color: var(--white); border-color: var(--green-900); }
+  .sale-custom-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .sale-custom-label { font-size: 13px; color: var(--gray-700); font-weight: 500; }
+  .sale-input-wrap { display: inline-flex; align-items: center; border: 1px solid var(--gray-200); border-radius: 8px; padding: 0 10px; background: var(--white); }
+  .sale-input-wrap input { border: none; outline: none; width: 84px; padding: 7px 4px; font-size: 14px; font-weight: 600; color: var(--gray-900); font-family: inherit; background: transparent; }
+  .sale-input-affix { font-size: 13px; font-weight: 700; color: var(--gray-500); }
+  .sale-picker { border: 1px solid var(--gray-200); border-radius: 10px; overflow: hidden; margin-top: 8px; }
+  .sale-picker-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px; background: var(--gray-50, #f9fafb); border-bottom: 1px solid var(--gray-200); }
+  .sale-cat-select { border: 1px solid var(--gray-200); border-radius: 6px; padding: 4px 8px; font-size: 12.5px; font-family: inherit; background: var(--white); color: var(--gray-800, #1f2937); }
+  .sale-picker-actions { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .sale-link-btn { border: none; background: none; color: var(--green-700); font-weight: 700; cursor: pointer; padding: 0; font-size: 12px; font-family: inherit; text-decoration: underline; }
+  .sale-selected-badge { font-weight: 700; color: var(--gray-700); }
+  .sale-item-list { max-height: 190px; overflow-y: auto; }
+  .sale-item-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--gray-100); cursor: pointer; font-size: 13px; }
+  .sale-item-row:last-child { border-bottom: none; }
+  .sale-item-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .sale-item-title { font-weight: 600; color: var(--gray-900); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sale-item-meta { font-size: 11.5px; color: var(--gray-500); }
+  .sale-item-price { font-weight: 700; color: var(--gray-900); white-space: nowrap; }
+  .sale-empty { padding: 16px; text-align: center; font-size: 13px; color: var(--gray-500); }
+  .sale-footnote { font-size: 12px; color: var(--gray-500); line-height: 1.45; margin-top: 4px; }
+  .sale-summary-strip { background: var(--green-50); border: 1px solid var(--green-200); color: var(--green-900); border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 12px; line-height: 1.4; }
+  .sale-err { color: var(--red-500); font-weight: 600; }
+  .sale-primary-btn { background: var(--gold-400); color: var(--green-900); }
+  .sale-primary-btn:hover:not(:disabled) { background: var(--gold-300); }
+  .sale-primary-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .sale-preview-head { margin-bottom: 10px; }
+  .sale-preview-count { font-size: 16px; color: var(--gray-900); }
+  .sale-preview-sub { font-size: 12.5px; color: var(--gray-500); margin-top: 2px; }
+  .sale-alert-box { background: var(--green-50); border: 1px solid var(--green-200); color: var(--green-900); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.45; margin-bottom: 10px; }
+  .sale-alert-box.subtle { background: var(--gray-50, #f9fafb); border-color: var(--gray-200); color: var(--gray-700); }
+  .sale-preview-wrap { border: 1px solid var(--gray-200); border-radius: 10px; overflow: hidden; margin-bottom: 14px; max-height: 250px; overflow-y: auto; }
+  .sale-preview-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .sale-preview-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--gray-500); background: var(--gray-50, #f9fafb); padding: 7px 10px; border-bottom: 1px solid var(--gray-200); }
+  .sale-preview-table td { padding: 8px 10px; border-bottom: 1px solid var(--gray-100); vertical-align: middle; }
+  .sale-preview-table tr:last-child td { border-bottom: none; }
+  .sale-prev-title { font-weight: 600; color: var(--gray-900); max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sale-prev-prices { white-space: nowrap; }
+  .sale-old-price { color: var(--gray-500); text-decoration: line-through; }
+  .sale-arrow { color: var(--gray-400, #9ca3af); }
+  .sale-new-price { color: var(--green-700); }
+  .sale-prev-drop { font-weight: 700; color: var(--green-700); white-space: nowrap; text-align: right; }
+  .sale-floor-tag { display: inline-block; font-size: 10.5px; font-weight: 700; background: var(--gray-100); color: var(--gray-700); border-radius: 4px; padding: 1px 5px; margin-left: 4px; }
+  .sale-more-note { padding: 8px 10px; font-size: 12px; color: var(--gray-500); text-align: center; background: var(--gray-50, #f9fafb); border-top: 1px solid var(--gray-200); }
   .shop-more-btn { font-size: 18px; line-height: 1; }
   .shop-row-menu { position: fixed; z-index: 100000; background: var(--white); border: 1px solid var(--gray-200); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,0.16); padding: 4px; }
   .shop-row-menu button { background: none; border: none; border-radius: 7px; color: var(--red-500); font: 600 13.5px/1.2 var(--font-body); padding: 12px 14px; cursor: pointer; white-space: nowrap; }
@@ -7603,6 +7662,17 @@ window.tbEvent = function (name, surface) {
   </div>
 </div>
 
+<!-- RUN A SALE (BULK PRICE LOWERING) MODAL -->
+<div class="modal-backdrop info-backdrop" id="runSaleBackdrop">
+  <div class="info-modal" role="dialog" aria-modal="true" aria-labelledby="runSaleTitle">
+    <div class="modal-header">
+      <span class="modal-title" id="runSaleTitle">Run a Sale</span>
+      <button class="modal-close" type="button" data-sale-action="close" aria-label="Close" data-ico="close"></button>
+    </div>
+    <div class="info-body" id="runSaleBody"></div>
+  </div>
+</div>
+
 <!-- IMAGE LIGHTBOX -->
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" data-close-on-backdrop="close-lightbox">
   <button class="lightbox-close" data-action="close-lightbox" aria-label="Close image viewer" data-ico="close"></button>
@@ -8837,8 +8907,11 @@ window.tbEvent = function (name, surface) {
     <div>
       <h2>My Shop</h2>
       <p id="dashSubtitle">Your seller dashboard</p>
-      <!-- Bulk upload (CSV or Excel), 2026-12 build. Web only; hidden in the app. -->
-      <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;margin-top:6px;font-size:13px;font-weight:700;color:var(--gold-300);text-decoration:underline;">Bulk upload (CSV or Excel)</a>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px;">
+        <button type="button" class="dash-sale-link" data-action="open-run-sale">Run a Sale</button>
+        <!-- Bulk upload (CSV or Excel), 2026-12 build. Web only; hidden in the app. -->
+        <a id="dashBulkLink" href="/bulk-upload.html" style="display:none;font-size:13px;font-weight:700;color:var(--gold-300);text-decoration:underline;">Bulk upload (CSV or Excel)</a>
+      </div>
       <script>(function(){try{var n=window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform();if(!n)document.getElementById('dashBulkLink').style.display='inline-block';}catch(_e){}})();</script>
     </div>
     <button class="dash-close" data-action="close-shop-dashboard" type="button" aria-label="Close My Shop">×</button>
@@ -11534,6 +11607,7 @@ window.confirmPayment = async function() {
 <script defer src="/js/deeplinks.js?v=r520" data-bingo="/js/bingo.js?v=r520" data-s9="/js/sunday-nine.js?v=r520"></script>
 <script defer src="/js/refund-relist.js?v=r520"></script>
 <script defer src="/js/shop-remove.js?v=r520"></script>
+<script defer src="/js/shop-sale.js?v=r520"></script>
 <script type="module" src="/js/app-auth.js?v=r520"></script>
 <script type="module" src="/js/featured-shops.js?v=r520"></script>
 
