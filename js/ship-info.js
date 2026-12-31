@@ -73,7 +73,7 @@
     const my = ++seq;
     stick(my, '');
     const tier = (w.FLAT_SHIPPING_DOLLARS_BY_CAT || {})[String(p.cat || '').toLowerCase()];
-    if (Number.isFinite(tier)) { el.innerHTML = '+ shipping from $' + tier + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; stick(my, '+ shipping from $' + tier); return; }
+    if (Number.isFinite(tier)) { el.innerHTML = '+ shipping from $' + tier + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; stick(my, '+ shipping from $' + tier + (Number(p.ask) > 100 ? ' + protection' : '')); return; }
     if (!isLive(p) || typeof p.id !== 'string') { el.innerHTML = 'Shipping calculated at checkout · ' + LINK; return; }
     // 2026-12-21: clubs and bags ship at one flat price per box. The server
     // knows the box; ask it, and show the same number checkout charges.
@@ -83,7 +83,8 @@
       if (e && e.flat && Number.isFinite(e.shippingCents)) {
         // 2026-12-31: "from": a far address can cost more (priced at the address step).
         el.innerHTML = '+ shipping from ' + esc(usd(e.shippingCents)) + (Number(e.protectionCents) > 0 ? ' + ' + esc(usd(e.protectionCents)) + ' protection' : '') + ' · ' + LINK;
-        stick(my, '+ shipping from ' + usd(Number(e.shippingCents) + (Number(e.protectionCents) || 0)));
+        // The Buy bar says the same as the line above: shipping and protection apart.
+        stick(my, '+ shipping from ' + usd(e.shippingCents) + (Number(e.protectionCents) > 0 ? ' + ' + usd(e.protectionCents) + ' protection' : ''));
       } else mountZipEstimate(p, el, my);
     }).catch(() => { if (my === seq && el.isConnected) mountZipEstimate(p, el, my); });
   }
