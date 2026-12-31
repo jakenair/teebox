@@ -647,7 +647,8 @@
     if (G !== mine) return;
     G.x = stripeInstance.elements({
       mode: 'payment', currency: 'usd', amount: Math.max(50, xTotal(G.xShip)),
-      // Dynamic payment methods match automatic_payment_methods on the server.
+      // Temporary: align all guest Stripe Elements with the deployed Dec 24 createPaymentIntent until Firebase deploy access is live.
+      paymentMethodTypes: ['card'], // Apple Pay / Google Pay ride on card
       ...(q.onBehalfOf ? { onBehalfOf: q.onBehalfOf } : {}),
       appearance: G.appearance,
     });
@@ -843,7 +844,7 @@
       host.setAttribute('aria-hidden', 'true');
       host.style.cssText = 'position:absolute;left:-9999px;top:0;width:320px;height:1px;overflow:hidden;visibility:hidden;';
       document.body.appendChild(host);
-      const els = stripeInstance.elements({ mode: 'payment', currency: 'usd', amount: Math.max(50, Number(amount) || 100) });
+      const els = stripeInstance.elements({ mode: 'payment', currency: 'usd', amount: Math.max(50, Number(amount) || 100), paymentMethodTypes: ['card', 'link'] });
       const pe = els.create('payment', { wallets: { applePay: 'never', googlePay: 'never', link: 'never' } });
       let gone = false;
       const done = () => { if (gone) return; gone = true; try { pe.destroy(); } catch (_e) {} try { host.remove(); } catch (_e) {} };
@@ -926,12 +927,12 @@
     G.walletState = wallet ? 'checking' : 'none';
     if (wallet) mountExpress(mine, q, wallet).catch(() => { const b = $('coExpress'); if (b && G === mine) { b.hidden = true; G.walletState = 'unavailable'; } });
 
-    // Deferred intent: no PaymentIntent exists until Pay. Omit hardcoded
-    // paymentMethodTypes so Stripe Elements uses dynamic payment methods
-    // matching server automatic_payment_methods (cards, BNPL, PayPal, Link).
+    // Deferred intent: no PaymentIntent exists until Pay. card+link match the
+    // server's guest PI types; wallets are the express button above.
     G.elements = stripeInstance.elements({
       mode: 'payment', currency: 'usd',
       amount: Math.max(50, q.amountCents || q.itemCents || 50),
+      paymentMethodTypes: ['card', 'link'],
       // Must match the payment's on_behalf_of or Stripe refuses the payment.
       ...(q.onBehalfOf ? { onBehalfOf: q.onBehalfOf } : {}),
       appearance: G.appearance,
