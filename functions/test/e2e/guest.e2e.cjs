@@ -830,6 +830,8 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     await BK.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
     await BK.page.fill("#stubEmail", "blocked@example.test");
     await BK.page.waitForTimeout(600);
+    // 2026-12-31: a flat box is now price-checked against the address; wait for that to land.
+    await BK.page.waitForFunction(() => !/Getting shipping rate/.test(document.getElementById("payBtn").textContent), null, {timeout: 8000});
     const st = await BK.page.evaluate(() => { const b = document.getElementById("payBtn"); return {label: b.textContent.trim(), blocked: b.classList.contains("is-blocked"), aria: b.getAttribute("aria-disabled"), disabled: b.disabled}; });
     check("blocked Pay: card empty → looks disabled, says 'Enter card details · $35.00', still tappable", /^Enter card details · \$35\.00$/.test(st.label) && st.blocked && st.aria === "true" && !st.disabled, st);
     await shot(BK.page, "F-guest-pay-blocked-390-before-tap");
