@@ -127,32 +127,46 @@
   // then replaces it. Display only: Pay always uses the server's number.
   let co = null;
   const $id = (id) => document.getElementById(id);
+  // 2026-01-01 (founder): while the price still depends on where it ships,
+  // the summary never shows a bare "Total". It reads "Shipping from $X" and
+  // "Total before shipping", with the ZIP box first; a ZIP gives the real
+  // shipping and total (the server's number for that ZIP, the one the
+  // address step charges). Same numbers as the listing line and the Buy bar.
+  function coSummary() {
+    if (!co || co.exact) return false;
+    const e = co.est, zip = e ? co.estZip : '';
+    const put = (id, v) => { const el = $id(id); if (el) el.textContent = v; };
+    const prot = e ? Number(e.protectionCents) || 0 : 0;
+    const split = !!(e && (zip || e.flat) && Number.isFinite(Number(e.shippingCents)));
+    put('checkoutShipLabel', zip ? 'Shipping to ' + zip : 'Shipping');
+    put('checkoutShipPrice', e ? (zip ? '' : 'from ') + usd(split ? e.shippingCents : e.totalCents) : '');
+    const row = $id('checkoutProtRow');
+    if (row) row.style.display = split && prot > 0 ? 'flex' : 'none';
+    if (split && prot > 0) put('checkoutProtPrice', usd(prot));
+    put('checkoutTotalLabel', zip ? 'Total' : 'Total before shipping');
+    put('checkoutTotal', usd(co.itemCents + (zip ? Number(e.totalCents) : 0)));
+    return true;
+  }
   function coPaint() {
     const bar = $id('coTop'); if (!bar || !co) return;
-    const e = co.est, x = co.exact, form = $id('coTopZip');
-    const total = x ? usd(x.amountCents) : (e ? (e.lowest ? 'From ' : '≈ ') + usd(co.itemCents + e.totalCents) : usd(co.itemCents));
-    const ship = x ? (x.shippingCents > 0 ? usd(x.shippingCents) : 'Free') : (e ? (e.lowest ? 'from ' : '≈ ') + usd(e.totalCents) : '');
-    $id('coTopLabel').textContent = x ? 'Total' : 'Estimated total';
-    $id('coTopTotal').textContent = total;
-    $id('coTopSub').textContent = ship ? 'Includes ' + ship + ' shipping' + (!x && e && !e.lowest ? ' to ' + e.zip : '') : (co.live ? 'Plus shipping' : '');
-    // 2026-12-21: one location field (the address) and no "From"/"≈" price in
-    // checkout. Until the address is in, the summary says "+ shipping"; the
-    // exact number replaces it. The ZIP box stays hidden.
-    form.hidden = true;
+    const form = $id('coTopZip');
+    if (form) form.hidden = !!co.exact;
+    if (co.exact) { const l = $id('checkoutTotalLabel'); if (l) l.textContent = 'Total'; const s = $id('checkoutShipLabel'); if (s) s.textContent = 'Shipping'; }
+    else coSummary();
   }
   async function coFetch(zip) {
     const mine = co; if (!mine) return;
     const msg = $id('coTopMsg'); msg.textContent = '';
     try {
       const e = await fetchEstimate(mine.id, zip);
-      if (co !== mine) return;
+      if (co !== mine || (!zip && mine.estZip)) return; // a ZIP price is never replaced by the "from" price
       if (zip) keepZip(zip);
-      mine.est = e; coPaint();
+      mine.est = e; mine.estZip = zip || ''; coPaint();
       if (typeof w.tbShipEstimateReady === 'function') w.tbShipEstimateReady();
     } catch (err) {
       if (co !== mine || !zip) return;
       const m = String(err && err.message || '');
-      msg.textContent = (!m || /internal/i.test(m)) ? 'No estimate right now. Enter your address for the exact price.' : m;
+      msg.textContent = (!m || /internal/i.test(m)) ? 'No price for that ZIP right now. Your address below gives the exact price.' : m;
     }
   }
   const checkout = {
@@ -160,19 +174,21 @@
     open(p, itemCents) {
       const bar = $id('coTop'); if (!bar || !p) return;
       const tier = (w.FLAT_SHIPPING_DOLLARS_BY_CAT || {})[String(p.cat || '').toLowerCase()];
-      co = { id: String(p.id), itemCents: Math.round(itemCents), live: isLive(p), est: null, exact: null };
+      co = { id: String(p.id), itemCents: Math.round(itemCents), live: isLive(p), est: null, estZip: '', exact: null };
       bar.hidden = false; $id('coTopMsg').textContent = '';
       const z = /^\d{5}$/.test(savedZip()) ? savedZip() : '';
       $id('coTopZipInput').value = z;
-      if (!co.live && Number.isFinite(tier) && co.itemCents <= 10000) co.exact = { amountCents: co.itemCents + tier * 100, shippingCents: tier * 100 };
       const ih = $id('guestIabHint'); if (ih) ih.hidden = !(w.tbInAppBrowser && w.tbInAppBrowser());
+      // Small flat items with no protection: the price is the same everywhere.
+      if (!co.live && Number.isFinite(tier) && co.itemCents <= 10000) co.exact = { amountCents: co.itemCents + tier * 100, shippingCents: tier * 100 };
+      if (co.exact) { const put = (id, v) => { const el = $id(id); if (el) el.textContent = v; }; put('checkoutShipPrice', usd(co.exact.shippingCents)); put('checkoutTotal', usd(co.exact.amountCents)); }
       coPaint();
-      // 2026-12-29: a price that depends on the ZIP shows as "from", or as an
-      // estimate to the ZIP typed on the listing, until the address prices it.
-      if (co.live && !co.exact && typeof p.id === 'string') coFetch(z);
+      if (!co.exact && typeof p.id === 'string') { coFetch(''); if (z) coFetch(z); }
     },
     /** The estimate for the open checkout, or null: {lowest|zip, totalCents}. */
     estimate() { return co && !co.exact && co.est && Number.isFinite(Number(co.est.totalCents)) ? co.est : null; },
+    /** Paint the not-final summary rows. False when the price is final. */
+    pending() { return coSummary(); },
     savedZip() { return /^\d{5}$/.test(savedZip()) ? savedZip() : ''; },
     /** The server priced it, or (null) the address is incomplete again. */
     price(d) {
@@ -190,6 +206,14 @@
       const z = $id('coTopZipInput').value.trim();
       if (!/^\d{5}$/.test(z)) { $id('coTopMsg').textContent = 'Enter a 5-digit ZIP code.'; return; }
       coFetch(z);
+    });
+    // The fifth digit is enough: no button to find.
+    document.addEventListener('input', (ev) => {
+      if (!ev.target || ev.target.id !== 'coTopZipInput' || !co) return;
+      const z = ev.target.value.replace(/\D/g, '').slice(0, 5);
+      if (z !== ev.target.value) ev.target.value = z;
+      if (z && !co.typedZip) { co.typedZip = true; if (typeof w.coEvent === 'function') w.coEvent('typing_started', { reason: 'zip' }); }
+      if (z.length === 5 && z !== co.estZip) coFetch(z);
     });
   }
 

@@ -3379,6 +3379,11 @@ window.tbEvent = function (name, surface) {
   .co-v2 .co-top-zip { margin: 8px 0 0; }
   .co-v2 .co-top-zip label { font-size: 13px; color: var(--gray-600); }
   .co-v2 .co-top-msg:empty { display: none; }
+  /* 2026-01-01: the ZIP box is a summary row, above the total. */
+  #coTopZip { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 4px 0 2px; flex-wrap: nowrap; }
+  #coTopZip[hidden] { display: none; }
+  #coTopZip label { position: static; width: auto; height: auto; overflow: visible; clip: auto; font-size: 14px; color: var(--gray-700); }
+  #coTopZip input { flex: 0 0 104px; width: 104px; min-width: 0; text-align: right; }
   .co-express[hidden] { display: none; }
   .co-express-slot { position: relative; min-height: 48px; }
   .co-skel { border-radius: 10px; background: linear-gradient(90deg, var(--gray-100) 25%, var(--gray-200) 37%, var(--gray-100) 63%); background-size: 400% 100%; animation: paySkelShimmer 1.4s ease infinite; }
@@ -9902,18 +9907,17 @@ window.tbEvent = function (name, surface) {
         <div class="co-sum-row"><span id="checkoutItemLabel">Item</span><span id="checkoutItemPrice">$0.00</span></div>
         <div class="co-sum-row"><span id="checkoutShipLabel">Shipping</span><span id="checkoutShipPrice">—</span></div>
         <div class="co-sum-row" id="checkoutProtRow" style="display:none;"><span>Protection</span><span id="checkoutProtPrice"></span></div>
-        <div class="co-sum-row co-sum-total"><span>Total</span><span id="checkoutTotal">$0.00</span></div>
+        <form class="ship-est co-top-zip" id="coTopZip" hidden>
+          <label for="coTopZipInput">ZIP code</label>
+          <input id="coTopZipInput" name="postal-code" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="shipping postal-code" maxlength="5" />
+        </form>
+        <div class="co-sum-row co-sum-total"><span id="checkoutTotalLabel">Total</span><span id="checkoutTotal">$0.00</span></div>
         <!-- ZIP estimate + the in-app-browser way out (js/ship-info.js, js/checkout-guest.js) -->
         <div class="co-top" id="coTop" hidden>
           <div class="co-top-row">
             <div><div class="co-top-label" id="coTopLabel">Total</div><div class="co-top-sub" id="coTopSub"></div></div>
             <div class="co-top-total" id="coTopTotal"></div>
           </div>
-          <form class="ship-est co-top-zip" id="coTopZip" hidden>
-            <label for="coTopZipInput">Shipping to ZIP</label>
-            <input id="coTopZipInput" name="postal-code" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="shipping postal-code" maxlength="5" placeholder="ZIP for exact shipping" />
-            <button type="submit">Update</button>
-          </form>
           <div class="co-top-msg" id="coTopMsg" role="status" aria-live="polite"></div>
           <div class="co-top-iab" id="guestIabHint" hidden>
             <button type="button" class="co-top-link" data-action="iab-open-browser"><span id="guestIabBtnLabel">Open in Safari for Apple Pay</span></button>
@@ -10493,10 +10497,15 @@ function renderCheckoutTotals(d) {
     // Live-rate category (clubs, bags): exact carrier rate needs the
     // buyer's address. Pay stays disabled until the re-price lands.
     checkoutShipState = { pending: true, quoted: false, paymentIntentId: d.paymentIntentId || null, itemCents: d.itemCents, quoteSeq: 0 };
-    if (shipEl) shipEl.textContent = '—';
-    renderShipBreakdown(null, fmtC);
-    if (totalEl && Number.isFinite(d.itemCents)) totalEl.textContent = fmtC(d.itemCents) + ' + shipping';
+    // 2026-01-01: never a bare Total while shipping is open (js/ship-info.js paints
+    // "Shipping from $X" / "Total before shipping", or the price for the ZIP).
     if (window.TBShip) window.TBShip.checkout.price(null);
+    if (!(window.TBShip && window.TBShip.checkout.pending && window.TBShip.checkout.pending())) {
+      if (shipEl) shipEl.textContent = '';
+      renderShipBreakdown(null, fmtC);
+      const tl = document.getElementById('checkoutTotalLabel'); if (tl) tl.textContent = 'Total before shipping';
+      if (totalEl && Number.isFinite(d.itemCents)) totalEl.textContent = fmtC(d.itemCents);
+    }
     if (payBtn) { payBtn.disabled = true; payBtn.textContent = 'Enter address for shipping'; }
     return;
   }
@@ -10530,6 +10539,8 @@ window.renderShipBreakdown = renderShipBreakdown; // guest checkout (js/checkout
 // the server re-quotes and updates the PI amount, we just display what it
 // returns. Stale responses (buyer kept editing) are discarded via quoteSeq.
 async function onCheckoutAddressChange(ev) {
+  // 2026-01-01: signed-in checkouts report "started typing" too (once per checkout).
+  if (ev && ev.empty === false && checkoutClientSecret && window.__tbTypedFor !== checkoutClientSecret) { window.__tbTypedFor = checkoutClientSecret; window.coEvent('typing_started', { reason: 'address' }); }
   const st = checkoutShipState;
   if (!st || !st.pending) return;
   const payBtn = document.getElementById('payBtn');
@@ -10537,8 +10548,8 @@ async function onCheckoutAddressChange(ev) {
   if (!ev || !ev.complete) {
     st.quoted = false;
     st.quoteSeq++; // invalidate any in-flight quote
-    if (shipEl) shipEl.textContent = '—';
     if (window.TBShip) window.TBShip.checkout.price(null);
+    if (!(window.TBShip && window.TBShip.checkout.pending && window.TBShip.checkout.pending()) && shipEl) shipEl.textContent = '';
     if (payBtn) { payBtn.disabled = true; payBtn.textContent = 'Enter address for shipping'; }
     return;
   }
@@ -10983,6 +10994,23 @@ async function showSellerNotReady(product, payBtn, payEl) {
   } catch (_e) { /* the plain message stays */ }
 }
 
+// 2026-01-01 (founder): Buy Now only answers a real tap. A click on it that the
+// browser did not get from a person (event.isTrusted false: a script, an
+// injected page helper) is dropped, unless a real touch, mouse press or key
+// press happened in the last 1.5 s (the page forwarding the tap to the
+// button). Capture phase on window, so it runs before every other handler.
+(function buyNowRealTapOnly() {
+  let lastReal = 0;
+  const real = (ev) => { if (ev.isTrusted) lastReal = Date.now(); };
+  ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach((t) => window.addEventListener(t, real, { capture: true, passive: true }));
+  window.addEventListener('click', (ev) => {
+    const t = ev.target && ev.target.closest && ev.target.closest('[data-action="detail-buy-now"], #detailBuyNowBtn');
+    if (!t || ev.isTrusted || Date.now() - lastReal < 1500) return;
+    ev.stopImmediatePropagation(); ev.preventDefault();
+    try { window.posthog && window.posthog.capture('buy_click_not_a_tap', { listingId: t.dataset && t.dataset.id || null }); } catch (_e) {}
+  }, true);
+})();
+
 window.openCheckout = async function(productId, qty, opts) {
   let p = window.PRODUCTS.find(x => String(x.id) === String(productId));
   if (!(opts && (opts.__retry || opts.__tapped))) window.coEvent('buy_tapped', { listingId: String(productId), goes_to: 'other' });
@@ -11113,7 +11141,10 @@ window.openCheckout = async function(productId, qty, opts) {
   document.getElementById('checkoutItemLabel').textContent =
     requestedQty > 1 ? `Item × ${requestedQty}` : 'Item';
   document.getElementById('checkoutItemPrice').textContent = fmt(totalDollars);
+  // 2026-01-01: the first paint is labelled too. Until a price with shipping
+  // is known this number is the item alone, so it says "before shipping".
   document.getElementById('checkoutTotal').textContent = fmt(totalDollars);
+  { const tl = document.getElementById('checkoutTotalLabel'); if (tl) tl.textContent = 'Total before shipping'; const sp = document.getElementById('checkoutShipPrice'); if (sp) sp.textContent = ''; }
   if (window.TBShip) window.TBShip.checkout.open(checkoutProduct, totalDollars * 100);
 
   // Seller line — name + verified pill if applicable. openDetailModal already
@@ -11170,7 +11201,9 @@ window.openCheckout = async function(productId, qty, opts) {
 
   document.getElementById('checkoutBackdrop').classList.add('open');
   window.__tbCoOpen = { at: Date.now(), formLoaded: false, listingId: String(checkoutProduct.id) };
-  window.coEvent('checkout_sheet_shown', { offer: !!checkoutProduct.__offerId });
+  // 2026-01-01: with how long the page had been open, so an open right at
+  // page load stands out in /admin/stats (analytics stamps early events together).
+  window.coEvent('checkout_sheet_shown', { offer: !!checkoutProduct.__offerId, seconds: Math.max(0, Math.round(performance.now() / 1000)) });
   if (window.CURRENT_USER && !checkoutProduct.__offerId && window.tbSaveCartReminder) window.tbSaveCartReminder(checkoutProduct.id);
 
   // Analytics: priority event #7 — `checkout_started`. Fires the

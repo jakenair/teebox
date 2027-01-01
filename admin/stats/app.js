@@ -48,7 +48,7 @@ function funnel(t) {
 
 // Daily checkout funnel (2026-12-21): from our own checkout steps
 // (statsDashboard view "funnel"), one Central day, ours/test left out unless shown.
-const F_STEPS = [['carts', 'Carts'], ['opened', 'Checkout opened'], ['formReady', 'Payment form ready'], ['payTapped', 'Pay tapped'], ['paid', 'Paid']];
+const F_STEPS = [['carts', 'Buy Now tapped'], ['opened', 'Checkout opened'], ['formReady', 'Payment form ready'], ['typing', 'Started typing'], ['payTapped', 'Pay tapped'], ['paid', 'Paid']];
 const REASON = { card_incomplete: 'Card not filled in', email_incomplete: 'Email missing or wrong', address_incomplete: 'Address not finished', loading: 'Form still loading',
   quoting: 'Shipping still loading', seller_not_ready: 'Seller can\'t take payment', no_switch: 'App refused the switch', no_chrome: 'No Chrome on the phone', banner_no_switch: 'Banner tap didn\'t switch', unknown: 'No reason given' };
 const label = (k) => REASON[k] || String(k).replace(/_/g, ' ');

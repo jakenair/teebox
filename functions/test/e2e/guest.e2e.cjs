@@ -671,6 +671,11 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
     const RP = await newCtx(M);
     await boot(RP.page, "?listing=gRealPrice");
     await RP.page.evaluate(() => { window.__stubAddrEmpty = true; window.__stubCardEmpty = true; });
+    // 2026-01-01: a click the browser didn't get from a person never opens checkout.
+    await RP.page.waitForTimeout(1700);
+    await RP.page.evaluate(() => { document.getElementById("detailBuyNowBtn").click(); document.querySelectorAll('[data-action="detail-buy-now"]').forEach((b) => b.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true}))); });
+    await RP.page.waitForTimeout(1500);
+    check("real tap only: a scripted click on Buy Now opens nothing", await RP.page.evaluate(() => !document.getElementById("checkoutBackdrop").classList.contains("open") && !(window.__guestCheckoutState && window.__guestCheckoutState())), null);
     await RP.page.click("#detailBuyNowBtn");
     await RP.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
     await RP.page.waitForTimeout(1200);
@@ -678,16 +683,24 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
       const t = (id) => (document.getElementById(id) || {}).textContent || "";
       const top = (id) => document.getElementById(id).getBoundingClientRect().top;
       const zip = document.getElementById("coTopZip");
-      return {ship: t("checkoutShipPrice"), total: t("checkoutTotal"), from: /From|≈/.test(document.querySelector(".co-sum").textContent),
+      return {ship: t("checkoutShipPrice"), total: t("checkoutTotal"), label: t("checkoutTotalLabel"), from: /From|≈/.test(document.querySelector(".co-sum").textContent),
         zipShown: !!zip && zip.getBoundingClientRect().height > 0, addrAboveEmail: top("checkoutShipRow") < top("guestCoRows"), addrAboveCard: top("checkoutShipRow") < top("coCardLabel"),
         pay: t("payBtn").trim()};
     });
     // 2026-12-21: a blade putter ships flat ($13 since 12-24), so the price shows before any address.
     // 2026-12-29: Email is first, then Ship to, then the card; Pay asks for the email first.
     // 2026-12-31: a far address can cost more, so it reads "from" until the address is priced.
-    check("real price first: before the address — from $13.00 shipping and From $93.00 total, no ≈, no ZIP box, Email above Ship to above card, Pay shows the from total",
-      pre.ship === "from $13.00" && pre.total === "From $93.00" && !/≈/.test(pre.total + pre.ship) && !pre.zipShown && !pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter your email · from $93.00", pre);
+    // 2026-01-01 (founder): never a bare Total without shipping. Before the address it reads
+    // "Shipping from $13.00" and "Total before shipping $80.00", and the ZIP box comes first.
+    check("real price first: before the address — Shipping from $13.00, the total is labelled 'Total before shipping' ($80.00), ZIP box shown, no ≈, Email above Ship to above card, no amount on Pay yet",
+      pre.ship === "from $13.00" && pre.label === "Total before shipping" && pre.total === "$80.00" && !/≈/.test(pre.total + pre.ship) && pre.zipShown && !pre.addrAboveEmail && pre.addrAboveCard && pre.pay === "Enter your email", pre);
     await shot(RP.page, "F-guest-realprice-390-1-before-address");
+    // A ZIP alone gives the real shipping and a real Total (the server's price for that ZIP).
+    await RP.page.fill("#coTopZipInput", "80202");
+    await RP.page.waitForFunction(() => (document.getElementById("checkoutTotalLabel") || {}).textContent === "Total", null, {timeout: 15000}).catch(() => {});
+    const zipd = await RP.page.evaluate(() => { const t = (id) => (document.getElementById(id) || {}).textContent || ""; return {shipLabel: t("checkoutShipLabel"), ship: t("checkoutShipPrice"), label: t("checkoutTotalLabel"), total: t("checkoutTotal"), pay: t("payBtn").trim()}; });
+    check("real price first: ZIP typed → 'Shipping to 80202' $13.00 and Total $93.00, nothing else typed", zipd.shipLabel === "Shipping to 80202" && zipd.ship === "$13.00" && zipd.label === "Total" && zipd.total === "$93.00", zipd);
+    await shot(RP.page, "F-guest-realprice-390-1b-zip");
     await RP.page.evaluate(() => window.__stubFillAddr());
     await RP.page.waitForFunction(() => /^Enter your email · \$/.test((document.getElementById("payBtn") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
     const post = await RP.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent, total: document.getElementById("checkoutTotal").textContent,
@@ -737,17 +750,28 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
         await X.page.waitForFunction(() => window.__guestCheckoutState && window.__guestCheckoutState() && window.__guestCheckoutState().mounted, null, {timeout: 15000});
         await X.page.waitForFunction(() => /^from \$\d/.test((document.getElementById("checkoutShipPrice") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
         const co = await X.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent.trim(), total: document.getElementById("checkoutTotal").textContent.trim(),
-          pay: document.getElementById("payBtn").textContent.trim(), addr: window.__guestCheckoutState().addrComplete}));
+          label: document.getElementById("checkoutTotalLabel").textContent.trim(), prot: document.getElementById("checkoutProtRow").style.display !== "none" ? document.getElementById("checkoutProtPrice").textContent.trim() : "",
+          zipShown: document.getElementById("coTopZip").getBoundingClientRect().height > 0, pay: document.getElementById("payBtn").textContent.trim(), addr: window.__guestCheckoutState().addrComplete}));
         // The Shipping line is the flat rate; protection has its own line (unchanged).
-        check(`C ${dev} ${what}: checkout before any address — shipping from ${usd(flat)}, total From ${usd(total)}, on the Pay button too`,
-          co.ship === "from " + usd(flat) && co.total === "From " + usd(total) && !co.addr && co.pay === "Enter your email · from " + usd(total), co);
+        const itemOnly = total - flat - (prot || 0);
+        check(`C ${dev} ${what}: checkout before any address — Shipping from ${usd(flat)}${prot ? ", Protection " + usd(prot) : ""}, 'Total before shipping' ${usd(itemOnly)}, ZIP box shown, no amount on Pay`,
+          co.ship === "from " + usd(flat) && co.prot === (prot ? usd(prot) : "") && co.label === "Total before shipping" && co.total === usd(itemOnly) && co.zipShown && !co.addr && co.pay === "Enter your email", co);
+        await X.page.waitForTimeout(900); // let the sheet finish opening
+        await shot(X.page, `C-${dev}-${id}-2a-before-zip`);
+        // ZIP only: real shipping and a real Total, the same number the address step gives below.
+        await X.page.fill("#coTopZipInput", "60602");
+        await X.page.waitForFunction(() => (document.getElementById("checkoutTotalLabel") || {}).textContent === "Total", null, {timeout: 15000}).catch(() => {});
+        const zp = await X.page.evaluate(() => ({shipLabel: document.getElementById("checkoutShipLabel").textContent.trim(), ship: document.getElementById("checkoutShipPrice").textContent.trim(),
+          label: document.getElementById("checkoutTotalLabel").textContent.trim(), total: document.getElementById("checkoutTotal").textContent.trim()}));
+        check(`C ${dev} ${what}: ZIP typed → Shipping to 60602 ${usd(flat)}, Total ${usd(total)}`, zp.shipLabel === "Shipping to 60602" && zp.ship === usd(flat) && zp.label === "Total" && zp.total === usd(total), zp);
         // Address in: the exact price, no "from" anywhere.
         await X.page.evaluate(() => window.__stubFillAddr());
         await X.page.waitForFunction(() => /^Enter your email · \$/.test((document.getElementById("payBtn") || {}).textContent || ""), null, {timeout: 15000}).catch(() => {});
         const ex = await X.page.evaluate(() => ({ship: document.getElementById("checkoutShipPrice").textContent.trim(), total: document.getElementById("checkoutTotal").textContent.trim(),
           pay: document.getElementById("payBtn").textContent.trim(), addr: window.__guestCheckoutState().addrComplete}));
-        check(`C ${dev} ${what}: after the address — exactly ${usd(flat)} shipping and ${usd(total)} total, no from`,
-          ex.ship === usd(flat) && ex.total === usd(total) && ex.addr && ex.pay === "Enter your email · " + usd(total), ex);
+        const exL = await X.page.evaluate(() => ({label: document.getElementById("checkoutTotalLabel").textContent.trim(), shipLabel: document.getElementById("checkoutShipLabel").textContent.trim(), zipShown: document.getElementById("coTopZip").getBoundingClientRect().height > 0}));
+        check(`C ${dev} ${what}: after the address — exactly ${usd(flat)} shipping and ${usd(total)} total, labelled Total, no from, ZIP box gone`,
+          ex.ship === usd(flat) && ex.total === usd(total) && ex.addr && ex.pay === "Enter your email · " + usd(total) && exL.label === "Total" && exL.shipLabel === "Shipping" && !exL.zipShown, Object.assign(ex, exL));
         await X.page.waitForTimeout(900);
         await shot(X.page, `C-${dev}-${id}-2-checkout`);
         check(`C ${dev} ${what}: no page errors`, X.errors.length === 0, X.errors);
@@ -885,7 +909,9 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
   check("F: Android Facebook guest is hand-off eligible", await HA.page.evaluate(() => window.tbHandoffEligible()));
   await HA.page.waitForSelector("#detailBuyNowBtn", {state: "visible", timeout: 15000});
   // The intent must be set synchronously in the tap: read it in the same task as the click.
-  const sync = await HA.page.evaluate(() => { document.getElementById("detailBuyNowBtn").click(); return window.__tbLastHandoff || null; });
+  // 2026-01-01: a real tap (a scripted click no longer opens checkout). Read after it: any intent set by then counts.
+  await HA.page.tap("#detailBuyNowBtn");
+  const sync = await HA.page.evaluate(() => window.__tbLastHandoff || null);
   check("F: the Buy tap does not jump to Chrome by itself (no intent, no navigation)", !sync && !HA.nav.some((u) => /^intent:/.test(u)), {sync, nav: HA.nav.filter((u) => /^intent:/.test(u))});
   await shot(HA.page, "F9-android-fb-tap-390");
   // No 2.5 s wait any more: the checkout is open well inside 2 s.
