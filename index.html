@@ -10877,7 +10877,7 @@ window.tbAddPaymentInfo = function (product, key) {
 // never forwarded to Meta/TikTok) so /admin/stats doesn't depend on PostHog.
 // No identity: listing, price, reason, phone/desktop, in-app browser and this
 // tab's random session id. Fire and forget.
-const TB_STAT_STEPS = new Set(['checkout_sheet_shown', 'payment_form_ready', 'typing_started', 'checkout_closed', 'pay_tapped', 'pay_blocked', 'wallet_unavailable',
+const TB_STAT_STEPS = new Set(['buy_tap_ignored', 'buy_tap_held', 'signup_wall_shown', 'checkout_sheet_shown', 'payment_form_ready', 'typing_started', 'checkout_closed', 'pay_tapped', 'pay_blocked', 'wallet_unavailable',
   'handoff_attempted', 'handoff_success', 'fallback_used', 'handoff_banner_shown', 'handoff_banner_tap']);
 // 2026-12-29: our own phones and laptops stay out of the checkout numbers.
 // Open any page once with ?tb_own=1 on a device to mark it (?tb_own=0 undoes).
@@ -10898,7 +10898,7 @@ window.tbStatStep = function (name, props) {
     const ios = !!(C && C.isNativePlatform && C.isNativePlatform());
     const ua = navigator.userAgent || '';
     const cp = window.checkoutProduct;
-    const listingId = String(pr.listingId || (cp && cp.id) || '');
+    const listingId = String(pr.listingId || (cp && cp.id) || (() => { try { return new URLSearchParams(location.search).get('listing') || ''; } catch (_e) { return ''; } })());
     let sid = '';
     try { sid = sessionStorage.getItem('teebox.sid') || ''; } catch (_e) {}
     const unit = cp && String(cp.id) === listingId ? Number(cp.ask) : NaN;
@@ -10919,14 +10919,14 @@ window.tbStatStep = function (name, props) {
       },
     };
     // Firebase starts after this script; a step at page load (the Chrome
-    // hand-off landing) waits for it, up to 10 s.
+    // hand-off landing, an early Buy tap) waits for it, up to 20 s.
     const send = (n) => {
       if (!window.firebaseAuth) { if (n > 0) setTimeout(() => send(n - 1), 250); return; }
       import("https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js")
         .then(({ getFunctions, httpsCallable }) => httpsCallable(getFunctions(), 'checkoutStep')(payload))
         .catch(() => {});
     };
-    send(40);
+    send(80);
   } catch (_e) { /* never block checkout on analytics */ }
 };
 // 2026-12-21: cart reminder v1. Checkout opened by a signed-in buyer, or a
@@ -11025,6 +11025,8 @@ async function showSellerNotReady(product, payBtn, payEl) {
     if (Date.now() - shownAt >= 700) return;
     ev.stopImmediatePropagation(); ev.preventDefault();
     try { window.posthog && window.posthog.capture('buy_bar_tap_too_soon', { ms: Date.now() - shownAt }); } catch (_e) {}
+    // Our own stats: an ignored tap. It opens nothing, so no ad event and no Buy tap is counted.
+    try { window.tbStatStep('buy_tap_ignored', { reason: 'bar_just_appeared' }); } catch (_e) {}
   }, true);
 })();
 
@@ -11055,11 +11057,31 @@ async function showSellerNotReady(product, payBtn, payEl) {
       if (t.textContent === 'Opening checkout…') t.textContent = was[0];
       if (bar && bar.textContent === 'Opening checkout…') bar.textContent = was[1];
       try { window.posthog && window.posthog.capture('buy_tap_held', { ms: Date.now() - t0, settings_loaded: ready() }); } catch (_e) {}
+      // Our own stats: an early tap that was held. The Buy tap itself is counted once, when checkout opens.
+      try { window.tbStatStep('buy_tap_held', { reason: ready() ? 'settings_loaded' : 'settings_timeout', seconds: Math.round((Date.now() - t0) / 1000) }); } catch (_e) {}
       if (!t.isConnected) return;
       const c = new MouseEvent('click', { bubbles: true, cancelable: true }); c.__tbHeld = true;
       t.dispatchEvent(c);
     })();
   }, true);
+})();
+
+// 2027-01-01 (founder): count each time a signed-out Buy tap ends at the
+// sign-up sheet instead of checkout (our own stats; nothing goes to ad networks).
+(function signupWallAfterBuy() {
+  const wall = document.getElementById('authSheetBackdrop');
+  if (!wall || !window.MutationObserver) return;
+  let buyAt = 0;
+  window.addEventListener('click', (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest('#detailBuyNowBtn') && (ev.isTrusted || ev.__tbHeld) && !window.CURRENT_USER) buyAt = Date.now();
+  });
+  new MutationObserver(() => {
+    if (!buyAt || Date.now() - buyAt > 15000) return;
+    const cs = getComputedStyle(wall);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || !wall.getBoundingClientRect().height) return;
+    const seconds = Math.round((Date.now() - buyAt) / 1000); buyAt = 0;
+    try { window.tbStatStep('signup_wall_shown', { reason: (window.FEATURE_FLAGS && Object.keys(window.FEATURE_FLAGS).length) ? 'settings_loaded' : 'settings_not_loaded', seconds }); } catch (_e) {}
+  }).observe(wall, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
 })();
 
 window.openCheckout = async function(productId, qty, opts) {
