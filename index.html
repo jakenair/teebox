@@ -11006,9 +11006,59 @@ async function showSellerNotReady(product, payBtn, payEl) {
   ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach((t) => window.addEventListener(t, real, { capture: true, passive: true }));
   window.addEventListener('click', (ev) => {
     const t = ev.target && ev.target.closest && ev.target.closest('[data-action="detail-buy-now"], #detailBuyNowBtn');
-    if (!t || ev.isTrusted || Date.now() - lastReal < 1500) return;
+    if (!t || ev.isTrusted || ev.__tbHeld || Date.now() - lastReal < 1500) return;
     ev.stopImmediatePropagation(); ev.preventDefault();
     try { window.posthog && window.posthog.capture('buy_click_not_a_tap', { listingId: t.dataset && t.dataset.id || null }); } catch (_e) {}
+  }, true);
+})();
+
+// 2027-01-01 (founder): the Buy bar slides in at the bottom of the screen the
+// moment the listing shows, right where a thumb rests. A tap that lands on it
+// in its first 0.7 s was aimed at the page, not the button: ignore it.
+(function buyBarNotUnderAFinger() {
+  const bar = document.getElementById('detailStickyBar');
+  if (!bar || !window.MutationObserver) return;
+  let shownAt = 0, on = bar.classList.contains('is-on');
+  new MutationObserver(() => { const now = bar.classList.contains('is-on'); if (now && !on) shownAt = Date.now(); on = now; }).observe(bar, { attributes: true, attributeFilter: ['class'] });
+  window.addEventListener('click', (ev) => {
+    if (!(ev.target && ev.target.closest && ev.target.closest('#detailStickyBuyBtn'))) return;
+    if (Date.now() - shownAt >= 700) return;
+    ev.stopImmediatePropagation(); ev.preventDefault();
+    try { window.posthog && window.posthog.capture('buy_bar_tap_too_soon', { ms: Date.now() - shownAt }); } catch (_e) {}
+  }, true);
+})();
+
+// 2027-01-01 (founder): on a slow phone the listing and its Buy buttons show
+// several seconds before the shop settings (which say guest checkout is on)
+// have loaded. A Buy tap in that gap waited about 6 s and then showed the
+// sign-up sheet instead of checkout. Now the tap is held, the button says
+// "Opening checkout…", and the same tap goes through the moment the settings
+// arrive (12 s limit, then it goes through as before). Web only.
+(function buyWaitsForSettings() {
+  const C = window.Capacitor;
+  if (C && C.isNativePlatform && C.isNativePlatform()) return;
+  const ready = () => !!window.CURRENT_USER || !!(window.FEATURE_FLAGS && Object.keys(window.FEATURE_FLAGS).length);
+  let holding = false;
+  window.addEventListener('click', (ev) => {
+    const t = ev.target && ev.target.closest && ev.target.closest('#detailBuyNowBtn');
+    if (!t || ev.__tbHeld || ready()) return;
+    ev.stopImmediatePropagation(); ev.preventDefault();
+    if (holding) return;
+    holding = true;
+    const bar = document.getElementById('detailStickyBuyBtn');
+    const was = [t.textContent, bar ? bar.textContent : ''];
+    t.textContent = 'Opening checkout…'; if (bar) bar.textContent = 'Opening checkout…';
+    const t0 = Date.now();
+    (function wait() {
+      if (!ready() && Date.now() - t0 < 12000) { setTimeout(wait, 150); return; }
+      holding = false;
+      if (t.textContent === 'Opening checkout…') t.textContent = was[0];
+      if (bar && bar.textContent === 'Opening checkout…') bar.textContent = was[1];
+      try { window.posthog && window.posthog.capture('buy_tap_held', { ms: Date.now() - t0, settings_loaded: ready() }); } catch (_e) {}
+      if (!t.isConnected) return;
+      const c = new MouseEvent('click', { bubbles: true, cancelable: true }); c.__tbHeld = true;
+      t.dispatchEvent(c);
+    })();
   }, true);
 })();
 
