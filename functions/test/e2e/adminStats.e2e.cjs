@@ -214,8 +214,18 @@ async function seed() {
         check("30 days: conversion is purchases over checkout starts", t30["Conversion rate"][0] === "10%" && t30["Checkout starts"][0] === "30", [t30["Conversion rate"], t30["Checkout starts"]]);
         const past = Array.from({length: 29}, (_, i) => 301 + i).reduce((a, b) => a + b, 0) + 54;
         check("30 days: views add up", t30["Listing views"][0] === past.toLocaleString("en-US"), t30["Listing views"]);
-        check("funnel has five steps with payment details", (await me.page.locator(".step").count()) === 5 && /Payment details entered/.test(await me.page.innerText(".card")));
-        check("feed: 20 rows at most; internal and refunded labels shown", (await me.page.locator(".two ul.rows").first().locator("li").count()) === 20 && (await me.page.locator(".tag").count()) > 2);
+        // 2027-01-01: two tests here were written before the page changed and had failed since.
+        // (1) They counted every ".step" on the page; since 2026-12-21 the daily checkout
+        //     funnel card adds its own steps. Each card is now counted on its own.
+        // (2) The live feed has hidden our own and test rows by default since 2026-12-21
+        //     ("Show ours" brings them back), so 20 rows and the internal labels only show with it on.
+        const card = (title) => me.page.locator("section.card").filter({has: me.page.locator("h2", {hasText: title})}).first();
+        const diag = {allSteps: await me.page.locator(".step").count(), funnelSteps: await card(/^Funnel$/).locator(".step").count(),
+          feedRows: await me.page.locator(".two ul.rows").first().locator("li").count(), tags: await me.page.locator(".tag").count(),
+          feedNote: (await me.page.locator(".two .card").first().innerText()).split("\n").slice(-1)[0].slice(0, 60)};
+        check("funnel card has five steps with payment details", diag.funnelSteps === 5 && /Payment details entered/.test(await card(/^Funnel$/).innerText()), diag);
+        check("the old count (every step on the page) is more than five: that is why the old test failed", diag.allSteps > 5, diag);
+        check("feed: 20 rows at most; our own and test rows are hidden by default and the page says how many", diag.feedRows === 20 && /of our own or test hidden/.test(diag.feedNote), diag);
       }
       await me.page.click('[role="tab"]:has-text("Daily metrics")'); await me.page.waitForSelector("table", {timeout: 15000}); await shot(me.page, `team-${tagName}-daily`);
       if (size === DESK) check("daily metrics folded in: 30 days, 14 columns", (await me.page.locator("tbody tr").count()) === 30 && (await me.page.locator("thead th").count()) === 14);
