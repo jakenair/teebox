@@ -753,7 +753,7 @@ const triggerUpdated = (fn, params, before, after) => fn.run({params, data: {bef
           label: document.getElementById("checkoutTotalLabel").textContent.trim(), prot: document.getElementById("checkoutProtRow").style.display !== "none" ? document.getElementById("checkoutProtPrice").textContent.trim() : "",
           zipShown: document.getElementById("coTopZip").getBoundingClientRect().height > 0, pay: document.getElementById("payBtn").textContent.trim(), addr: window.__guestCheckoutState().addrComplete}));
         // The Shipping line is the flat rate; protection has its own line (unchanged).
-        const itemOnly = total - flat - (prot || 0);
+        const itemOnly = total - flat; // 2027-01-01: the item plus the Protection line (everything but shipping)
         check(`C ${dev} ${what}: checkout before any address — Shipping from ${usd(flat)}${prot ? ", Protection " + usd(prot) : ""}, 'Total before shipping' ${usd(itemOnly)}, ZIP box shown, no amount on Pay`,
           co.ship === "from " + usd(flat) && co.prot === (prot ? usd(prot) : "") && co.label === "Total before shipping" && co.total === usd(itemOnly) && co.zipShown && !co.addr && co.pay === "Enter your email", co);
         await X.page.waitForTimeout(900); // let the sheet finish opening

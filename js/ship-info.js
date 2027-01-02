@@ -73,7 +73,17 @@
     const my = ++seq;
     stick(my, '');
     const tier = (w.FLAT_SHIPPING_DOLLARS_BY_CAT || {})[String(p.cat || '').toLowerCase()];
-    if (Number.isFinite(tier)) { el.innerHTML = '+ shipping from $' + tier + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; stick(my, '+ shipping from $' + tier + (Number(p.ask) > 100 ? ' + protection' : '')); return; }
+    if (Number.isFinite(tier)) {
+      el.innerHTML = '+ shipping from $' + tier + (Number(p.ask) > 100 ? ' + protection' : '') + ' · ' + LINK; stick(my, '+ shipping from $' + tier + (Number(p.ask) > 100 ? ' + protection' : ''));
+      // 2027-01-01: over $100 the server gives the protection amount; the line
+      // and the Buy bar then read like a club's ("+ shipping from $14.00 + $1.43 protection").
+      if (Number(p.ask) > 100 && typeof p.id === 'string') fetchEstimate(p.id, '').then((e) => {
+        if (my !== seq || !el.isConnected || !(e && e.flat && Number.isFinite(e.shippingCents) && Number(e.protectionCents) > 0)) return;
+        const t = '+ shipping from ' + usd(e.shippingCents) + ' + ' + usd(e.protectionCents) + ' protection';
+        el.innerHTML = esc(t) + ' · ' + LINK; stick(my, t);
+      }).catch(() => { /* the line above stays */ });
+      return;
+    }
     if (!isLive(p) || typeof p.id !== 'string') { el.innerHTML = 'Shipping calculated at checkout · ' + LINK; return; }
     // 2026-12-21: clubs and bags ship at one flat price per box. The server
     // knows the box; ask it, and show the same number checkout charges.
@@ -144,7 +154,10 @@
     if (row) row.style.display = split && prot > 0 ? 'flex' : 'none';
     if (split && prot > 0) put('checkoutProtPrice', usd(prot));
     put('checkoutTotalLabel', zip ? 'Total' : 'Total before shipping');
-    put('checkoutTotal', usd(co.itemCents + (zip ? Number(e.totalCents) : 0)));
+    // 2027-01-01 (founder): "Total before shipping" is the item plus the
+    // Protection line when that line shows, so item + Protection + shipping
+    // adds up to the final Total. Display only.
+    put('checkoutTotal', usd(co.itemCents + (zip ? Number(e.totalCents) : (split ? prot : 0))));
     return true;
   }
   function coPaint() {
